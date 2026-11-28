@@ -179,6 +179,27 @@ class DictationTest {
         assertFalse(DictationLogic.noticeShown(Way.NONE, null, "", active = true))
     }
 
+    @Test
+    fun pinnedNoticeWhileActive() {
+        // Auflage 5: waehrend Aufnahme/Erkennen die Zeile vom Start - auch wenn Status oder Schalter inzwischen wechseln
+        val home = "Deine Aufnahme geht an whisper.lan:8000 (im Heimnetz) und wird dort zu Text. Saga speichert sie nicht."
+        val inet = "Deine Aufnahme geht übers Internet an api.openai.com (OpenAI, USA) und wird dort zu Text. Saga speichert sie nicht."
+        val start = DictationLogic.NoticeLine(Way.SERVER, home)
+        assertEquals(start, DictationLogic.noticeLine(true, start, Way.SERVER, inet))       // Status neu: anderer Host
+        assertEquals(start, DictationLogic.noticeLine(true, start, Way.NONE, null))         // Schalter/Status weg
+        assertEquals(start, DictationLogic.noticeLine(true, start, Way.DEVICE, null))       // Weg gewechselt
+        val dev = DictationLogic.NoticeLine(Way.DEVICE, null)
+        assertEquals(dev, DictationLogic.noticeLine(true, dev, Way.SERVER, home))
+        // nicht aktiv: der jetzige Weg
+        assertEquals(DictationLogic.NoticeLine(Way.SERVER, inet), DictationLogic.noticeLine(false, start, Way.SERVER, inet))
+        assertEquals(DictationLogic.NoticeLine(Way.NONE, null), DictationLogic.noticeLine(false, null, Way.NONE, null))
+        // aktiv ohne Festgehaltenes (sollte nicht vorkommen): jetziger Weg
+        assertEquals(DictationLogic.NoticeLine(Way.SERVER, home), DictationLogic.noticeLine(true, null, Way.SERVER, home))
+        // die festgehaltene Zeile steht waehrend der Aufnahme immer (auch wenn der Hinweis schon bestaetigt ist)
+        val l = DictationLogic.noticeLine(true, start, Way.NONE, null)
+        assertTrue(DictationLogic.noticeShown(l.way, "server|whisper.lan:8000|home", "", active = true))
+    }
+
     // ------------------------------------------------------------------ Texte
 
     private fun res(lang: String): Map<String, String> {
@@ -460,6 +481,19 @@ class DictationTest {
                 assertFalse("${f.name}: $b", t.contains(b))
             }
         }
+        // Auflage 6: dieselbe Ersatzfrist nach "Fertig" und nach onEndOfSpeech (ein Weg, eine Konstante)
+        assertEquals(10_000L, DictationLogic.RESULT_WAIT_MS)
+        assertEquals(1, Regex("delay\\(DictationLogic.RESULT_WAIT_MS\\)").findAll(d).count())
+        assertFalse("keine zweite feste Frist", d.contains("delay(10_000)"))
+        val end = d.substringAfter("override fun onEndOfSpeech()").substringBefore("override fun onError")
+        assertTrue("onEndOfSpeech startet die Frist", end.contains("armResultFallback(r)"))
+        val done = d.substringAfter("fun done()").substringBefore("fun cancel()")
+        assertTrue("Fertig startet die Frist", done.contains("armResultFallback(r)"))
+        // Auflage 7: Schalter bei jedem Betreten (LaunchedEffect ohne "nur wenn null") und beim Zurueckkehren neu laden
+        val ui = all.first { it.name == "SagaDictation.kt" }.readText()
+        assertFalse(ui.contains("ctl.pref == null"))
+        assertTrue(ui.contains("LaunchedEffect(ctl, aistt1) { reloadPref() }"))
+        assertTrue(ui.contains("Lifecycle.Event.ON_START) reloadPref()"))
         // in der Adresse nur lang
         assertTrue(d.contains("\"api/ai/transcribe?lang=\$lang\""))
         val manifest = listOf(File("src/main/AndroidManifest.xml"), File("app/src/main/AndroidManifest.xml")).first { it.exists() }.readText()

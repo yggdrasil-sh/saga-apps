@@ -25,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -75,8 +77,11 @@ fun rememberDictation(repo: SagaRepository, session: SagaSession, st: AiStatus):
     val lang = DictationLogic.lang(AppLanguage.current(ctx), appLocale().language)
     LaunchedEffect(ctl, lang) { ctl.probe(lang) }
     val aistt1 = DictationLogic.FEATURE in features
-    LaunchedEffect(ctl, aistt1) {
-        if (aistt1 && ctl.pref == null) {
+    // Schalter der Person bei jedem Betreten des Ortes neu laden (auf einem anderen Geraet geaendert) - bis dahin gilt der
+    // letzte Stand; noch nie geladen (null) -> kein Server-Weg
+    val scope = rememberCoroutineScope()
+    val reloadPref: () -> Unit = {
+        if (DictationLogic.FEATURE in repo.serverFeatures.value) scope.launch {
             try {
                 ctl.pref = repo.saga.prefs().dictation ?: "server"
             } catch (e: CancellationException) {
@@ -85,9 +90,13 @@ fun rememberDictation(repo: SagaRepository, session: SagaSession, st: AiStatus):
             }
         }
     }
+    LaunchedEffect(ctl, aistt1) { reloadPref() }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, ctl) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && ctl.phase == Dictation.Phase.RECORDING) ctl.cancel() }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP && ctl.phase == Dictation.Phase.RECORDING) ctl.cancel()
+            if (e == Lifecycle.Event.ON_START) reloadPref()                // zurueck in den Vordergrund
+        }
         owner.lifecycle.addObserver(obs)
         onDispose {
             owner.lifecycle.removeObserver(obs)
@@ -102,10 +111,12 @@ fun rememberDictation(repo: SagaRepository, session: SagaSession, st: AiStatus):
 @Composable
 internal fun DictationNotice(ctl: Dictation, way: DictationLogic.Way, st: AiStatus, key: String) {
     val active = ctl.phase != Dictation.Phase.IDLE
-    if (!DictationLogic.noticeShown(way, ctl.ackKey, key, active)) return
-    val text = when (way) {
+    // aktiv: Weg + Satz vom Start (nicht der inzwischen neu geladene Status)
+    val line = DictationLogic.noticeLine(active, ctl.pinned, way, st.stt?.notice?.trim())
+    if (!DictationLogic.noticeShown(line.way, ctl.ackKey, key, active)) return
+    val text = when (line.way) {
         DictationLogic.Way.DEVICE -> stringResource(R.string.kf_device)
-        DictationLogic.Way.SERVER -> st.stt?.notice?.trim().orEmpty()
+        DictationLogic.Way.SERVER -> line.serverText.orEmpty()
         DictationLogic.Way.NONE -> ""
     }
     if (text.isEmpty()) return

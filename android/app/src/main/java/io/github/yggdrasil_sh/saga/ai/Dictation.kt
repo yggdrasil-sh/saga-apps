@@ -154,6 +154,10 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
 
     private var primedKey: String? = null
 
+    /** Weg und Hinweis beim Start - gelten, solange die Aufnahme laeuft (auch wenn sich Status/Schalter inzwischen aendern) */
+    var pinned by mutableStateOf<DictationLogic.NoticeLine?>(null)
+        private set
+
     /**
      * Start nach dem Tipp der Person (Mikrofon-Recht ist da). DEVICE mit fehlendem Sprachpaket -> nachladen (Zeile
      * ui.loading), gestartet wird dann erst beim naechsten Tipp.
@@ -162,6 +166,7 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
         if (phase != Phase.IDLE) return
         message = null
         this.onText = onText
+        pinned = DictationLogic.NoticeLine(way, if (way == DictationLogic.Way.SERVER) st?.stt?.notice?.trim() else null)
         when (way) {
             DictationLogic.Way.DEVICE -> {
                 if (probe == DictationLogic.Probe.DOWNLOAD || probe == DictationLogic.Probe.PENDING) {
@@ -176,6 +181,7 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
             }
             DictationLogic.Way.NONE -> return
         }
+        if (phase == Phase.IDLE) pinned = null                         // nicht gestartet
         if (phase == Phase.RECORDING) {
             ackKey = key
             primed = false
@@ -191,14 +197,22 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
                 phase = Phase.WORKING
                 recognizer?.let { r ->
                     r.stopListening()
-                    // Erkenner meldet sich nicht (Dienst haengt): nach 10 s mit der Vorschau beenden
-                    work = scope.launch {
-                        delay(10_000)
-                        if (recognizer === r) finishDevice(partial)
-                    }
+                    armResultFallback(r)
                 } ?: serverRec?.let { stopServer(it) }
             }
             else -> {}
+        }
+    }
+
+    /**
+     * Erkenner meldet nach dem Ende (Fertig, 60 s oder onEndOfSpeech) kein Ergebnis (Dienst haengt): nach
+     * DictationLogic.RESULT_WAIT_MS mit der Vorschau beenden - nie in "Wird zu Text …" haengen bleiben.
+     */
+    private fun armResultFallback(r: SpeechRecognizer) {
+        work?.cancel()
+        work = scope.launch {
+            delay(DictationLogic.RESULT_WAIT_MS)
+            if (recognizer === r) finishDevice(partial)
         }
     }
 
@@ -219,6 +233,7 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
     }
 
     private fun reset() {
+        pinned = null
         phase = Phase.IDLE
         secs = 0.0
         level = 0f
@@ -249,6 +264,7 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
                 if (recognizer === r && phase == Phase.RECORDING) {
                     ticker?.cancel()
                     phase = Phase.WORKING
+                    armResultFallback(r)                                  // dieselbe Frist wie nach "Fertig"
                 }
             }
             override fun onError(error: Int) {
@@ -342,7 +358,10 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
             } catch (_: Exception) {
                 message = UiText.Res(R.string.kf_failed)
             } finally {
-                if (phase == Phase.LOADING) phase = Phase.IDLE
+                if (phase == Phase.LOADING) {
+                    phase = Phase.IDLE
+                    pinned = null
+                }
             }
         }
     }

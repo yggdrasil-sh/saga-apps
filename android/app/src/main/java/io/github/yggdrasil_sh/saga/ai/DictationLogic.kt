@@ -40,6 +40,8 @@ object DictationLogic {
     const val WAV_RATE = 16_000
     /** Antwort abwarten bis 75 s (Dienst-Frist hoechstens 60 s) */
     const val CLIENT_TIMEOUT_S = 75L
+    /** Geraete-Erkenner: so lange nach dem Ende auf das Ergebnis warten, dann mit der Vorschau beenden */
+    const val RESULT_WAIT_MS = 10_000L
     /** Opus-Encoder (MediaCodec) gibt es ab Android 10 - darunter nur WAV */
     const val OGG_MIN_SDK = 29
     const val DEVICE_MIN_SDK = 31
@@ -156,6 +158,17 @@ object DictationLogic {
         Way.SERVER -> "server|${stt?.where?.host.orEmpty()}|${stt?.where?.net.orEmpty()}"
         Way.NONE -> ""
     }
+
+    /** Weg und Hinweis (Server: stt.notice), wie sie beim Start galten */
+    data class NoticeLine(val way: Way, val serverText: String?)
+
+    /**
+     * Welche Zeile gezeigt wird: waehrend einer aktiven Phase (Laden, Aufnahme, Erkennen) genau die beim Start
+     * festgehaltene - aendern sich Status oder Schalter mittendrin, bleibt der Satz, unter dem aufgenommen wird; sonst
+     * der jetzige Weg.
+     */
+    fun noticeLine(active: Boolean, pinned: NoticeLine?, way: Way, serverText: String?): NoticeLine =
+        if (active && pinned != null) pinned else NoticeLine(way, serverText)
 
     /** Zeile "wohin die Aufnahme geht": vor dem ersten Start (je Geraet und Schluessel) und waehrend der Aufnahme */
     fun noticeShown(way: Way, ackKey: String?, key: String, active: Boolean): Boolean = way != Way.NONE && (active || ackKey != key)

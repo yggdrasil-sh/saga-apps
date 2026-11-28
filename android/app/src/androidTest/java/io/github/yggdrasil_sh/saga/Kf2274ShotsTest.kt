@@ -173,11 +173,30 @@ class Kf2274ShotsTest : Kf2274Base() {
         }
     }
 
+    @Test fun g_schalterBeimBetretenNeu() {
+        // Auflage 7: auf einem anderen Geraet "nur auf dem Gerät" eingeschaltet -> nach erneutem Betreten kein Server-Knopf
+        launchMain().use {
+            assertTrue(openSaga())
+            val c = ctl()
+            ins.runOnMainSync { c.deviceFailed = true }
+            assertNotNull("Server-Knopf", desc("Diktieren", 8000))
+            dictationPref = "device"                                           // Server: jetzt "device"
+            click(find(8000) { it.text?.toString() == "Heute" }!!)
+            Thread.sleep(800)
+            assertTrue("zurueck in Saga", openSaga())
+            assertTrue("Schalter neu geladen -> kein Knopf", gone("Diktieren"))
+            assertEquals("device", c.pref)
+            assertTrue("prefs mindestens zweimal geholt", count("GET", "api/ai/prefs") >= 2)
+        }
+    }
+
     @Test fun f_reineRegelnAufDemGeraet() {
         // ICU != JVM: dieselben Regeln auf dem Geraet
         assertEquals(DictationLogic.Way.SERVER, DictationLogic.decide(false, true, true, "server", true))
         assertEquals("Bitte morgen anrufen", DictationLogic.insert("Bitte anrufen", 6, 6, "morgen", 1000)!!.text)
         assertEquals("th", DictationLogic.lang("", "th"))
+        val p = DictationLogic.NoticeLine(DictationLogic.Way.SERVER, notice)
+        assertEquals(p, DictationLogic.noticeLine(true, p, DictationLogic.Way.NONE, null))
         assertEquals(60.0, DictationLogic.wavInfo(DictationLogic.wav(ShortArray(960_000), 960_000))!!.duration, 1e-9)
     }
 }
