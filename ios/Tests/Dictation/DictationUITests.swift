@@ -8,7 +8,7 @@ final class DictationUITests: XCTestCase {
 
     private func launch(_ args: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = args
+        app.launchArguments = args + ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]   // Texte deutsch, auch auf frischem Simulator
         app.launch()
         return app
     }
