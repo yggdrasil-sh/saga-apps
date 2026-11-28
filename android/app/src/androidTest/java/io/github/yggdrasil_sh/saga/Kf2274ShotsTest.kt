@@ -56,6 +56,15 @@ class Kf2274ShotsTest : Kf2274Base() {
         return false
     }
 
+    /** Eintrag der unteren Leiste (unteres Fuenftel des Bildschirms), nicht gleichnamige Texte im Inhalt */
+    private fun bottomTab(label: String): android.view.accessibility.AccessibilityNodeInfo? {
+        val h = ctx.resources.displayMetrics.heightPixels
+        return find(8000) { n ->
+            val r = android.graphics.Rect().also { n.getBoundsInScreen(it) }
+            (n.text?.toString() == label || n.contentDescription?.toString() == label) && r.top > h * 0.8
+        }
+    }
+
     private fun session() = SagaSessions.of(app.repo, "${app.repo.server.value}|${app.repo.account.value}")
 
     private fun ctl(): Dictation {
@@ -181,13 +190,19 @@ class Kf2274ShotsTest : Kf2274Base() {
             ins.runOnMainSync { c.deviceFailed = true }
             assertNotNull("Server-Knopf", desc("Diktieren", 8000))
             dictationPref = "device"                                           // Server: jetzt "device"
-            click(find(8000) { it.text?.toString() == "Heute" }!!)
-            Thread.sleep(800)
-            assertTrue("zurueck in Saga", openSaga())
+            val n0 = synchronized(reqs) { reqs.size }
+            assertTrue(click(bottomTab("Heute")!!))
+            assertNotNull("Heute", text("offene Aufgaben", 10000))
+            val endGone = System.currentTimeMillis() + 5000
+            while (text("Als Auftrag", 300) != null && System.currentTimeMillis() < endGone) Thread.sleep(200)
+            var back = false
+            repeat(3) { if (!back) { bottomTab("Saga")?.let { click(it) }; back = text("Als Auftrag", 5000) != null } }
+            assertTrue("zurueck in Saga", back)
             // erst das Neuladen abwarten, dann pruefen, dass der Knopf wegbleibt (nicht den Moment vor dem Zeichnen werten)
             val end = System.currentTimeMillis() + 5000
             while (c.pref != "device" && System.currentTimeMillis() < end) Thread.sleep(200)
-            assertEquals("Schalter beim Betreten neu geladen", "device", c.pref)
+            val after = synchronized(reqs) { reqs.drop(n0).joinToString { "${it.method} ${it.path}" } }
+            assertEquals("Schalter beim Betreten neu geladen (danach: $after)", "device", c.pref)
             assertTrue("prefs mindestens zweimal geholt", count("GET", "api/ai/prefs") >= 2)
             assertNotNull("Feld steht", find(5000) { it.isEditable })
             Thread.sleep(800)
