@@ -258,7 +258,7 @@ final class DictationModel: ObservableObject {
                 #endif
                 server = r
                 phase = .recording
-                startTicker { [weak self] in self?.server?.status.secs ?? 0 }
+                startTicker { [weak r] in r?.status.secs ?? 0 }
             } catch {
                 phase = .idle; message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.")
             }

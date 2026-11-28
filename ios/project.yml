@@ -418,6 +418,21 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         TEST_TARGET_NAME: Hlidskjalf
+  # Bugs-DB 2274 K-F: Diktat im Ort "Saga" bis zum Knopf/Hinweis (ohne Server, ohne Mikrofon: -hkKFPreview, -hkDictFakeMic).
+  # Tests/Dictation/run.sh <sim-id> <derived-data>
+  DictationUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/Dictation/DictationUITests.swift
+    dependencies:
+      - target: Hlidskjalf
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SAGA_BUNDLE_ID).dictui
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: Hlidskjalf
   # Bugs-DB 2262: Notification Service Extension mit den Server-Vektoren (Tests/vectors/push_e2e.json) - dieselbe Klasse wie
   # in HlidskjalfNotify, laeuft in der App (Mitteilungen erlaubt -> mit TEST_RUNNER_NOTIFY_BANNER=1 auch als Banner).
   # `simctl push` startet die Erweiterung im Simulator nicht. Tests/Notify/run.sh <sim-id> <derived-data> [bilder-ordner]

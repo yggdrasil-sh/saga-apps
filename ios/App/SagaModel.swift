@@ -466,6 +466,9 @@ final class SagaModel: ObservableObject {
     // MARK: Einstellungen › Saga, Meine Daten (M7)
 
     func loadPrefs() async -> SagaPrefs? {
+        #if DEBUG
+        if KFPreview.mode != nil { return SagaPrefs(data: Data(KFPreview.prefs.utf8)) }          // nur Bilder/UI-Test
+        #endif
         guard let store, let (d, code) = try? await store.apiResponse("api/ai/prefs"), code == 200 else { return nil }
         return SagaPrefs(data: d)
     }

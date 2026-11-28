@@ -61,6 +61,7 @@ struct HlidskjalfApp: App {
             else if SiegelPreview.mode != nil { SiegelPreviewView(store: store) }                      // 2.5: Saga-Siegel (ohne Server)
             else if EmptyPreview.mode != nil { EmptyPreviewView(store: store) }                        // 2.6 (2031): leere Zustaende (ohne Server)
             else if KGPreview.mode != nil { KGPreviewView(store: store) }                              // 2.6 K-G: Siri-Ziele, 2508, 2531 (ohne Server)
+            else if KFPreview.mode != nil { KFPreviewView(store: store) }                              // 2.6 K-F (2274): Diktat (ohne Server)
             else { RootView(store: store).environment(\.calendar, SagaDate.calendar) }
             #else
             RootView(store: store).environment(\.calendar, SagaDate.calendar)     // Datumswahl gregorianisch
