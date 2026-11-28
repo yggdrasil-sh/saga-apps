@@ -174,8 +174,13 @@ struct SagaOriginLines: View {
     var body: some View {
         if let o = origin, o.shown {
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: o.text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("kg-origin")
+                if o.kind == "dictation" {                                // 2274: "Diktiert" mit Mikrofon (Symbol + Text)
+                    Label { Text(verbatim: o.text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "mic").accessibilityHidden(true) }
+                        .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("kf-origin")
+                } else {
+                    Text(verbatim: o.text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("kg-origin")
+                }
                 if let w = o.warnShown {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)

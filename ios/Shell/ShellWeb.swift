@@ -58,10 +58,11 @@ extension ShellModel: WKNavigationDelegate {
 
     // 2.5 A3: neue Seite im Hauptfenster (Navigation, Neuladen) -> Tunnel der alten Seite zu (in-App-Wechsel per
     // pushState zaehlen nicht: der Anruf laeuft dort weiter)
-    func webView(_ wv: WKWebView, didCommit nav: WKNavigation!) { if wv === webView { tunnel.closeAll() } }
+    // 2.6 (2274): ein laufendes Diktat ebenso abbrechen (kein Ereignis mehr an die neue Seite)
+    func webView(_ wv: WKWebView, didCommit nav: WKNavigation!) { if wv === webView { tunnel.closeAll(); dictation.cancelAll() } }
 
     func webViewWebContentProcessDidTerminate(_ wv: WKWebView) {                   // abgestuerzter Inhaltsprozess
-        if wv === webView { tunnel.closeAll() }
+        if wv === webView { tunnel.closeAll(); dictation.cancelAll() }
         wv.reload()
     }
 }

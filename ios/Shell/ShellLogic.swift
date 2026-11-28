@@ -7,7 +7,8 @@ enum ShellLogic {
     /// Fähigkeiten, die die Mac-Huelle meldet. Kein `notify`: Mitteilungen kommen am Mac ueber APNs (sonst doppelt).
     /// 2.5 A3: `tunnel` = Medien-Tunnel fuer Web-Anrufe (Bruecke hkTunnel, ShellTunnelLogic)
     /// 2.5 (Bugs-DB 2198): `mic` = Web schickt `mic.active`, die Huelle gibt eine von WebKit stummgeschaltete Aufnahme frei
-    static let caps = ["badge", "widgets", "openExternal", "settings", "token", "tunnel", "mic"]
+    /// 2.6 (Bugs-DB 2274 K-F): `dictate` = Diktat im Ort "Saga" auf dem Mac (SpeechAnalyzer, ShellDictation.swift)
+    static let caps = ["badge", "widgets", "openExternal", "settings", "token", "tunnel", "mic", "dictate"]
 
     /// 2.5 (Bugs-DB 2198): nach `mic.active` nur eine stumme Aufnahme freigeben - nie eine neue starten (Zustand none/active:
     /// nichts tun). WebKit schaltet sie z. B. nach Media Session setMicrophoneActive(false) stumm und laesst das Web sie
@@ -259,5 +260,50 @@ enum ShellLogic {
     /// nach eigener Anmeldung (`shellAccountName`) - fehlt das, stammt ein vorhandener Geraete-Schluessel von der nativen App.
     static func showsSwitchNotice(noticeShown: Bool, hasDeviceToken: Bool, hasShellAccount: Bool) -> Bool {
         !noticeShown && hasDeviceToken && !hasShellAccount
+    }
+
+    // MARK: 2.6 Diktat (Bugs-DB 2274 K-F, APP-API-KI 15.6) - nur Text ueber die Bruecke, nie Ton
+
+    enum DictateCmd: Equatable { case start(id: Int, lang: String), stop(id: Int), cancel(id: Int) }
+    static let dictateLangs: Set<String> = ["de", "en", "es", "ru", "th"]
+    /// `dictate.start {v:1, id, lang}` / `dictate.stop {v:1, id}` / `dictate.cancel {v:1, id}`; id Ganzzahl 1…1e9
+    static func dictateCommand(_ body: [String: Any]) -> DictateCmd? {
+        guard let a = body["action"] as? String, a.hasPrefix("dictate."), (body["v"] as? Int) == 1,
+              let id = body["id"] as? Int, (1...1_000_000_000).contains(id) else { return nil }
+        switch a {
+        case "dictate.start":
+            guard let l = body["lang"] as? String, dictateLangs.contains(l) else { return nil }
+            return .start(id: id, lang: l)
+        case "dictate.stop": return .stop(id: id)
+        case "dictate.cancel": return .cancel(id: id)
+        default: return nil
+        }
+    }
+
+    /// Ein Diktat zur Zeit: Ereignisse nur fuer die laufende id; nach `cancel` (und nach done/error) nichts mehr
+    struct DictateSession: Equatable {
+        private(set) var current: Int?
+        enum Start: Equatable { case begin, busy, ignore }
+        mutating func start(_ id: Int) -> Start {
+            if current == nil { current = id; return .begin }
+            return current == id ? .ignore : .busy
+        }
+        /// stop/cancel nur fuer die laufende id
+        func owns(_ id: Int) -> Bool { current == id }
+        mutating func cancel(_ id: Int) -> Bool { guard current == id else { return false }; current = nil; return true }
+        /// Ereignis weiterreichen? (done/error beenden die Sitzung)
+        mutating func emit(_ id: Int, final: Bool) -> Bool {
+            guard current == id else { return false }
+            if final { current = nil }
+            return true
+        }
+        /// Seitenwechsel, Neuladen, Abmelden, Fenster zu: abbrechen (ohne Ereignis)
+        mutating func drop() -> Int? { defer { current = nil }; return current }
+    }
+
+    /// Ereignis Huelle -> Web (`dictate.state|level|partial|done|error`)
+    static func dictateEvent(_ type: String, id: Int, _ fields: [String: Any] = [:]) -> [String: Any] {
+        var e = fields; e["type"] = "dictate." + type; e["id"] = id
+        return e
     }
 }

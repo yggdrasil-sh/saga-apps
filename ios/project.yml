@@ -64,7 +64,8 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
         NSCameraUsageDescription: Take photos for notes, scan QR codes to sign in and make video calls      # uebersetzt: App/InfoPlist.xcstrings
-        NSMicrophoneUsageDescription: Talk in audio and video calls and record voice messages   # 2.5: auch Sprachnachrichten
+        NSMicrophoneUsageDescription: Talk in audio and video calls, record voice messages and dictate text   # 2.5: Sprachnachrichten, 2.6 (2274): Diktat
+        NSSpeechRecognitionUsageDescription: Turn what you dictate into text on this device – the recording never leaves it   # 2.6 (2274): nur on-device (DictationEngine)
         UIBackgroundModes: [voip, audio, remote-notification]   # Anrufe: PushKit/CallKit, Ton im Hintergrund (nur iOS)
         NSPhotoLibraryAddUsageDescription: Save images and videos from notes and chats
         CFBundleURLTypes:
@@ -243,6 +244,8 @@ targets:
       - App/UpdateLogic.swift                              # Sparkle nur, wenn das Bauskript den Appcast eintraegt
       - App/HornTunnelLogic.swift                          # 2.5 A3: Medien-Tunnel fuer Web-Anrufe (gemeinsam mit der iOS-App)
       - App/HornTunnel.swift                               #   (Shell/ShellTunnel.swift: Bruecke hkTunnel, Entitlement network.server)
+      - App/DictationLogic.swift                           # 2.6 (2274 K-F): Diktat auf dem Mac (Bruecke dictate, Shell/ShellDictation.swift)
+      - App/DictationEngine.swift                          #   SpeechAnalyzer, gemeinsam mit der iOS-App
       - App/Assets.xcassets
     info:
       path: Shell/Info.plist
@@ -259,7 +262,8 @@ targets:
         CFBundleLocalizations: [de, en, es, th, ru]
         LSApplicationCategoryType: public.app-category.productivity
         NSCameraUsageDescription: Make video calls and take photos for notes                 # uebersetzt: Shell/InfoPlist.xcstrings
-        NSMicrophoneUsageDescription: Talk in audio and video calls and record voice messages
+        NSMicrophoneUsageDescription: Talk in audio and video calls, record voice messages and dictate text
+        NSSpeechRecognitionUsageDescription: Turn what you dictate into text on this device – the recording never leaves it   # 2.6 (2274)
         NSLocalNetworkUsageDescription: Calls connect directly to devices in your network when possible
         CFBundleURLTypes:
           - CFBundleURLName: $(SAGA_SHELL_BUNDLE_ID)

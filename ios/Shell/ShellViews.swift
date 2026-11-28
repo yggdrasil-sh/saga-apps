@@ -29,6 +29,7 @@ struct ShellRootView: View {
         .animation(.easeOut(duration: 0.15), value: model.toast)
         .navigationTitle(model.phase == .web ? model.title : "Saga")
         .sheet(isPresented: $model.showSettings) { ShellSettingsView(model: model) }
+        .onDisappear { model.dictation.cancelAll() }                    // 2.6 (2274): Fenster zu -> Diktat abbrechen
     }
 }
 

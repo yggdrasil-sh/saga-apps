@@ -335,6 +335,10 @@ struct SagaConversation: View {
     @State private var q = ""
     @State private var reporting: SagaReportItem?
     @FocusState private var focused: Bool
+    /// 2.6 K-F (2274): Diktat - Knopf, Schreibmarke (Einfuegen dort), Markierung "diktiert" fuer input
+    @StateObject private var dict = DictationModel()
+    @State private var sel: TextSelection?
+    @State private var mark = DictationLogic.Mark()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -369,6 +373,28 @@ struct SagaConversation: View {
         .sheet(item: $reporting) { r in SagaReportSheet(m: m, item: r) }
         // 2275: Teilen-Option weg (Admin, Merkmal, ai_act, Einwilligung) -> nie mit dem alten geteilten Inhalt senden
         .onChange(of: store.shareJobsAllowed) { _, ok in if !ok { m.shareLine = nil } }
+        // 2274: Weg des Diktats neu bestimmen (Status mit stt, Merkmal aistt1, Einstellung, Geraet)
+        .task(id: "\(store.sagaStatus?.stt?.on ?? false)|\(store.sagaStatus?.stt?.host ?? "")|\(store.features.has(DictationLogic.feature))") {
+            dict.store = store; m.dictation = dict
+            await dict.refresh()
+        }
+        .onChange(of: dict.piece) { _, p in
+            guard let p else { return }
+            dict.piece = nil
+            let r = DictationLogic.insert(p.text, into: q, selection: selectedRange)
+            q = r.text; sel = TextSelection(insertionPoint: r.cursor); mark.inserted()
+            focused = true
+        }
+        .onChange(of: q) { _, v in mark.changed(v) }
+        .onChange(of: m.shareLine != nil) { _, on in if on && dict.active { dict.cancel() } }
+        .onDisappear { dict.cancel() }
+    }
+
+    /// Auswahl bzw. Schreibmarke im Feld (nur, wenn sie zu diesem Text gehoert)
+    private var selectedRange: Range<String.Index>? {
+        guard case .selection(let r)? = sel?.indices, r.lowerBound.samePosition(in: q) != nil, r.upperBound.samePosition(in: q) != nil,
+              r.upperBound <= q.endIndex else { return nil }
+        return r
     }
 
     private var empty: some View {
@@ -407,7 +433,7 @@ struct SagaConversation: View {
         case .mineJob: mine(t.text, job: true, mark: t.shareMark)
         case .plan(let id): SagaJobTurnView(m: m, job: id, title: t.text, openJob: openJob)
         case .ask:
-            SagaAskCard(question: t.text, choices: t.choices, disabled: busy) { c in m.giveInThread(t.q ?? "", choice: c, said: c, askShared: m.askShared[t.id]) }
+            SagaAskCard(question: t.text, choices: t.choices, disabled: busy) { c in m.giveInThread(t.q ?? "", choice: c, said: c, askShared: m.askShared[t.id], input: m.askInput[t.id]) }
         case .refuse:
             SagaRefuseCard(text: t.text, alternative: t.alternative, disabled: busy,
                            take: { a in m.giveInThread(t.q ?? " ", alternative: a, said: a.label ?? String(localized: "Als Aufgabe anlegen")) },
@@ -494,10 +520,11 @@ struct SagaConversation: View {
             }
             TextField(shared != nil ? String(localized: "Was soll \(store.sagaName) damit tun?")
                       : asJob ? String(localized: "Sag \(store.sagaName), was du brauchst …") : String(localized: "Schreib \(store.sagaName) …"),
-                      text: $q, axis: .vertical)
+                      text: $q, selection: $sel, axis: .vertical)
                 .lineLimit(1...5).textFieldStyle(.roundedBorder).focused($focused)
                 .accessibilityLabel(asJob ? Text("Auftrag an \(store.sagaName)") : Text("Nachricht an \(store.sagaName)"))
-                .disabled(busy)
+                .disabled(busy || dict.active)
+            if shared == nil { DictationStrip(d: dict) }                // 2274: wohin die Aufnahme geht, Aufnahme, Meldung
             let row = dts.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             row {
                 if jobs {                                              // klarer Umschalter, kein Raten, ob es ein Auftrag ist
@@ -505,16 +532,20 @@ struct SagaConversation: View {
                         .toggleStyle(.button).controlSize(.large).frame(minHeight: 44).disabled(busy)
                 }
                 Spacer(minLength: 4)
+                if shared == nil && !busy && dict.route != .none && (dict.route == .device || store.reachable) {
+                    DictationButton(d: dict)                               // 2274: nur im Ort "Saga", nie im Teilen-Modus
+                }
                 if busy {
                     Button("Stopp") { if m.liveJob != nil { m.stopPlanning() } else { m.stop() } }.buttonStyle(.bordered).controlSize(.large)
                 } else {
                     Button(asJob ? String(localized: "Auftrag geben") : String(localized: "Senden")) {
-                        let t = q; q = ""
-                        if asJob { m.giveInThread(t) } else { m.send(t) }
+                        let t = q, inp = mark.input(aistt1: store.features.has(DictationLogic.feature), shared: shared != nil)
+                        q = ""; mark.reset(); dict.message = nil
+                        if asJob { m.giveInThread(t, input: inp) } else { m.send(t) }     // Fragen haben kein input (15.5)
                     }
                     .prominentGold().controlSize(.large).lineLimit(1)
                     .disabled(!(shared != nil ? ShareDraftLogic.canSend(q, shared: shared) : AILogic.validQuestion(q, max: store.sagaStatus?.qMax ?? 1000))
-                              || !store.reachable)
+                              || !store.reachable || dict.active)
                 }
             }
             if !store.reachable {

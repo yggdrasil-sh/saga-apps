@@ -303,6 +303,8 @@ final class Store: ObservableObject {
 
     /// Anfrage mit Sitzung (z. B. Profilbilder): wie api, aber ohne JSON und mit eigenem URLRequest
     func sendQuiet(_ req: URLRequest) async throws -> (Data, Int) { try await send(req) { try await URLSession.shared.data(for: $0) } }
+    /// ... ueber eine eigene Sitzung (2274 Diktat: ohne Cache)
+    func sendQuiet(_ req: URLRequest, session: URLSession) async throws -> (Data, Int) { try await send(req) { try await session.data(for: $0) } }
 
     enum ResumeResult { case ok, rejected, offline }
     private var resuming: Task<ResumeResult, Never>?

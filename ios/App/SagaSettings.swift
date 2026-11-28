@@ -37,6 +37,7 @@ struct SagaSettingsView: View {
             if let p, p.enabled {
                 speech(p)
                 TodayLineToggle(m: store.todayLine)                  // 2.6 (2271): Tageszeile auf „Heute“
+                if store.features.has(DictationLogic.feature) { dictation(p) }   // 2.6 (2274): nur mit aistt1
                 state(p)
                 SagaNotifySection(push: store.push, name: name)          // 2270 (K-C): Mitteilungen von {Persona}
                 if p.consent?.granted == true { ideasAndSources(p) }
@@ -78,6 +79,7 @@ struct SagaSettingsView: View {
             let (np, e) = await m.putPrefs(body)
             if let np { p = np; msg = String(localized: "Gespeichert.") } else { msg = e; await reload() }
             if body["history"] != nil { await m.loadThread() }
+            if body["dictation"] != nil, let v = p?.dictation { m.dictation?.prefsChanged(v) }
         }
     }
 
@@ -111,6 +113,17 @@ struct SagaSettingsView: View {
             Text("So spricht \(name)")
         } footer: {
             Text("So spricht die KI in ihren Sätzen mit dir – in Rückmeldungen, Plänen und Rückfragen. Entwürfe in deinem Namen richten sich nach der Anrede im Kontakt, nicht nach dieser Einstellung.")
+        }
+    }
+
+    // MARK: Diktat (2.6 K-F, 15.7): an = "device" - dann geht keine Aufnahme an den Server
+
+    @ViewBuilder private func dictation(_ p: SagaPrefs) -> some View {
+        Section {
+            Toggle("Diktat nur auf dem Gerät", isOn: Binding(get: { p.dictation == "device" }, set: { put(["dictation": $0 ? "device" : "server"]) }))
+                .accessibilityIdentifier("kf-setting")
+        } footer: {
+            Text("Dann geht keine Aufnahme an den Server. Kann dein Gerät nicht selbst diktieren, gibt es dort keinen Knopf „Diktieren“.")
         }
     }
 

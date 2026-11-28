@@ -48,6 +48,8 @@ final class ShellModel: NSObject, ObservableObject {
     let push = ShellPush()
     /// 2.5 A3: Medien-Tunnel fuer Web-Anrufe hinter TLS-beendenden Proxys (ShellTunnel.swift, Bruecke hkTunnel)
     let tunnel = ShellTunnelBridge(server: { AppConfig.server })
+    /// 2.6 (Bugs-DB 2274 K-F): Diktat auf dem Mac (Bruecke dictate, ShellDictation.swift)
+    lazy var dictation = ShellDictation { [weak self] e in self?.send(e) }
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -386,6 +388,7 @@ final class ShellModel: NSObject, ObservableObject {
         ShellSpotlight.shared.clear()
         push.signedOut()
         tunnel.closeAll()
+        dictation.cancelAll()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
@@ -421,6 +424,9 @@ final class ShellModel: NSObject, ObservableObject {
             if ShellLogic.micShouldActivate(muted: webView.microphoneCaptureState == .muted) {
                 webView.setMicrophoneCaptureState(.active, completionHandler: nil)
             }
+        case "dictate.start", "dictate.stop", "dictate.cancel":
+            // 2.6 (Bugs-DB 2274): nur Text ueber die Bruecke - die Aufnahme bleibt im Mac
+            if let c = ShellLogic.dictateCommand(body) { dictation.handle(c) }
         case "token":
             if let k = ShellLogic.appKey(body["token"]) {
                 AppConfig.token = k; reloadWidgets(force: true)

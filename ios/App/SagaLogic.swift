@@ -59,6 +59,8 @@ struct SagaStatus: Equatable {
     var qMax = 1000
     /// 2.6 K-G (2275): "Was du teilst, liest die KI auf {label}." - vor dem ersten Senden mit geteiltem Inhalt (RT-17)
     var shareNotice: String?
+    /// 2.6 K-F (2274): Diktat ueber den Server (15.2) - nil = nicht eingerichtet bzw. aelterer Server
+    var stt: SagaSTT?
     init() {}
     init?(data: Data) {
         guard let j = ShareJSON.obj(data) else { return nil }
@@ -73,6 +75,7 @@ struct SagaStatus: Equatable {
         caps = (j["caps"] as? [Any] ?? []).compactMap { $0 as? String }
         qMax = ShareJSON.int(j["q_max"]) ?? 1000
         shareNotice = ShareJSON.str(j["share_notice"])
+        stt = SagaSTT(j["stt"])
     }
     /// Tab "Saga" nur mit KI fuer diese Person UND einem Server, der Einwilligung + Kennenlernen-Text kennt (K-I)
     var hasPlace: Bool { enabled && consent != nil && intro != nil }
@@ -493,6 +496,8 @@ struct SagaPrefs: Equatable {
     var historyAllowed = false
     var sources: [String: Bool] = [:]
     var consent: SagaConsent?
+    /// 2.6 K-F (2274): Diktat server | device ("nur auf dem Gerät"), Standard server
+    var dictation = "server"
     init() {}
     init?(data: Data) {
         guard let j = ShareJSON.obj(data) else { return nil }
@@ -510,6 +515,7 @@ struct SagaPrefs: Equatable {
         history = ShareJSON.bool(j["history"]); historyAllowed = ShareJSON.bool(j["history_allowed"])
         for (k, v) in j["sources"] as? [String: Any] ?? [:] { sources[k] = ShareJSON.bool(v) }
         consent = SagaConsent(j["consent"])
+        dictation = ShareJSON.str(j["dictation"]) == "device" ? "device" : "server"
     }
     /// Quelle an? (fehlt = an, wie der Server)
     func source(_ k: String) -> Bool { sources[k] ?? true }
@@ -596,13 +602,17 @@ enum SagaLogic {
     /// Body fuer POST /api/ai/jobs: Bitte (+ Rueckfrage-Wahl) oder Rezept direkt (nur die Kennung, nie ein Objekt - RT-21)
     /// 2.6 K-G (2275): mit geteiltem Inhalt source "share" + shared {text, url, title, from: "app"} - text sind nur die
     /// eigenen Worte (leer = Systembitte des Servers), der geteilte Text geht nie in text (K17, kein Rueckfall)
-    static func giveBody(text: String, choice: String? = nil, note: Int? = nil, shared: SharePayload? = nil) -> [String: Any] {
-        var b: [String: Any] = ["text": String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000)), "source": "saga"]
+    /// 2.6 K-F (2274): input "dictation" nur, wenn der Text diktierte Teile enthaelt (nie mit geteiltem Inhalt, nie leer)
+    static func giveBody(text: String, choice: String? = nil, note: Int? = nil, shared: SharePayload? = nil, input: String? = nil) -> [String: Any] {
+        let t = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+        var b: [String: Any] = ["text": t, "source": "saga"]
         if let choice { b["choice"] = String(choice.prefix(200)) }
         if let note, note > 0 { b["context"] = ["note": note] }
         if let shared {
             b["source"] = "share"
             b["shared"] = ShareDraftLogic.sharedJSON(shared)
+        } else if input == "dictation", !t.isEmpty {
+            b["input"] = "dictation"
         }
         return b
     }

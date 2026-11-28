@@ -37,6 +37,10 @@ final class SagaModel: ObservableObject {
     @Published var shareLine: SharePayload?
     /// Rueckfragen zu geteiltem Inhalt: Zug -> Inhalt (geht mit der Wahl erneut mit; nur im Speicher, nach Neustart weg)
     var askShared: [String: SharePayload] = [:]
+    /// 2.6 K-F (2274): Rueckfragen zu diktierten Auftraegen: Zug -> input (geht mit der Wahl erneut mit, 15.5)
+    var askInput: [String: String] = [:]
+    /// Diktat des Gespraechs (fuer Einstellungen › Saga: Schalter "nur auf dem Gerät" sofort wirksam)
+    weak var dictation: DictationModel?
     @Published var liveJob: LiveJob?
     /// Jetziger Stand je Auftrag (Zuege mit job_id im Gespraech); weg = 404
     @Published var jobState: [Int: SagaJobDetail] = [:]
@@ -71,7 +75,7 @@ final class SagaModel: ObservableObject {
     func reset() {
         streamTask?.cancel(); jobTask?.cancel()
         thread = SagaThread(); threadLoaded = false; live = nil; liveQ = nil; liveError = nil
-        jobs = SagaJobList(); jobsLoaded = false; detail = nil; openJob = nil; jobMode = false; liveJob = nil; noteContext = nil; shareLine = nil; askShared = [:]
+        jobs = SagaJobList(); jobsLoaded = false; detail = nil; openJob = nil; jobMode = false; liveJob = nil; noteContext = nil; shareLine = nil; askShared = [:]; askInput = [:]
         jobState = [:]; jobGone = []; editing = []; toast = nil; cardError = nil; busy = false; reported = []
         staleSeen = []; settled = []; undoConflicts = [:]; lastResync = nil
     }
@@ -204,7 +208,7 @@ final class SagaModel: ObservableObject {
     /// "Auftrag geben" im Gespraech (POST /api/ai/jobs mit thread: true): status → plan | ask | refuse | error.
     /// Bitte und Ergebnis stehen danach als Zuege im Verlauf (Server); aeltere Server ohne thread: lokal angehaengt.
     func giveInThread(_ text: String, choice: String? = nil, alternative alt: SagaJobOutcome.Alternative? = nil, said: String? = nil,
-                      askShared: SharePayload? = nil) {
+                      askShared: SharePayload? = nil, input: String? = nil) {
         clearFinished()
         guard let store, liveJob == nil, live == nil else { return }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -214,7 +218,8 @@ final class SagaModel: ObservableObject {
                                            line: ShareDraftLogic.line(shareLine, asJob: true, allowed: store.shareJobsAllowed))
         guard alt != nil || !t.isEmpty || sh != nil else { return }
         // 2508: mit offener Seite als Kontext (nicht bei Rezepten, wie das Web)
-        var b = alt.map { SagaLogic.recipeBody($0, text: t) } ?? SagaLogic.giveBody(text: t, choice: choice, note: noteContext?.id, shared: sh)
+        var b = alt.map { SagaLogic.recipeBody($0, text: t) } ?? SagaLogic.giveBody(text: t, choice: choice, note: noteContext?.id, shared: sh,
+                                                                                                   input: store.features.has(DictationLogic.feature) ? input : nil)
         b["thread"] = true
         let shown = said ?? (t.isEmpty && sh != nil ? String(localized: "Kümmere dich darum.") : t)
         let n0 = maxN
@@ -240,7 +245,7 @@ final class SagaModel: ObservableObject {
                         guard let o = SagaLogic.outcome(e) else { continue }
                         // 2275: einmal verbraucht, sobald der Server etwas daraus gemacht hat (bei Fehlern bleibt die Zeile)
                         if case .error = o {} else if fresh, sh != nil, self.shareLine == sh { self.shareLine = nil }
-                        await self.landed(o, said: shown, q: t, after: n0, shared: sh)
+                        await self.landed(o, said: shown, q: t, after: n0, shared: sh, input: alt == nil && sh == nil ? input : nil)
                         return
                     }
                 }
@@ -263,7 +268,7 @@ final class SagaModel: ObservableObject {
         return true
     }
     /// Ergebnis des Planens in den Verlauf (Server-Zuege, sonst lokal)
-    private func landed(_ o: SagaJobOutcome, said: String, q: String, after n0: Int, shared: SharePayload? = nil) async {
+    private func landed(_ o: SagaJobOutcome, said: String, q: String, after n0: Int, shared: SharePayload? = nil, input: String? = nil) async {
         let now = Date().timeIntervalSince1970
         var ai: SagaTurn?
         switch o {
@@ -286,6 +291,10 @@ final class SagaModel: ObservableObject {
         // 2275: Rueckfrage zu geteiltem Inhalt merken - die Wahl schickt ihn erneut mit (14.1)
         if case .ask = o, let shared, let at = thread.turns.last(where: { $0.zug == "ask" && !$0.mine && (($0.n ?? 0) > n0 || $0.n == nil) }) {
             askShared[at.id] = shared
+        }
+        // 2274: Rueckfrage zu einem diktierten Auftrag - die Wahl schickt input erneut mit (15.5)
+        if case .ask = o, let input, let at = thread.turns.last(where: { $0.zug == "ask" && !$0.mine && (($0.n ?? 0) > n0 || $0.n == nil) }) {
+            askInput[at.id] = input
         }
         liveJob = nil
     }

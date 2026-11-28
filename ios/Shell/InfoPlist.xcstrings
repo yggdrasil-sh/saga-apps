@@ -44,31 +44,31 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "In Audio- und Videoanrufen sprechen und Sprachnachrichten aufnehmen"
+            "value": "In Audio- und Videoanrufen sprechen, Sprachnachrichten aufnehmen und Text diktieren"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Talk in audio and video calls and record voice messages"
+            "value": "Talk in audio and video calls, record voice messages and dictate text"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hablar en llamadas de audio y vídeo y grabar mensajes de voz"
+            "value": "Hablar en llamadas de audio y vídeo, grabar mensajes de voz y dictar texto"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разговаривать в аудио- и видеозвонках и записывать голосовые сообщения"
+            "value": "Разговаривать в аудио- и видеозвонках, записывать голосовые сообщения и диктовать текст"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "พูดคุยในการโทรเสียงและวิดีโอ และบันทึกข้อความเสียง"
+            "value": "พูดคุยในการโทรด้วยเสียงและวิดีโอ บันทึกข้อความเสียง และพิมพ์ด้วยเสียง"
           }
         }
       }
@@ -105,6 +105,42 @@
           "stringUnit": {
             "state": "translated",
             "value": "การโทรจะเชื่อมต่อกับอุปกรณ์ในเครือข่ายของคุณโดยตรงเมื่อเป็นไปได้"
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diktiertes auf diesem Gerät in Text umwandeln – die Aufnahme verlässt es nicht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn what you dictate into text on this device – the recording never leaves it"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir en texto lo que dictas en este dispositivo – la grabación no sale de él"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Превращать надиктованное в текст на этом устройстве – запись никуда не уходит"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แปลงเสียงพูดเป็นข้อความบนอุปกรณ์นี้ – เสียงที่บันทึกจะไม่ออกไปจากเครื่อง"
           }
         }
       }
