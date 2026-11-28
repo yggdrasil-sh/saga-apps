@@ -112,7 +112,9 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
     /** Weg fuer jetzt (15.3) */
     fun way(st: AiStatus?, features: Set<String>, lang: String): DictationLogic.Way {
         val sdk = Build.VERSION.SDK_INT
-        val deviceOk = DictationLogic.deviceOk(sdk, onDevice, probe.takeIf { probedLang == lang }, deviceFailed)
+        // Geraet zuerst: solange die Pruefung fuer diese Sprache fehlt, noch kein Weg (nie vorschnell der Server)
+        if (probedLang != lang) return DictationLogic.Way.NONE
+        val deviceOk = DictationLogic.deviceOk(sdk, onDevice, probe, deviceFailed)
         val aistt1 = DictationLogic.FEATURE in features
         val stt = st?.stt
         val w = DictationLogic.decide(
@@ -143,10 +145,14 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
 
     /** Server-Weg: der erste Tipp zeigt nur den Hinweis (true = nicht starten) */
     fun tapOnlyNotice(way: DictationLogic.Way, key: String): Boolean {
-        if (!DictationLogic.tapOnlyShowsNotice(way, ackKey, key, primed)) return false
+        // primed gilt nur fuer den Hinweis, der gezeigt wurde (anderer Host/Netz -> wieder zuerst der Hinweis)
+        if (!DictationLogic.tapOnlyShowsNotice(way, ackKey, key, primed && primedKey == key)) return false
         primed = true
+        primedKey = key
         return true
     }
+
+    private var primedKey: String? = null
 
     /**
      * Start nach dem Tipp der Person (Mikrofon-Recht ist da). DEVICE mit fehlendem Sprachpaket -> nachladen (Zeile
@@ -328,6 +334,8 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
                     deviceTag = tag ?: deviceTag
                     if (p == DictationLogic.Probe.READY || p == DictationLogic.Probe.UNAVAILABLE) break
                 }
+                // 15.3: Sprachpaket doch nicht verfuegbar -> wie ein Ausfall beim Start (Server-Weg zeigt zuerst stt.notice)
+                if (probe == DictationLogic.Probe.UNAVAILABLE) deviceUnavailable()
                 if (probe != DictationLogic.Probe.READY) message = UiText.Res(R.string.kf_failed)
             } catch (e: CancellationException) {
                 throw e
@@ -464,7 +472,14 @@ object DeviceSupport {
     suspend fun check(context: Context, lang: String): Pair<DictationLogic.Probe, String?> {
         if (Build.VERSION.SDK_INT < 33) return DictationLogic.Probe.UNKNOWN to null
         return withContext(Dispatchers.Main) {
-            withTimeoutOrNull(5_000) { check33(context, lang) } ?: (DictationLogic.Probe.UNKNOWN to null)
+            // Erkenner laesst sich nicht anlegen o. Ae.: wie API 31/32 erst beim Start pruefen (kein Absturz im LaunchedEffect)
+            try {
+                withTimeoutOrNull(5_000) { check33(context, lang) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: (DictationLogic.Probe.UNKNOWN to null)
         }
     }
 
