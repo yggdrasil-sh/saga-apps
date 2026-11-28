@@ -151,6 +151,30 @@ final class DictationModel: ObservableObject {
     private var ticker: Task<Void, Never>?
     private var upload: Task<Void, Never>?
     private var gen = 0
+    private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+
+    /// Hintergrund bzw. Unterbrechung (Anruf, Siri, Wecker): Mikrofon sofort zu, Aufnahme verwerfen - nie im Hintergrund
+    /// weiter aufnehmen (UIBackgroundModes audio) und nie haengen bleiben (AVAudioEngine startet nach einer Unterbrechung
+    /// nicht von selbst neu). "Wird zu Text …" (Mikrofon schon zu) laeuft weiter.
+    init() {
+        #if os(iOS)
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.capturing == true { self?.cancel() } }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            let began = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began
+            MainActor.assumeIsolated {
+                guard began, let self, self.capturing else { return }
+                self.cancel(); self.message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.")
+            }
+        })
+        #endif
+    }
+    deinit { for o in observers { NotificationCenter.default.removeObserver(o) } }
+
+    /// Mikrofon offen bzw. wird gerade geoeffnet (nicht: "Wird zu Text …")
+    var capturing: Bool { phase == .starting || phase == .loading || phase == .recording }
 
     var lang: String { DictationLogic.lang(AppConfig.appLanguage) }
     var stt: SagaSTT? { store?.sagaStatus?.stt }

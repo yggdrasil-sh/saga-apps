@@ -48,6 +48,21 @@ final class DictationUITests: XCTestCase {
         XCTAssertTrue(el(app2, "kf-message").label.contains("Nichts verstanden"))
     }
 
+    /// Pruefung: App in den Hintergrund waehrend der Aufnahme -> Aufnahme verworfen (Mikrofon zu), nichts eingefuegt
+    func testBackgroundCancels() {
+        let app = launch(["-hkKFPreview", "saga", "-hkDictFakeMic", "YES", "-hkDictDeviceOK", "NO", "-hk.dictation.noticeSeen", "none"])
+        let mic = el(app, "kf-dictate")
+        XCTAssertTrue(mic.waitForExistence(timeout: 20))
+        mic.tap(); sleep(1); mic.tap()
+        XCTAssertTrue(el(app, "kf-done").waitForExistence(timeout: 5), "Aufnahme laeuft")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(el(app, "kf-dictate").waitForExistence(timeout: 10))
+        XCTAssertFalse(el(app, "kf-done").exists, "nach dem Hintergrund keine Aufnahme mehr")
+        XCTAssertFalse(el(app, "kf-message").exists, "verworfen ohne Meldung, ohne Anfrage")
+    }
+
     /// Geraete-Weg: Zeile "Auf diesem Geraet ..." (Simulator: erzwungen)
     func testDeviceRouteNotice() {
         let app = launch(["-hkKFPreview", "saga", "-hkDictDeviceOK", "YES"])
