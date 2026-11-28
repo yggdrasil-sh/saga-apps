@@ -12,11 +12,11 @@ final class DictationUITests: XCTestCase {
         app.launch()
         return app
     }
-    private func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+    private func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
     /// Server-Weg: Knopf da, Zeile vor dem Start; erster Tipp startet nicht (nur Hinweis), zweiter startet; Abbrechen ohne Text
     func testServerRouteNoticeFirst() {
-        let app = launch(["-hkKFPreview", "saga", "-hkDictFakeMic", "YES", "-hkDictDeviceOK", "NO"])
+        let app = launch(["-hkKFPreview", "saga", "-hkDictFakeMic", "YES", "-hkDictDeviceOK", "NO", "-hk.dictation.noticeSeen", "none"])
         let mic = el(app, "kf-dictate")
         XCTAssertTrue(mic.waitForExistence(timeout: 20), "Knopf Diktieren da")
         XCTAssertEqual(mic.label, "Diktieren")
@@ -78,7 +78,8 @@ final class DictationUITests: XCTestCase {
         let app = launch(["-hkKFPreview", "einstellung"])
         XCTAssertTrue(el(app, "kf-setting").waitForExistence(timeout: 20), "Schalter da")
         let app2 = launch(["-hkKFPreview", "einstellung", "-hkKFVorher", "YES"])
-        XCTAssertTrue(app2.staticTexts["Meine Daten"].waitForExistence(timeout: 20) || app2.buttons["Alles löschen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app2.navigationBars["Saga"].waitForExistence(timeout: 20), "Einstellungen › Saga offen")
+        sleep(2)
         XCTAssertFalse(el(app2, "kf-setting").exists, "ohne aistt1 kein Schalter")
     }
 }
