@@ -65,6 +65,15 @@ class Kf2274ShotsTest : Kf2274Base() {
         }
     }
 
+    /** echter Tipp (Shell "input tap") in die Mitte des Knotens */
+    private fun tap(n: android.view.accessibility.AccessibilityNodeInfo) {
+        val r = android.graphics.Rect().also { n.getBoundsInScreen(it) }
+        ins.uiAutomation.executeShellCommand("input tap ${r.centerX()} ${r.centerY()}").use { pfd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).readBytes()
+        }
+        Thread.sleep(600)
+    }
+
     private fun session() = SagaSessions.of(app.repo, "${app.repo.server.value}|${app.repo.account.value}")
 
     private fun ctl(): Dictation {
@@ -191,12 +200,12 @@ class Kf2274ShotsTest : Kf2274Base() {
             assertNotNull("Server-Knopf", desc("Diktieren", 8000))
             dictationPref = "device"                                           // Server: jetzt "device"
             val n0 = synchronized(reqs) { reqs.size }
-            assertTrue(click(bottomTab("Heute")!!))
+            tap(bottomTab("Heute")!!)
             assertNotNull("Heute", text("offene Aufgaben", 10000))
             val endGone = System.currentTimeMillis() + 5000
             while (text("Als Auftrag", 300) != null && System.currentTimeMillis() < endGone) Thread.sleep(200)
             var back = false
-            repeat(3) { if (!back) { bottomTab("Saga")?.let { click(it) }; back = text("Als Auftrag", 5000) != null } }
+            repeat(3) { if (!back) { bottomTab("Saga")?.let { tap(it) }; back = text("Als Auftrag", 5000) != null } }
             assertTrue("zurueck in Saga", back)
             // erst das Neuladen abwarten, dann pruefen, dass der Knopf wegbleibt (nicht den Moment vor dem Zeichnen werten)
             val end = System.currentTimeMillis() + 5000
