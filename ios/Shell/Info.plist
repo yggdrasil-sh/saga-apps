@@ -47,7 +47,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Calls connect directly to devices in your network when possible</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Talk in audio and video calls and record voice messages</string>
+	<string>Talk in audio and video calls, record voice messages and dictate text</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn what you dictate into text on this device – the recording never leaves it</string>
 	<key>SagaAppGroup</key>
 	<string>$(SAGA_SHELL_APP_GROUP)</string>
 	<key>SagaDefaultServer</key>

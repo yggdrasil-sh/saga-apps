@@ -224,6 +224,15 @@ jobs:
         with:
           xcode-version: latest-stable
       - run: command -v xcodegen >/dev/null || brew install xcodegen
+      # Die Info.plist-Dateien sind eingecheckt (Bauen direkt in Xcode), werden aber aus ios/project.yml erzeugt.
+      # Weichen sie ab, fehlen z. B. Berechtigungstexte, wenn jemand ohne xcodegen baut.
+      - name: Info.plist aktuell (xcodegen)
+        run: |
+          (cd ios && xcodegen generate --quiet)
+          if ! git diff --exit-code -- 'ios/*Info.plist'; then
+            echo "::error::ios/*Info.plist weicht von ios/project.yml ab - in ios/ xcodegen generate ausfuehren und die Info.plist-Dateien einchecken"
+            exit 1
+          fi
       - name: Zertifikat und API-Schluessel
         id: keys
         env:

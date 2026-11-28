@@ -49,9 +49,11 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos for notes, scan QR codes to sign in and make video calls</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Talk in audio and video calls and record voice messages</string>
+	<string>Talk in audio and video calls, record voice messages and dictate text</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save images and videos from notes and chats</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn what you dictate into text on this device – the recording never leaves it</string>
 	<key>SagaAppGroup</key>
 	<string>$(SAGA_APP_GROUP)</string>
 	<key>SagaDefaultServer</key>
