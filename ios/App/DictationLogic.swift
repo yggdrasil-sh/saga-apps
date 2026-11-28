@@ -57,6 +57,8 @@ enum DictationLogic {
         if aistt1 && sttOn && dictation == "server" && fmtOK { return .server }
         return .none
     }
+    /// ai_prefs.dictation fuer decide: noch nicht vom Server gelesen (Ladefehler) -> "device" (kein Server-Weg, 15.7)
+    static func prefDictation(_ v: String, known: Bool) -> String { known && v == "server" ? "server" : "device" }
     static func fmtOK(_ formats: [String]) -> Bool { serverFormat(formats) != nil }
     /// ogg, wenn der Dienst es annimmt, sonst wav (15.1 "Format waehlen")
     static func serverFormat(_ formats: [String]) -> String? {

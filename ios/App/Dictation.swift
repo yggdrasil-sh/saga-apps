@@ -35,6 +35,9 @@ final class DictationServerRecorder {
     var status: (secs: Double, level: Double) { q.sync { (Double(samples) / rate, DictationLogic.level(rms: lastRMS)) } }
 
     func start() throws {
+        do { try open() } catch { stopEngine(); throw error }             // Startfehler: Tap weg, Audio-Sitzung frei
+    }
+    private func open() throws {
         #if os(iOS)
         let s = AVAudioSession.sharedInstance()
         try s.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -46,9 +49,9 @@ final class DictationServerRecorder {
         guard fmt.sampleRate > 0, fmt.channelCount > 0, let c = AVAudioConverter(from: fmt, to: target) else { throw VoiceCodecError.format }
         conv = c
         input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in self?.q.async { self?.push(buf) } }
+        engine = e
         e.prepare()
         try e.start()
-        engine = e
     }
     private nonisolated func push(_ buf: AVAudioPCMBuffer) {
         guard let c = conv else { return }
@@ -140,6 +143,8 @@ final class DictationModel: ObservableObject {
     @Published private(set) var seen: String? = UserDefaults.standard.string(forKey: DictationModel.seenKey)
     /// ai_prefs.dictation (server | device)
     @Published private(set) var dictation = "server"
+    /// ai_prefs.dictation schon vom Server gelesen (sonst kein Server-Weg)
+    private var prefsKnown = false
 
     static let seenKey = "hk.dictation.noticeSeen"
     weak var store: Store?
@@ -194,17 +199,18 @@ final class DictationModel: ObservableObject {
     /// Weg neu bestimmen (Status, Merkmale, Einstellung, Geraet)
     func refresh(prefs: Bool = true) async {
         guard let store else { return }
-        if prefs, aistt1, stt != nil, let (d, code) = try? await store.apiResponse("api/ai/prefs"), code == 200,
-           let j = ShareJSON.obj(d) { dictation = ShareJSON.str(j["dictation"]) == "device" ? "device" : "server" }
+        // Einstellung der Person (15.7) ueber SagaModel.loadPrefs; ist sie (noch) nicht geladen, gilt "nur auf dem Geraet"
+        // - sonst ginge bei einem Ladefehler eine Aufnahme trotz "device" an den Server (der dann erst mit 409 ablehnt)
+        if prefs, aistt1, stt != nil, let p = await store.saga.loadPrefs() { dictation = p.dictation; prefsKnown = true }
         let l = lang
         if deviceOK[l] == nil { deviceOK[l] = await DeviceDictation.available(lang: l) }
         decide()
     }
-    func prefsChanged(_ v: String) { dictation = v == "device" ? "device" : "server"; decide() }
+    func prefsChanged(_ v: String) { dictation = v == "device" ? "device" : "server"; prefsKnown = true; decide() }
     private func decide() {
         let s = stt
         let r = DictationLogic.decide(deviceOK: (deviceOK[lang] ?? false) && !deviceBroken, aistt1: aistt1, sttOn: s?.usable ?? false,
-                                      dictation: dictation, fmtOK: DictationLogic.fmtOK(s?.formats ?? []))
+                                      dictation: DictationLogic.prefDictation(dictation, known: prefsKnown), fmtOK: DictationLogic.fmtOK(s?.formats ?? []))
         if r != route { route = r; armed = false }
         if r == .none && phase != .idle { cancel() }
     }
@@ -344,7 +350,7 @@ final class DictationModel: ObservableObject {
         case .error(let m): message = m.isEmpty ? String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.") : m
         case .hide: route = .none
         case .consent: message = nil
-        case .redecide(let m): message = m.isEmpty ? nil : m; dictation = "device"; decide()
+        case .redecide(let m): message = m.isEmpty ? nil : m; dictation = "device"; prefsKnown = true; decide()
         case .login: message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.")
         }
         if DictationLogic.reloadsStatus(code: code, body: body) || code == 403 {

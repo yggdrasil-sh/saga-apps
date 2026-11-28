@@ -161,6 +161,13 @@ func dictationTests() {
     let errs = v["errors"] as? [[String: Any]] ?? []
     check(errs.count >= 15, "Fehler-Tabelle vollstaendig (\(errs.count))")
 
+    // Pruefung: Einstellung nicht geladen -> wie "nur auf dem Geraet" (kein Server-Weg trotz device)
+    check(DictationLogic.prefDictation("server", known: false) == "device" && DictationLogic.prefDictation("server", known: true) == "server"
+          && DictationLogic.prefDictation("device", known: true) == "device", "Einstellung unbekannt -> kein Server-Weg")
+    check(DictationLogic.decide(deviceOK: false, aistt1: true, sttOn: true, dictation: DictationLogic.prefDictation("server", known: false), fmtOK: true) == .none
+          && DictationLogic.decide(deviceOK: true, aistt1: true, sttOn: true, dictation: DictationLogic.prefDictation("server", known: false), fmtOK: true) == .device,
+          "ohne Einstellung: Geraet ja, Server nein")
+
     // --- WAV / Ogg: Kopf und Dauer ---------------------------------------------------------------------------------------
     let w60 = DictationLogic.wav(rate: 16_000, pcm: Data(count: 16_000 * 2 * 60))
     check(w60.count == 1_920_044, "WAV 60 s 16 kHz = 1 920 044 Bytes (Vektor wav_60s_16k)")
