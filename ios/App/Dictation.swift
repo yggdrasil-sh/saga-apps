@@ -388,9 +388,10 @@ struct DictationStrip: View {
             }
             if d.showsNotice, let n = d.noticeText {
                 Label { Text(verbatim: n).fixedSize(horizontal: false, vertical: true) } icon: {
-                    Image(systemName: d.route == .device ? "iphone" : "arrow.up.forward.circle")
+                    Image(systemName: d.route == .device ? "iphone" : "arrow.up.forward.circle").accessibilityHidden(true)
                 }
                 .font(.footnote).foregroundStyle(d.armed ? Color.primary : Color.secondary)
+                .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: n))   // VoiceOver: nur der Satz
                 .accessibilityIdentifier("kf-notice")
             }
             if let m = d.message, d.phase == .idle {

@@ -40,7 +40,7 @@ final class DeviceDictation {
     /// Kann dieses Geraet `lang` selbst erkennen? (Modell nachladen ist erlaubt; Simulator: nein)
     static func available(lang: String) async -> Bool {
         #if DEBUG
-        if let v = UserDefaults.standard.object(forKey: "hkDictDeviceOK") as? Bool { return v }   // nur Tests/Bilder
+        if UserDefaults.standard.object(forKey: "hkDictDeviceOK") != nil { return UserDefaults.standard.bool(forKey: "hkDictDeviceOK") }   // nur Tests/Bilder (Startparameter YES/NO)
         #endif
         #if targetEnvironment(simulator)
         return false

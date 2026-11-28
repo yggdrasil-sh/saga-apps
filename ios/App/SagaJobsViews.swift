@@ -176,7 +176,8 @@ struct SagaOriginLines: View {
             VStack(alignment: .leading, spacing: 6) {
                 if o.kind == "dictation" {                                // 2274: "Diktiert" mit Mikrofon (Symbol + Text)
                     Label { Text(verbatim: o.text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "mic").accessibilityHidden(true) }
-                        .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("kf-origin")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: o.text)).accessibilityIdentifier("kf-origin")
                 } else {
                     Text(verbatim: o.text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("kg-origin")
