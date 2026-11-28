@@ -8,6 +8,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **iOS/iPadOS und Mac: Diktat im Ort „Saga“** (2274, K-F, APP-API-KI §15, Server mit `aistt1`): Am Eingabefeld
+  (Frage und „Als Auftrag“) gibt es den Knopf „Diktieren“. Gerät zuerst – SpeechAnalyzer mit SpeechTranscriber, Rückfall
+  DictationTranscriber, Sprache = App-Sprache; fehlt das Sprachpaket, lädt es das System („Sprachpaket wird geladen …“).
+  Kann das Gerät die Sprache nicht, geht die Aufnahme nur dann an den Server (Ogg/Opus bzw. WAV, nur im Speicher), wenn
+  der Admin Diktat eingerichtet hat und „Diktat nur auf dem Gerät“ aus ist – sonst gibt es keinen Knopf. Vor dem ersten
+  Start und während der Aufnahme steht, wohin die Aufnahme geht; auf dem Server-Weg zeigt der erste Tipp nur diesen
+  Hinweis. Zeit, Pegel, „Fertig“/„Abbrechen“, höchstens 60 Sekunden; der Text kommt an die Schreibmarke und wird nie
+  von selbst gesendet. Diktierte Aufträge tragen auf der Plan-Karte „Diktiert“ (Mikrofon) und bei Anweisungen an die KI
+  ⚠ mit dem Warntext des Servers. Einstellungen › Saga: „Diktat nur auf dem Gerät“. Die Mac-Hülle meldet die Fähigkeit
+  `dictate` und erkennt auf dem Mac (keine Aufnahme über die Brücke, nur Text).
 - **Android: Geteiltes an Saga als Auftrag** (2275, K-G, Server mit `aishare1`, APP-API-KI §14.1): Im Teilen-Dialog
   (Text oder Link aus einer anderen App) gibt es neben „Als Seite“/„Als Aufgabe“ die Option „{Name} soll sich kümmern …“
   – nur mit Aufträgen, Fähigkeit `ai_act` und Einwilligung. Sie führt in den Ort „Saga“: „Als Auftrag“ an, über dem Feld

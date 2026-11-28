@@ -231,7 +231,10 @@ final class DictationModel: ObservableObject {
             case "denied": message = String(localized: "Ohne Mikrofon geht kein Diktat.")
             case "unavailable":
                 deviceBroken = true; decide()                                 // 15.3: neu entscheiden, Server nur nach Hinweis
-                if route != .server { message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.") }
+                if route == .server {                                         // zuerst stt.notice zeigen, nie selbst starten
+                    armed = true
+                    if let n = noticeText { AccessibilityNotification.Announcement(n).post() }
+                } else { message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.") }
             default: message = String(localized: "Das Diktat hat nicht geklappt. Dein Text bleibt stehen.")
             }
         }
