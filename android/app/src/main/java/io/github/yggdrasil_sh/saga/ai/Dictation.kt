@@ -86,7 +86,11 @@ class Dictation(private val app: Context, private val repo: SagaRepository, priv
         private set
     /** Tag des Erkenners aus der Sprachliste (API 33+) */
     private var deviceTag: String? = null
-    private var probedLang: String? = null
+    /**
+     * Sprache der letzten Pruefung - Compose-Zustand: way() kehrt vorher frueh zurueck, ohne probe/deviceFailed/pref zu
+     * lesen; als einfaches Feld haette das Ende der Pruefung nie neu gezeichnet (Knopf erst nach der naechsten Bedienung)
+     */
+    private var probedLang by mutableStateOf<String?>(null)
     /** Geraete-Weg beim Start ausgefallen (unavailable) - fuer diese Sitzung neu entschieden ohne Geraet (Geraetetest setzt es) */
     var deviceFailed by mutableStateOf(false)
         internal set

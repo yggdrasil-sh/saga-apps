@@ -489,6 +489,8 @@ class DictationTest {
         assertTrue("onEndOfSpeech startet die Frist", end.contains("armResultFallback(r)"))
         val done = d.substringAfter("fun done()").substringBefore("fun cancel()")
         assertTrue("Fertig startet die Frist", done.contains("armResultFallback(r)"))
+        // way() liest probedLang zuerst - das muss Compose-Zustand sein, sonst zeichnet das Ende der Pruefung nicht neu
+        assertTrue(d.contains("private var probedLang by mutableStateOf<String?>(null)"))
         // Auflage 7: Schalter bei jedem Betreten (LaunchedEffect ohne "nur wenn null") und beim Zurueckkehren neu laden
         val ui = all.first { it.name == "SagaDictation.kt" }.readText()
         assertFalse(ui.contains("ctl.pref == null"))
