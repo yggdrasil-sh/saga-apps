@@ -76,6 +76,8 @@ final class DeviceDictation {
     private var lastPartial: Double?
     private var finished = false
     private var cancelled = false
+    /// "Fertig" kam schon (auch waehrend des Startens): kein Mikrofon mehr oeffnen
+    private var stopping = false
     private var askedSpeech = false
     private var resultError = false
 
@@ -116,6 +118,7 @@ final class DeviceDictation {
         do { try await an.start(inputSequence: seq) }
         catch { await startFailed(); return }
         guard !cancelled else { await an.cancelAndFinishNow(); return }
+        guard !stopping else { return }                                  // stop() schliesst die Analyse ab
         do { try startAudio(to: fmt, into: cont) }
         catch { teardownAudio(); await an.cancelAndFinishNow(); emit(.error("failed")); return }
         startedAt = Date()
@@ -206,7 +209,8 @@ final class DeviceDictation {
 
     /// Fertig (bzw. 60 s erreicht): Aufnahme zu, Rest erkennen, .done mit dem ganzen Text
     func stop(limit: Bool = false) async {
-        guard !finished, !cancelled else { return }
+        guard !finished, !cancelled, !stopping else { return }
+        stopping = true
         let dur = min(DictationLogic.maxS, seconds)
         teardownAudio()
         feed?.finish(); feed = nil
