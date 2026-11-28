@@ -1838,9 +1838,14 @@ struct ListBlock: View {
     let style: String
     let path: [Int]
     @EnvironmentObject var ed: PageEditor
+    /// 2665: Abhaken aendert nur das (gleiche) Punkt-Objekt, ed.changed() meldet es nur an doc. Ohne Fokuswechsel
+    /// (Lesen, nichts fokussiert) sah SwiftUI keine geaenderte Eingabe und zeichnete die Liste nicht neu - der Haken
+    /// war gespeichert, aber unsichtbar. Der Zaehler macht die Liste selbst ungueltig.
+    @State private var redraw = 0
     private func key(_ i: Int) -> String { ([blockID] + (path + [i]).map(String.init)).joined(separator: "/") }
 
     var body: some View {
+        let _ = redraw
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, raw in
                 if let it = raw as? NSMutableDictionary {
@@ -1849,7 +1854,7 @@ struct ListBlock: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if style == "checklist" {
                             Button {
-                                let m = meta ?? NSMutableDictionary(); m["checked"] = !checked; it["meta"] = m; ed.changed()
+                                let m = meta ?? NSMutableDictionary(); m["checked"] = !checked; it["meta"] = m; redraw &+= 1; ed.changed()
                             } label: { CheckBoxIcon(on: checked) }
                             .buttonStyle(.plain)
                             .disabled(ed.locked)                               // nur Lesen/Kommentieren oder gesperrt: nicht abhaken, sichtbar gedimmt

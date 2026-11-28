@@ -10,6 +10,11 @@ enum E2Preview {
     static let page = #"""
 {"id": 1, "title": "Planung", "rev": 5, "format": "blocks", "role": "owner", "body": "{\"blocks\": [{\"id\": \"h1\", \"type\": \"header\", \"data\": {\"text\": \"Wochenplan\", \"level\": 2}}, {\"id\": \"a1\", \"type\": \"paragraph\", \"data\": {\"text\": \"Montag: <span class=\\\"hk-c-blue\\\">Kickoff</span> mit <span class=\\\"hk-mention\\\" data-u=\\\"~bbbbbbbbbbbbbbbb\\\">Bert</span>, danach <mark class=\\\"hk-bg-green\\\">Review</mark>.\"}}, {\"id\": \"a2\", \"type\": \"paragraph\", \"data\": {\"text\": \"Formel: <code class=\\\"hk-math\\\">E = mc^2</code> und <b><span class=\\\"hk-c-red\\\">dringend</span></b>\"}}, {\"id\": \"a3\", \"type\": \"paragraph\", \"data\": {\"text\": \"Dienstag: Entwurf an alle schicken\"}}, {\"id\": \"a3-k\", \"type\": \"paragraph\", \"data\": {\"text\": \"Dienstag: Entwurf bis Mittag an das Team\"}, \"tunes\": {\"hkconflict\": {\"by\": \"~bbbbbbbbbbbbbbbb\", \"name\": \"Bert Beispiel\", \"of\": \"a3\"}}}, {\"id\": \"a4\", \"type\": \"paragraph\", \"data\": {\"text\": \"Mittwoch: Abnahme vorbereiten\"}}]}", "people": {"~bbbbbbbbbbbbbbbb": {"name": "Bert Beispiel", "me": false}}}
 """#
+    /// Bugs-DB 2665: -hkE2Preview checkliste - Checkliste, wie sie per MCP/Markdown entsteht (Block-IDs md1...), Lesen
+    /// ohne Fokus. UI-Test: Tests/Checklist (Kaestchen antippen -> Haken sofort sichtbar)
+    static let checklist = #"""
+{"id": 1, "title": "Einkaufsliste", "rev": 3, "format": "blocks", "role": "owner", "body": "{\"blocks\": [{\"id\": \"md1\", \"type\": \"header\", \"data\": {\"text\": \"Einkauf\", \"level\": 2}}, {\"id\": \"md2\", \"type\": \"list\", \"data\": {\"style\": \"checklist\", \"items\": [{\"content\": \"Milch\", \"meta\": {\"checked\": false}, \"items\": []}, {\"content\": \"Brot\", \"meta\": {\"checked\": false}, \"items\": []}, {\"content\": \"Äpfel\", \"meta\": {\"checked\": true}, \"items\": []}]}}]}"}
+"""#
     static let tasks = #"""
 {"done": [], "items": [{"assignees": [], "done": false, "due": "2026-10-20", "edit": false, "id": 8, "key": "r:8", "kind": "row", "overdue": true, "prio": 3, "src": 6, "text": "Testen"}, {"done": false, "due": "2026-10-28", "id": 1, "key": "t:1", "kind": "task", "overdue": false, "prio": 2, "repeat": null, "text": "Inbox-Aufgabe"}, {"done": false, "due": "2026-10-28", "id": 2, "key": "t:2", "kind": "task", "overdue": false, "prio": 1, "repeat": null, "text": "Rechnung bezahlen"}, {"assignees": ["~aaaaaaaaaaaaaaaa", "~bbbbbbbbbbbbbbbb"], "done": false, "due": "2026-10-28", "edit": true, "id": 7, "key": "r:7", "kind": "row", "overdue": false, "prio": 1, "src": 6, "text": "Bauen", "time": "09:30"}, {"assignees": ["~aaaaaaaaaaaaaaaa"], "done": false, "due": "2026-10-29", "due_end": "2026-10-31", "edit": true, "id": 9, "key": "r:9", "kind": "row", "overdue": false, "prio": 2, "src": 6, "text": "Planen"}], "limits": {"rows": 500, "sources": 20}, "open": [{"id": 1, "text": "Inbox-Aufgabe", "due": "2026-10-28", "prio": 2}, {"id": 2, "text": "Rechnung bezahlen", "due": "2026-10-28", "prio": 1}], "people": {"~aaaaaaaaaaaaaaaa": {"name": "Anna Beispiel", "avatar": null, "me": true}, "~bbbbbbbbbbbbbbbb": {"name": "Bert Beispiel", "avatar": null, "me": false}}, "sources": [{"count": 3, "db": 6, "icon": "☑️", "map": {"assignee": "wer", "done": "st", "done_type": "status", "done_value": "fertig", "due": "fl", "open_value": "neu", "prio": "pr", "prio_values": {"1": "h", "2": "m", "3": "n"}}, "own": true, "role": "owner", "scope": "all", "title": "Projekt Alpha", "truncated": false}]}
 """#
@@ -69,7 +74,7 @@ struct E2PreviewView: View {
             if E2Preview.mode == "aufgaben" {
                 store.previewTasks(Data(E2Preview.tasks.utf8))
             } else {
-                await doc.previewApply(E2Preview.page, store: store)
+                await doc.previewApply(E2Preview.mode == "checkliste" ? E2Preview.checklist : E2Preview.page, store: store)
                 let e = PageEditor(doc: doc); e.store = store
                 e.presenceMarks = ["a1": [PresenceMark(name: "Bert Beispiel", color: "pink")]]
                 ed = e
