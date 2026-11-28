@@ -184,9 +184,14 @@ class Kf2274ShotsTest : Kf2274Base() {
             click(find(8000) { it.text?.toString() == "Heute" }!!)
             Thread.sleep(800)
             assertTrue("zurueck in Saga", openSaga())
-            assertTrue("Schalter neu geladen -> kein Knopf", gone("Diktieren"))
-            assertEquals("device", c.pref)
+            // erst das Neuladen abwarten, dann pruefen, dass der Knopf wegbleibt (nicht den Moment vor dem Zeichnen werten)
+            val end = System.currentTimeMillis() + 5000
+            while (c.pref != "device" && System.currentTimeMillis() < end) Thread.sleep(200)
+            assertEquals("Schalter beim Betreten neu geladen", "device", c.pref)
             assertTrue("prefs mindestens zweimal geholt", count("GET", "api/ai/prefs") >= 2)
+            assertNotNull("Feld steht", find(5000) { it.isEditable })
+            Thread.sleep(800)
+            assertNull("kein Knopf nach dem Neuladen", desc("Diktieren", 1500))
         }
     }
 
