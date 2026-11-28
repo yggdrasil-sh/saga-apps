@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.6 K-F (Bugs-DB 2274) Diktat im Ort "Saga"; Wortlaut = tests/vectors/stt_contract.json ui (Test DictationTest) -->
+<resources>
+    <string name="kf_button">Diktieren</string>
+    <string name="kf_device">Auf diesem Gerät – die Aufnahme verlässt es nicht.</string>
+    <string name="kf_recording">Aufnahme läuft</string>
+    <string name="kf_done">Fertig</string>
+    <string name="kf_cancel">Abbrechen</string>
+    <string name="kf_limit">Höchstens 60 Sekunden</string>
+    <string name="kf_working">Wird zu Text …</string>
+    <string name="kf_nothing">Nichts verstanden – versuch es noch mal.</string>
+    <string name="kf_loading">Sprachpaket wird geladen …</string>
+    <string name="kf_mic_denied">Ohne Mikrofon geht kein Diktat.</string>
+    <string name="kf_failed">Das Diktat hat nicht geklappt. Dein Text bleibt stehen.</string>
+    <string name="kf_too_big">Die Aufnahme ist zu groß.</string>
+    <string name="kf_setting">Diktat nur auf dem Gerät</string>
+    <string name="kf_setting_hint">Dann geht keine Aufnahme an den Server. Kann dein Gerät nicht selbst diktieren, gibt es dort keinen Knopf „Diktieren“.</string>
+</resources>

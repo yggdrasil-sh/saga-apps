@@ -239,6 +239,8 @@ data class SagaPrefs(
     @SerialName("history_allowed") val historyAllowed: Boolean = false,
     @SerialName("ideas_allowed") val ideasAllowed: Boolean = false,
     val consent: AiConsent? = null,
+    /** 2.6 K-F (2274): "server" (Standard) | "device" = Diktat nur auf dem Geraet (gilt fuers Konto) */
+    val dictation: String? = null,
 )
 
 /** Reine Regeln fuer den Ort "Saga" (ohne Android, Tests: SagaPlaceTest) */
@@ -498,8 +500,11 @@ object SagaLogic {
     /**
      * POST /api/ai/jobs: Bitte, ggf. Wahl aus der Rueckfrage und Kontext-Seite. thread = aus dem Gespraech im Ort "Saga"
      * (APP-API-KI 11.7): der Server legt die Bitte (me/job) und das Ergebnis (plan mit job_id, ask, refuse) als Zuege an.
+     * input = "dictation" (2274, 15.5): Text enthaelt diktierte Teile - nie zusammen mit geteiltem Inhalt (Server: 400).
      */
-    fun giveBody(text: String, choice: String? = null, note: Long? = null, thread: Boolean = false, shared: SharedPayload? = null): JsonObject = buildJsonObject {
+    fun giveBody(
+        text: String, choice: String? = null, note: Long? = null, thread: Boolean = false, shared: SharedPayload? = null, input: String? = null,
+    ): JsonObject = buildJsonObject {
         // 2275: geteilter Inhalt nur in "shared" (Datenrahmen), text = nur die eigenen Worte - nie der geteilte Text
         put("text", if (shared != null) text.trim() else text)
         if (choice != null) put("choice", choice)
@@ -508,6 +513,8 @@ object SagaLogic {
         if (shared != null) {
             put("source", "share")
             put("shared", SagaShare.sharedJson(shared))
+        } else if (input == "dictation") {
+            put("input", "dictation")
         }
     }
 

@@ -42,6 +42,8 @@ class TalkTurn(
     val mark: SharedMark? = null,
     /** 2275: Rueckfrage zu geteiltem Inhalt - geht mit der Antwort erneut mit (14.1; nur lokal, nie aus dem Verlauf) */
     val shared: SharedPayload? = null,
+    /** 2274: Rueckfrage zu einer diktierten Bitte - input "dictation" geht mit der Antwort erneut mit (15.5; nur lokal) */
+    val input: String? = null,
 ) {
     var text by mutableStateOf(text)
     var sources by mutableStateOf(sources)
@@ -83,7 +85,16 @@ class SagaSession(private val repo: SagaRepository) {
     var talkLoaded by mutableStateOf(false)
     var talkError by mutableStateOf<UiText?>(null)
     var history by mutableStateOf(false)
-    var draft by mutableStateOf("")
+    private var draftText by mutableStateOf("")
+    /** Eingabe; leer -> die Markierung "diktiert" ist vergessen (15.4) */
+    var draft: String
+        get() = draftText
+        set(v) {
+            draftText = v
+            if (v.isEmpty()) dictated = false
+        }
+    /** 2274: im Feld steht (auch nach Bearbeiten) diktierter Text */
+    var dictated by mutableStateOf(false)
     var talking by mutableStateOf(false)
     /** Umschalter "Als Auftrag" (11.7): aus = Frage (POST /api/ai/thread), an = Auftrag (POST /api/ai/jobs, thread: true) */
     var asJob by mutableStateOf(false)
@@ -141,7 +152,17 @@ class SagaSession(private val repo: SagaRepository) {
         turns.filter { it.zug == "plan" && it.jobId != null && SagaLogic.resyncDue(it.detail?.state) }.forEach { loadJob(it) }
     }
 
-    fun close() = scope.cancel()
+    /** 2274: Diktat (lebt mit dem Zustand des Orts; ein anderes Konto bekommt ein neues) */
+    var dictationCtl: io.github.yggdrasil_sh.saga.ai.Dictation? = null
+        private set
+
+    fun dictation(app: android.content.Context): io.github.yggdrasil_sh.saga.ai.Dictation =
+        dictationCtl ?: io.github.yggdrasil_sh.saga.ai.Dictation(app.applicationContext, repo, scope).also { dictationCtl = it }
+
+    fun close() {
+        dictationCtl?.cancel()
+        scope.cancel()
+    }
 
     // ------------------------------------------------------------------ Gespraech
 
@@ -234,7 +255,7 @@ class SagaSession(private val repo: SagaRepository) {
      */
     fun giveInThread(
         text: String, choice: String? = null, recipe: RefuseAlternative? = null, said: String? = null, thinking: String, ready: String,
-        shared: SharedPayload? = null,
+        shared: SharedPayload? = null, input: String? = null,
     ) {
         val t = text.trim()
         // 2275: geteilter Inhalt nur mit einem neuen Auftrag (aus der Zeile) bzw. der Antwort auf seine Rueckfrage - nie mit
@@ -243,6 +264,7 @@ class SagaSession(private val repo: SagaRepository) {
         val sh = SagaShare.sharedFor(recipe = recipe != null, choice = choice, askShared = shared, line = share)
         if ((t.isEmpty() && recipe == null && sh == null) || talking) return
         val noteId = if (recipe == null) note?.id else null              // 2508 (wie Web/iOS: nicht bei Rezepten)
+        val inp = if (recipe == null && sh == null) input else null      // 2274: nie mit Rezept oder geteiltem Inhalt
         turns.add(TalkTurn(true, said ?: t, zug = "job", mark = sh?.let { SagaShare.mark(it) }))
         val ai = TalkTurn(false, thinking, zug = "wait", created = System.currentTimeMillis() / 1000.0).apply { running = true }
         turns.add(ai)
@@ -251,7 +273,7 @@ class SagaSession(private val repo: SagaRepository) {
         talkJob = scope.launch {
             try {
                 val flow = if (recipe != null) repo.saga.giveRecipe(t, recipe, thread = true)
-                    else repo.saga.give(t, choice, note = noteId, thread = true, shared = sh)
+                    else repo.saga.give(t, choice, note = noteId, thread = true, shared = sh, input = inp)
                 flow.collect { ev ->
                     // einmal verbraucht, sobald der Server etwas daraus gemacht hat (bei Fehlern bleibt die Zeile stehen)
                     if (fresh && sh != null && share === sh && (ev is JobStreamEvent.Plan || ev is JobStreamEvent.Ask || ev is JobStreamEvent.Refuse)) share = null
@@ -265,7 +287,7 @@ class SagaSession(private val repo: SagaRepository) {
                             live = ready
                             refreshJobs()
                         }
-                        is JobStreamEvent.Ask -> replace(ai, TalkTurn(false, ev.question, zug = "ask", created = ai.created, choices = ev.choices, request = t, shared = sh))
+                        is JobStreamEvent.Ask -> replace(ai, TalkTurn(false, ev.question, zug = "ask", created = ai.created, choices = ev.choices, request = t, shared = sh, input = inp))
                         is JobStreamEvent.Refuse -> replace(ai, TalkTurn(false, ev.text, zug = "refuse", created = ai.created, request = t, alternative = ev.alternative))
                         is JobStreamEvent.Failed -> {
                             ai.zug = "job_error"

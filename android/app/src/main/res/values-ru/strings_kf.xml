@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.6 K-F (Bugs-DB 2274) Diktat im Ort "Saga"; Wortlaut = tests/vectors/stt_contract.json ui (Test DictationTest) -->
+<resources>
+    <string name="kf_button">Диктовать</string>
+    <string name="kf_device">На этом устройстве – запись никуда не уходит.</string>
+    <string name="kf_recording">Идёт запись</string>
+    <string name="kf_done">Готово</string>
+    <string name="kf_cancel">Отмена</string>
+    <string name="kf_limit">Не больше 60 секунд</string>
+    <string name="kf_working">Превращается в текст …</string>
+    <string name="kf_nothing">Ничего не разобрать – попробуй ещё раз.</string>
+    <string name="kf_loading">Загружается языковой пакет …</string>
+    <string name="kf_mic_denied">Для диктовки нужен микрофон.</string>
+    <string name="kf_failed">Диктовка не получилась. Твой текст остаётся.</string>
+    <string name="kf_too_big">Запись слишком большая.</string>
+    <string name="kf_setting">Диктовка только на устройстве</string>
+    <string name="kf_setting_hint">Тогда записи не уходят на сервер. Если устройство не умеет распознавать речь само, кнопки «Диктовать» на нём не будет.</string>
+</resources>

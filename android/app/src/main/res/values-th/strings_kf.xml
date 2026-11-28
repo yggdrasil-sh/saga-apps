@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.6 K-F (Bugs-DB 2274) Diktat im Ort "Saga"; Wortlaut = tests/vectors/stt_contract.json ui (Test DictationTest) -->
+<resources>
+    <string name="kf_button">พิมพ์ด้วยเสียง</string>
+    <string name="kf_device">บนอุปกรณ์นี้ – เสียงที่บันทึกจะไม่ออกไปจากเครื่อง</string>
+    <string name="kf_recording">กำลังบันทึก</string>
+    <string name="kf_done">เสร็จสิ้น</string>
+    <string name="kf_cancel">ยกเลิก</string>
+    <string name="kf_limit">ไม่เกิน 60 วินาที</string>
+    <string name="kf_working">กำลังแปลงเป็นข้อความ …</string>
+    <string name="kf_nothing">ไม่ได้ยินอะไรเลย – ลองอีกครั้ง</string>
+    <string name="kf_loading">กำลังโหลดชุดภาษา …</string>
+    <string name="kf_mic_denied">การพิมพ์ด้วยเสียงต้องใช้ไมโครโฟน</string>
+    <string name="kf_failed">พิมพ์ด้วยเสียงไม่สำเร็จ ข้อความของคุณยังอยู่</string>
+    <string name="kf_too_big">ไฟล์บันทึกเสียงใหญ่เกินไป</string>
+    <string name="kf_setting">พิมพ์ด้วยเสียงบนอุปกรณ์เท่านั้น</string>
+    <string name="kf_setting_hint">เสียงที่บันทึกจะไม่ถูกส่งไปที่เซิร์ฟเวอร์ ถ้าอุปกรณ์ของคุณแปลงเสียงเองไม่ได้ จะไม่มีปุ่ม “พิมพ์ด้วยเสียง”</string>
+</resources>

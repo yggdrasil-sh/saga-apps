@@ -108,6 +108,8 @@ fun SagaSettingsScreen(repo: SagaRepository, nav: AppNavigator, chrome: Chrome) 
                     val ses = sagaSession
                     if (ses.talkLoaded) ses.loadThread() else prefs?.history?.let { ses.history = it }
                 }
+                // 2274: Weg am Knopf sofort neu entscheiden
+                if (body.containsKey("dictation")) sagaSession.dictationCtl?.pref = prefs?.dictation ?: "server"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -274,6 +276,7 @@ private fun SagaSettingsBody(
             Switch(checked = on, onCheckedChange = null)
         }
     }
+    DictationSwitch(repo, p, busy, put)                           // 2.6 (2274, K-F): Diktat nur auf dem Geraet
     SagaNotifyBlock(repo, name)                                   // 2.6 (2270, K-C): Mitteilungen von {Persona}
     // Meine Daten (M7)
     HorizontalDivider(Modifier.padding(vertical = 8.dp))

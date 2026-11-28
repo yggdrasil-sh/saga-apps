@@ -75,8 +75,8 @@ class SagaService(private val repo: SagaRepository) {
     // ------------------------------------------------------------------ Auftraege
 
     /** POST /api/ai/jobs (SSE): status, dann plan | ask | refuse | error */
-    fun give(text: String, choice: String? = null, note: Long? = null, thread: Boolean = false, shared: SharedPayload? = null): Flow<JobStreamEvent> =
-        jobStream(SagaLogic.giveBody(text, choice, note, thread, shared))
+    fun give(text: String, choice: String? = null, note: Long? = null, thread: Boolean = false, shared: SharedPayload? = null, input: String? = null): Flow<JobStreamEvent> =
+        jobStream(SagaLogic.giveBody(text, choice, note, thread, shared, input))
 
     /** 2508: Titel einer Seite fuer "Zur Seite „…“" - zugleich die Probe, ob sie lesbar ist (GET /api/notes/<id>) */
     suspend fun noteTitle(id: Long): String {

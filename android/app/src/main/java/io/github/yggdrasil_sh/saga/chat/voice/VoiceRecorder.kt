@@ -32,9 +32,8 @@ interface PcmSource : Closeable {
     fun read(buf: ShortArray, off: Int, n: Int): Int
 }
 
-/** Mikrofon (Echo-/Rauschunterdrueckung und AGC, wenn das Geraet sie hat) - nur mit RECORD_AUDIO */
-class MicSource : PcmSource {
-    override val rate = OggOpus.RATE
+/** Mikrofon (Echo-/Rauschunterdrueckung und AGC, wenn das Geraet sie hat) - nur mit RECORD_AUDIO; 2274: Diktat-WAV mit 16 kHz */
+class MicSource(override val rate: Int = OggOpus.RATE) : PcmSource {
     private var rec: AudioRecord? = null
     private val fx = ArrayList<android.media.audiofx.AudioEffect>()
 

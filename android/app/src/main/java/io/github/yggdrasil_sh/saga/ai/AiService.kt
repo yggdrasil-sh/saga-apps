@@ -62,6 +62,8 @@ data class AiStatus(
     val intro: AiIntro? = null,
     /** 2.6 K-G (2275): „Was du teilst, liest die KI auf …“ - im Teilen-Weg vor dem ersten Senden zeigen */
     @SerialName("share_notice") val shareNotice: String? = null,
+    /** 2.6 K-F (2274): Diktat ueber den Server (null = nicht eingerichtet bzw. aelterer Server) */
+    val stt: SttStatus? = null,
 )
 
 /** 2.1: Persona der KI (GET /api/ai/persona, status.persona, Live-Ereignis ai.persona.changed) */

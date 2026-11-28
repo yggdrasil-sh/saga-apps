@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -228,7 +229,7 @@ fun JobTurnView(repo: SagaRepository, nav: AppNavigator, st: AiStatus, session: 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 t.choices.forEach { c ->
                     AssistChip(
-                        onClick = { session.giveInThread(t.request, choice = c, said = c, thinking = thinking, ready = ready, shared = t.shared) },
+                        onClick = { session.giveInThread(t.request, choice = c, said = c, thinking = thinking, ready = ready, shared = t.shared, input = t.input) },
                         enabled = !session.talking, label = { Text(c) }, modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
@@ -706,12 +707,20 @@ fun SagaJobScreen(repo: SagaRepository, nav: AppNavigator, chrome: Chrome, id: L
 
 /**
  * 2275: Herkunft eines Plans (origin.text, Systemtext) und bei warn ⚠ + warn_text - Symbol UND Text, nie nur Farbe;
- * TalkBack liest beides als eine Zeile.
+ * TalkBack liest beides als eine Zeile. 2274: kind "dictation" mit Mikrofon-Symbol vor "Diktiert"; warn_text kommt fertig
+ * in der Anrede der Person (du/Sie) vom Server und wird nie selbst gebildet. Unbekannte Arten: nur text.
  */
 @Composable
 internal fun OriginLines(o: io.github.yggdrasil_sh.saga.ai.PlanOrigin?) {
     if (!io.github.yggdrasil_sh.saga.ai.SagaShare.originShown(o) || o == null) return
-    Text(o.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("kg-origin"))
+    if (o.kind == "dictation") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SagaIcon(SagaIcons.mic, null, modifier = Modifier.padding(end = 6.dp).size(18.dp).testTag("kf-origin-mic"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(o.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("kg-origin"))
+        }
+    } else {
+        Text(o.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("kg-origin"))
+    }
     io.github.yggdrasil_sh.saga.ai.SagaShare.warnShown(o)?.let { w ->
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.testTag("kg-warn"), verticalAlignment = Alignment.Top) {
             Text("⚠", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(end = 6.dp))

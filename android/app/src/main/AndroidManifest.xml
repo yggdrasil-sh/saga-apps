@@ -43,6 +43,10 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <queries>
+        <!-- 2274 Diktat: Spracherkennung (nur on-device, Paketsichtbarkeit ab Android 11) -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <!-- Custom Tabs (Anmeldung im Browser) -->
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />

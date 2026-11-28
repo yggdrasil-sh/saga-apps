@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.dp
 import io.github.yggdrasil_sh.saga.R
 import io.github.yggdrasil_sh.saga.ai.AiPersonaLogic
 import io.github.yggdrasil_sh.saga.ai.AiStatus
+import io.github.yggdrasil_sh.saga.ai.Dictation
+import io.github.yggdrasil_sh.saga.ai.DictationLogic
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.yggdrasil_sh.saga.ai.SagaLogic
 import io.github.yggdrasil_sh.saga.ai.SagaShare
 import androidx.compose.ui.platform.testTag
@@ -302,11 +306,32 @@ fun SagaTalk(repo: SagaRepository, nav: AppNavigator, st: AiStatus, session: Sag
         val ready = stringResource(R.string.saga_plan_ready)
         val shared = if (job) session.share else null
         val careSaid = stringResource(R.string.kg_share_request)
+        val features by repo.serverFeatures.collectAsState()
         val submit = {
             // 2275: mit geteiltem Inhalt auch ohne eigene Worte (der Server setzt die Systembitte; im Verlauf steht dieselbe)
-            if (job) session.giveInThread(session.draft, thinking = thinking, ready = ready, said = if (session.draft.isBlank() && shared != null) careSaid else null)
+            // 2274: diktierte Teile -> input "dictation" (nur Auftraege; Fragen gehen wie getippte)
+            if (job) session.giveInThread(
+                session.draft, thinking = thinking, ready = ready, said = if (session.draft.isBlank() && shared != null) careSaid else null,
+                input = DictationLogic.input(session.dictated, DictationLogic.FEATURE in features, session.draft, shared = shared != null),
+            )
             else session.ask(session.draft)
         }
+        val maxLen = if (job) 1000 else (st.qMax.takeIf { q -> q > 0 } ?: 1000)
+        // 2274: Feld mit Schreibmarke (Diktat fuegt dort ein); Quelle der Wahrheit bleibt session.draft
+        var field by remember { mutableStateOf(TextFieldValue(session.draft, TextRange(session.draft.length))) }
+        if (field.text != session.draft) field = TextFieldValue(session.draft, TextRange(session.draft.length))
+        val dict = rememberDictation(repo, session, st)
+        val onDictated: (String) -> Unit = { piece ->
+            val base = if (field.text == session.draft) field else TextFieldValue(session.draft, TextRange(session.draft.length))
+            DictationLogic.insert(base.text, base.selection.start, base.selection.end, piece, maxLen)?.let { ins ->
+                field = TextFieldValue(ins.text, TextRange(ins.cursor))
+                session.draft = ins.text
+                session.dictated = true
+            }
+        }
+        // kein Knopf im Teilen-Modus (15.3) und waehrend einer Antwort
+        val way = if (shared != null) DictationLogic.Way.NONE else dict.way
+        val recBusy = dict.ctl.phase == Dictation.Phase.RECORDING || dict.ctl.phase == Dictation.Phase.WORKING
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 // 11.7: Umschalter "Als Auftrag" - kein Raten, ob ein Satz ein Auftrag ist
@@ -322,23 +347,29 @@ fun SagaTalk(repo: SagaRepository, nav: AppNavigator, st: AiStatus, session: Sag
                     session.note?.let { nc -> NoteLine(nc.title, enabled = !session.talking) { session.note = null } }
                     shared?.let { p -> SharedLine(p, st.shareNotice, enabled = !session.talking) { session.share = null } }
                 }
+                // 2274: wohin die Aufnahme geht - vor dem ersten Start und waehrend der Aufnahme
+                DictationNotice(dict.ctl, way, st, dict.key)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val label = stringResource(if (job) R.string.saga_job_label else R.string.saga_write_label, name)
-                    val max = if (job) 1000 else (st.qMax.takeIf { q -> q > 0 } ?: 1000)
                     OutlinedTextField(
-                        value = session.draft, onValueChange = { if (it.length <= max) session.draft = it },
+                        value = field, onValueChange = { if (it.text.length <= maxLen) { field = it; session.draft = it.text } },
                         placeholder = { Text(stringResource(if (shared != null) R.string.kg_share_hint else if (job) R.string.saga_jobs_hint else R.string.saga_write_hint, name)) },
                         maxLines = 5, enabled = !session.talking,
                         modifier = Modifier.weight(1f).semantics { contentDescription = label },
                     )
+                    if (way != DictationLogic.Way.NONE && !session.talking && !recBusy) {
+                        DictationButton(dict, way, onDictated)
+                    }
                     if (session.talking) {
                         SagaOutlinedButton(onClick = { session.stopTalk() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.saga_stop)) }
                     } else {
-                        SagaButton(onClick = submit, enabled = SagaShare.canSend(session.draft, shared), modifier = Modifier.heightIn(min = 48.dp)) {
+                        // nie automatisch senden: Senden bleibt der Knopf der Person (waehrend der Aufnahme gesperrt)
+                        SagaButton(onClick = submit, enabled = !recBusy && SagaShare.canSend(session.draft, shared), modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(stringResource(if (job) R.string.saga_give else R.string.saga_send))
                         }
                     }
                 }
+                DictationPanel(dict.ctl)
                 if (session.live.isNotBlank()) {
                     Text(
                         session.live, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,

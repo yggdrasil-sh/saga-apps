@@ -18,6 +18,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   von selbst gesendet. Diktierte Aufträge tragen auf der Plan-Karte „Diktiert“ (Mikrofon) und bei Anweisungen an die KI
   ⚠ mit dem Warntext des Servers. Einstellungen › Saga: „Diktat nur auf dem Gerät“. Die Mac-Hülle meldet die Fähigkeit
   `dictate` und erkennt auf dem Mac (keine Aufnahme über die Brücke, nur Text).
+- **Android: Diktat im Ort „Saga“** (2274, K-F, APP-API-KI §15): Mikro-Knopf „Diktieren“ (48 dp) im Eingabefeld (Frage
+  und „Als Auftrag“, nicht im Teilen-Modus). Gerät zuerst: nur der on-device-Erkenner von Android
+  (`createOnDeviceSpeechRecognizer`, ab Android 12; ab Android 13 mit Sprachliste und „Sprachpaket wird geladen …“), nie
+  der Cloud-fähige Erkenner. Sonst – Server mit `aistt1`, Diktat eingerichtet, Schalter nicht „nur auf dem Gerät“ – geht
+  die Aufnahme nur im Speicher an `POST /api/ai/transcribe` (Ogg/Opus ab Android 10, darunter WAV 16 kHz mono); sonst
+  gibt es keinen Knopf. Vor dem ersten Start und während der Aufnahme steht, wohin sie geht („Auf diesem Gerät …“ bzw. der
+  Satz des Servers); auf dem Server-Weg zeigt der erste Tipp nur diesen Hinweis. Zeit, Pegel, „Fertig“/„Abbrechen“,
+  höchstens 60 s; der Text landet an der Schreibmarke und wird nie von selbst gesendet. Aufträge mit diktierten Teilen
+  gehen mit `input: "dictation"`, die Plan-Karte zeigt Mikrofon-Symbol + „Diktiert“ und ggf. ⚠ mit dem Warntext des Servers (du/Sie).
+  Einstellungen › Saga: „Diktat nur auf dem Gerät“. Mikrofon-Recht wird erst beim Tippen erfragt.
 - **Android: Geteiltes an Saga als Auftrag** (2275, K-G, Server mit `aishare1`, APP-API-KI §14.1): Im Teilen-Dialog
   (Text oder Link aus einer anderen App) gibt es neben „Als Seite“/„Als Aufgabe“ die Option „{Name} soll sich kümmern …“
   – nur mit Aufträgen, Fähigkeit `ai_act` und Einwilligung. Sie führt in den Ort „Saga“: „Als Auftrag“ an, über dem Feld
