@@ -72,10 +72,16 @@ enum CallV3 {
         }
         return out
     }
+    /// pc wie Web (/^[0-9a-f:]{1,200}$/) und Android (hoechstens 200 Zeichen): ein echtes Paar zweier device_ids
+    /// (je 32 Hex) hat 65 Zeichen. Ungueltig = wie ohne pc (2.3)
+    static func validPC(_ s: String) -> Bool {
+        let u = s.utf8
+        return !u.isEmpty && u.count <= 200 && u.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) || $0 == 0x3A }
+    }
     static func meta(_ body: String) -> Meta {
         guard let j = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return Meta() }
         var m = Meta()
-        if let p = j["pc"] as? String, !p.isEmpty, p.count <= 64 { m.pc = p }
+        if let p = j["pc"] as? String, validPC(p) { m.pc = p }
         if let c = j["caps"] as? [Any] { m.caps = Array(c.compactMap { $0 as? String }.prefix(32)) }
         if let n = j["n"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { m.n = n.intValue }
         if let p = j["pip"] as? Bool { m.pip = p }
@@ -160,6 +166,10 @@ enum CallV3 {
 
     /// Gehoert ein Signal zu unserer PeerConnection? Ohne pc (2.3) bzw. vor der Festlegung: ja
     static func samePC(_ signal: String?, _ mine: String?) -> Bool { signal == nil || mine == nil || signal == mine }
+    /// handleRaw (Calls.swift): Signal eines Absendergeraets an diese Verbindung? Erwartet wird die festgelegte Kennung
+    /// der Verbindung (vom Anrufer bzw. Hinzukommenden uebernommen), vorher das sortierte Paar mit dem Absender.
+    /// Signal ohne (gueltiges) pc: ja - wie bisher bei 2.3-Gegenstellen
+    static func forLink(_ m: Meta, linkPC: String?, me: String, from: String) -> Bool { samePC(m.pc, linkPC ?? pairPC(me, from)) }
 
     // MARK: Perfect Negotiation
 

@@ -1138,7 +1138,7 @@ final class CallManager: NSObject, ObservableObject {
         if case .state = sg, CallRoom.handoverOut(ready: m.ready == true, replaces: m.replaces, here: myDevice ?? "", fromOwn: L.own) {
             handoverOut(from: from); return
         }
-        guard let dev = myDevice, CallV3.samePC(m.pc, L.pcID ?? CallV3.pairPC(dev, from)) else { return }   // andere PeerConnection - nicht unsere
+        guard let dev = myDevice, CallV3.forLink(m, linkPC: L.pcID, me: dev, from: from) else { return }   // andere PeerConnection - nicht unsere
         switch sg {
         case .ice(let c):
             L.remoteIce += c; applyRemoteIce(L)
