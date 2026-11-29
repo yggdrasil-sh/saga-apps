@@ -146,6 +146,9 @@ def main():
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, argv)              # gleiche Kommandozeile, neue Sprache (i18n liest settings.json)
+    t = sys.modules.get(__package__ + ".testing") if os.environ.get("HK_TEST") else None
+    if t is not None and not r:                     # Testlauf (HK_TEST): FEHLER-Zeilen der Skripte -> rc=1
+        r = t.rc()
     return r
 
 

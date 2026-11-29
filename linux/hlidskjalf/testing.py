@@ -1,12 +1,35 @@
 """Testmodus (nur mit HK_TEST): Skript-Schritte mit Wartezeiten und Bildschirmfotos des Fensters."""
 import ctypes
 import os
+import re
 import sys
 import traceback
 
 from gi.repository import GLib, Gtk
 
 _gtk = None
+_FAIL = re.compile(r"(?<![\w-])FEHLER\b")     # Pruefzeile "FEHLER ..." bzw. Summe "... - FEHLER" (nicht "DOC-FEHLER")
+
+
+class _Watch:
+    """Huelle um stdout: zaehlt Zeilen mit dem Wort FEHLER - der Testlauf endet dann mit rc=1 (rc())"""
+
+    def __init__(self, out):
+        self.out, self.line, self.fails = out, "", 0
+
+    def write(self, s):
+        *done, self.line = (self.line + s).split("\n")
+        self.fails += sum(1 for ln in done if _FAIL.search(ln))
+        return self.out.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def rc():
+    """Rueckgabewert des Testlaufs: 1, wenn eine FEHLER-Zeile kam, ein Schritt abbrach oder das Skript nicht lud"""
+    w = sys.stdout
+    return 1 if isinstance(w, _Watch) and (w.fails or _FAIL.search(w.line)) else 0
 
 
 def _lib():
@@ -59,6 +82,8 @@ def shot(win, path, widget=None):
 def run(win, script):
     """Das Skript definiert steps = [(ms, funktion), ...]; jede Funktion bekommt das Kontext-Woerterbuch."""
     from .store import store
+    if not isinstance(sys.stdout, _Watch):
+        sys.stdout = _Watch(sys.stdout)
     g = {"win": win, "store": store, "Gtk": Gtk, "GLib": GLib, "shot": lambda p, w=None: shot(win, p, w), "out": os.environ.get("HK_OUT", "/tmp"),
          "__file__": os.path.abspath(script), "__name__": "hk_test"}
     try:
@@ -66,6 +91,7 @@ def run(win, script):
             exec(compile(f.read(), script, "exec"), g)  # noqa: S102
     except Exception:  # noqa: BLE001
         traceback.print_exc()
+        print("FEHLER Skript nicht geladen:", os.path.basename(script), flush=True)
         win.get_application().quit()
         return
     steps = list(g.get("steps", []))
@@ -82,6 +108,7 @@ def run(win, script):
                 fn(g)
             except Exception:  # noqa: BLE001
                 traceback.print_exc(file=sys.stdout)
+                print("FEHLER Schritt abgebrochen:", getattr(fn, "__name__", fn), flush=True)
             nxt()
             return False
         GLib.timeout_add(ms, go)

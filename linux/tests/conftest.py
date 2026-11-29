@@ -13,6 +13,11 @@ for k, sub in (("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"), ("XDG
 os.environ["HK_NO_KEYRING"] = "1"
 os.environ["HK_TEST"] = "pytest"                  # eigene App-Instanz (NON_UNIQUE)
 os.environ.setdefault("GSK_RENDERER", "cairo")
+# Bugs-DB 2425: die Tests erwarten die englischen Quelltexte - Sprache fest wie in run-container.sh (C.UTF-8), sonst
+# schlugen sie unter de_DE fehl. Vor dem Import von gi/Gtk und der App (i18n liest die Umgebung beim Import).
+for k in ("LANGUAGE", "LC_MESSAGES"):
+    os.environ.pop(k, None)
+os.environ["LANG"] = os.environ["LC_ALL"] = "C.UTF-8"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
