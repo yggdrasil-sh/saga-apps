@@ -1,6 +1,7 @@
 """Angezeigte Version (Release Candidate): stamp-version.sh schreibt _buildinfo.py + Metainfo, version_tuple ignoriert Zusaetze."""
 import datetime
 import os
+import re
 import shutil
 import subprocess
 
@@ -18,9 +19,33 @@ def test_version_tuple_mit_zusatz():
     assert version_tuple("v2.1.0") == (2, 1, 0)
 
 
+def _naechste_patch(v):
+    t = version_tuple(v)
+    return "%d.%d.%d" % (t[0], t[1], t[2] + 1)
+
+
+def _release_tags(*args):
+    root = os.path.dirname(LINUX)
+    try:
+        out = subprocess.run(["git", "-C", root, "tag", "--list", "v*", *args], capture_output=True, text=True,
+                             timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [t[1:] for t in out.split() if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+
+
 def test_label_beginnt_mit_version():
+    # Regel wie beim Server (tools/rc-version.sh): VERSION bleibt fuehrend. Testversion = VERSION-rc.N, solange VERSION
+    # neuer ist als jedes Release, sonst die naechste Patch-Version des hoechsten Release-Tags (VERSION 2.5.0 nach
+    # v2.5.0 -> 2.5.1-rc.N). Genau auf dem Release-Commit bzw. ohne tools/version-label.sh: VERSION ohne Zusatz.
     hlidskjalf._label = None
-    assert hlidskjalf.version_label().startswith(VERSION)
+    lbl = hlidskjalf.version_label()
+    basis = VERSION
+    if _release_tags("--merged", "HEAD"):
+        hi = max(_release_tags(), key=version_tuple)
+        if version_tuple(VERSION) <= version_tuple(hi):
+            basis = _naechste_patch(hi)
+    assert lbl == VERSION or re.fullmatch(re.escape(basis) + r"-rc\.\d+", lbl), (lbl, basis)
 
 
 def _kopie(tmp_path):
@@ -137,6 +162,40 @@ def test_label_nach_release_naechste_patch_version(tmp_path):
     assert _label(r, env, "--base") == (0, "2.1.1")
     assert _label(r, env, "--rpm-release") == (0, "0.rc10")
     assert _label(r, env, "--appstream") == (0, "2.1.1~rc10")
+
+
+def test_label_rc_tags_nach_release(tmp_path):
+    # Stand von main seit 2.5.0: VERSION 2.5.0 veroeffentlicht, Vorab-Tags v2.5.1-rc.* - Testversion 2.5.1-rc.N,
+    # genau auf dem Release-Commit 2.5.0
+    r, git, env = _repo(tmp_path, "2.5.0")
+    git("tag", "v2.4.0")
+    git("commit", "-q", "--allow-empty", "-m", "release")
+    git("tag", "v2.5.0")
+    assert _label(r, env) == (0, "2.5.0")
+    for i in range(3):
+        git("commit", "-q", "--allow-empty", "-m", f"c{i}")
+        git("tag", f"v2.5.1-rc.{i + 1}")
+    assert _label(r, env) == (0, "2.5.1-rc.3")
+    assert _label(r, env, SAGA_RELEASE="1") == (0, "2.5.0")
+
+
+def test_label_zaehlt_ab_hoechstem_release(tmp_path):
+    # wie rc-version.sh: N zaehlt ab dem hoechsten Release-Tag im Verlauf, nicht ab dem naechstgelegenen
+    # (hier ein spaeter zusammengefuehrter Hotfix v2.4.1)
+    r, git, env = _repo(tmp_path, "2.4.0")
+    git("tag", "v2.4.0")
+    git("checkout", "-qb", "hotfix")
+    for i in range(3):
+        git("commit", "-q", "--allow-empty", "-m", f"h{i}")
+    git("tag", "v2.4.1")
+    git("checkout", "-q", "-")
+    (r / "VERSION").write_text("2.5.0\n")
+    git("commit", "-qam", "2.5.0")
+    git("tag", "v2.5.0")
+    for i in range(2):
+        git("commit", "-q", "--allow-empty", "-m", f"c{i}")
+    git("merge", "-q", "--no-ff", "-m", "hotfix", "hotfix")
+    assert _label(r, env) == (0, "2.5.1-rc.6")                  # c0, c1, h0..h2, Merge
 
 
 def test_label_vorgabe_wird_geprueft(tmp_path):

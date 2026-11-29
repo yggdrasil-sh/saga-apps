@@ -2,11 +2,15 @@
 # Angezeigte Version der Apps ("Versionslabel"). VERSION bleibt die geplante Version (x.y.z, numerisch fuer
 # CFBundleShortVersionString, versionCode); nur das offizielle Release zeigt sie ohne Zusatz.
 #   x.y.z         offizielles Release: SAGA_RELEASE=1 (CI-Release-Job) oder HEAD traegt genau den Tag vx.y.z
-#   x.y.z-rc.N    alles andere (Vorabversion von main, Ad-hoc/MDM, lokale Builds); N = Commits seit dem letzten
-#                 Release-Tag (v<a.b.c> ohne Zusatz). Ist vx.y.z (oder neuer) schon veroeffentlicht, bevor VERSION
-#                 erhoeht wurde, zaehlt der RC zur naechsten Patch-Version des Tags (z. B. 2.1.1-rc.N nach v2.1.0) -
-#                 wie beim Server (tools/rc-version.sh): Testversionen sind immer erkennbar neuer als das Release.
+#   x.y.z-rc.N    alles andere (Vorabversion von main, Ad-hoc/MDM, lokale Builds). Dieselbe Regel wie beim Server
+#                 (tools/rc-version.sh im Repo saga), VERSION bleibt fuehrend:
+#                 - Basis = VERSION, solange sie neuer ist als jedes veroeffentlichte Release (v<a.b.c> ohne Zusatz),
+#                   sonst die naechste Patch-Version des hoechsten Release-Tags (VERSION 2.5.0 nach v2.5.0 -> 2.5.1-rc.N).
+#                   Testversionen sind so immer erkennbar neuer als das Release.
+#                 - N = Commits seit dem hoechsten Release-Tag im Verlauf von HEAD.
 #   x.y.z-rc.0    kein Git/kein Release-Tag erreichbar (Quell-Archiv, flacher Clone ohne Tags)
+# Abweichungen vom Server: kein "+<sha>" (Apps brauchen ein rein numerisches Label), ohne Tags "-rc.0" statt "-rc",
+# und auf genau dem Release-Commit (Tag vVERSION) ohne Zusatz statt <naechste Patch-Version>-rc.0.
 # SAGA_VERSION_LABEL (falls gesetzt) gewinnt immer - so bekommen alle CI-Jobs dasselbe Label aus dem Versions-Job.
 #
 #   tools/version-label.sh                  -> Label, z. B. 2.2.0-rc.3
@@ -42,14 +46,16 @@ label() {
   g rev-parse --git-dir >/dev/null || { echo "$V-rc.0"; return; }
   # genau der Release-Commit (z. B. lokal den Tag ausgecheckt)
   if g describe --tags --exact-match --match "v$V" HEAD >/dev/null; then echo "$V"; return; fi
-  T=$(g describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' --exclude '*+*' HEAD) || T=
+  # hoechster Release-Tag im Verlauf von HEAD (wie rc-version.sh; Vorab-Tags v*-rc.N zaehlen nicht)
+  T=$(g tag --merged HEAD --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' \
+      | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1) || T=
   [ -n "$T" ] || { echo "$V-rc.0"; return; }
-  N=$(g rev-list --count "$T..HEAD") || N=0
+  N=$(g rev-list --count "v$T..HEAD") || N=0
   B=$V
   # hoechster Release-Tag ueberhaupt (auch einer, der nicht im Verlauf von HEAD liegt - frueher ein Release auf main
   # vor dem Merge nach testing; seit 2.5.0 gibt es nur main) - der RC muss neuer sein als jedes veroeffentlichte Release
   HI=$(g tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1) || HI=
-  [ -n "$HI" ] || HI=${T#v}
+  [ -n "$HI" ] || HI=$T
   if echo "$HI" | grep -Eq "$SEMVER" && le "$V" "$HI"; then B=$(next_patch "$HI"); fi
   echo "$B-rc.$N"
 }
