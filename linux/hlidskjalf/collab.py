@@ -59,7 +59,7 @@ def model():
             m.Doc  # noqa: B018 - pycrdt wirklich geladen
             _M = m
         except Exception as e:  # noqa: BLE001 - ImportError, fehlende anyio usw.
-            _M_ERR = e
+            _M_ERR = repr(e)       # Bugs-DB 2344: nur der Text - die Ausnahme hielte mit ihrem Traceback den Aufrufer fest
     return _M
 
 

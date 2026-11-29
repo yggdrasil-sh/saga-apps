@@ -124,6 +124,31 @@ def watch_obj(widget, obj, signal, cb):
         on_map()
 
 
+def release_handlers(roots, skip=()):
+    """Bugs-DB 2344: Python-Signal-Handler an roots, allen Unter-Widgets und deren Controllern trennen (Zahl zurueck).
+    Ein Handler an einem eigenen Unter-Widget mit self in der Closure (Knopf -> Lambda -> Dialog) bildet einen Kreis ueber
+    GTK, den Pythons gc nicht sieht: der Elternteil haelt das Kind in C, das Kind haelt die Closure - ein geschlossener
+    Dialog blieb so fuer immer im Speicher. Nur fuer Widgets, die nicht mehr gezeigt werden (nach "closed").
+    Getrennt werden Handler ohne Nutzdaten (data NULL): das sind die Python-Closures (PyGObject); GTK-eigene Handler mit
+    Bezug auf ein Objekt bleiben."""
+    from gi.repository import GObject
+    seen, stack, n = {}, list(roots), 0
+    skip = {id(w) for w in skip}
+    while stack:
+        w = stack.pop()
+        if w is None or id(w) in seen:
+            continue
+        seen[id(w)] = w                            # festhalten, damit keine id doppelt vergeben wird
+        objs = [] if id(w) in skip else [w] + list(w.observe_controllers())
+        for o in objs:
+            n += GObject.signal_handlers_disconnect_matched(o, GObject.SignalMatchType.DATA, 0, 0, None, None, None)
+        c = w.get_first_child()
+        while c is not None:
+            stack.append(c)
+            c = c.get_next_sibling()
+    return n
+
+
 def placeholder(row, text):
     """Platzhalter im Eingabefeld einer Adw.EntryRow (sichtbar, solange leer und ausgewaehlt)"""
     try:

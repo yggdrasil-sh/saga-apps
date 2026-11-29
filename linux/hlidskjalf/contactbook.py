@@ -413,8 +413,15 @@ class ContactsPage(Adw.PreferencesPage):
         from .store import store
         self._hs = [(store, store.connect("version-changed", lambda *_: self._feature())),
                     (book, book.connect("changed", lambda _b, cid, dl: self._live(cid, dl)))]
-        self.connect("destroy", lambda *_: [o.disconnect(h) for o, h in self._hs])
+        # Bugs-DB 2344: solange der Dialog besteht (auch unsichtbar: Sichtbarkeit folgt der Funktion) - getrennt bei
+        # "closed"; "destroy" kam nie, die Verbindungen hielten den geschlossenen Dialog fest
+        dlg.connect("closed", lambda *_: self._drop())
         self.connect("map", lambda *_: self.load())
+
+    def _drop(self):
+        for o, h in self._hs:
+            o.disconnect(h)
+        self._hs = []
 
     def _feature(self):
         on = book.available()

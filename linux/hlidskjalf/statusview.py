@@ -232,11 +232,16 @@ class ReachPage(Adw.PreferencesPage):
         self._last = None
         self._busy = False
         self._h = ustatus.connect("changed", lambda *_: self.fill())
-        self.connect("destroy", lambda *_: ustatus.disconnect(self._h))
+        dlg.connect("closed", lambda *_: self._drop())     # Bugs-DB 2344: "destroy" kam nie (Dialog blieb im Speicher)
         if ustatus.ok:
             self.fill()
         elif ustatus.available():
             ustatus.load()
+
+    def _drop(self):
+        if self._h:
+            ustatus.disconnect(self._h)
+            self._h = None
 
     def _key(self, v):
         import json

@@ -45,6 +45,46 @@ class SettingsDialog(Adw.PreferencesDialog):
         from .clientlog import log                 # 2.5 clientlog1: grober Ort fuer Fehler und Diagnose
         self.connect("map", lambda *_: log.overlay("settings", True))
         self.connect("unmap", lambda *_: log.overlay("settings", False))
+        self._closed = self._released = False      # Bugs-DB 2344: nach dem Schliessen freigeben (_release)
+        self.connect("closed", lambda *_: self._release_soon(closed=True))
+        self.connect("unmap", lambda *_: self._release_soon())
+
+    def _release_soon(self, closed=False):
+        self._closed = self._closed or closed
+        if self._closed and not self._released and not self.get_mapped():
+            self._released = True
+            GLib.idle_add(self._release)
+
+    def _release(self):
+        """Bugs-DB 2344: geschlossenen Dialog freigeben. PyGObject haelt den Python-Teil eines Widgets mit eigenen
+        Attributen (Gruppe mit self.dlg) fest, solange GTK das Widget haelt (Elternteil); Pythons gc sieht diesen Weg
+        nicht. So hielt jede Gruppe ueber dlg den ganzen Dialog - und jede Closure an einem eigenen Widget ebenso.
+        Daher: Handler an allen eigenen Widgets trennen (util.release_handlers), dann Gruppen aus den Seiten und Seiten
+        aus dem Dialog loesen - danach raeumt gc alles ab. Erst nach "closed" und unmap: dann sind die map/unmap-
+        Verbindungen an globalen Objekten (store.watch, InfoPage ...) schon getrennt. Verbindungen, die solange bestehen
+        wie der Dialog (Sichtbarkeit von Unterseiten), trennen die Seiten selbst bei "closed"."""
+        from .util import release_handlers
+        parts = [self, *self.pages.values(), *self._navs.values()]
+        release_handlers(parts, skip=(self,))
+        groups, stack = [], list(parts)
+        while stack:
+            w = stack.pop()
+            if isinstance(w, Adw.PreferencesGroup) and type(w).__module__.startswith(__package__):   # eigene Klassen
+                groups.append(w)
+            c = w.get_first_child()
+            while c is not None:
+                stack.append(c)
+                c = c.get_next_sibling()
+        for g in groups:
+            page = g.get_ancestor(Adw.PreferencesPage)
+            if page is not None and g.get_parent() is not None and g.get_parent().get_ancestor(Adw.PreferencesGroup) is None:
+                page.remove(g)
+        for nav in self._navs.values():
+            nav.get_child().set_content(None)
+        for name in ("account", "settings", "info"):
+            if self.pages[name].get_parent() is not None:
+                self.remove(self.pages[name])
+        return False
 
     # --- Konto ------------------------------------------------------------------------------------------------------
     def _account_page(self):

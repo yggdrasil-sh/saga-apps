@@ -296,6 +296,7 @@ class PushPage(Adw.PreferencesPage):
         self.h = up.connect("changed", lambda *_: self.load())
         self.connect("unrealize", lambda *_: self._drop())
         self.connect("realize", lambda *_: self._watch())        # Unterseite erneut geoeffnet (Einstellungen 2.5)
+        dlg.connect("closed", lambda *_: self._drop())           # Bugs-DB 2344: auch nie gezeigt (kein unrealize)
         self.load()
         up.distributors(self._dists)
 
