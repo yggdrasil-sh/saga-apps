@@ -1298,11 +1298,6 @@ msgstr "Página"
 msgid "Someone in the call needs Saga 2.4 for that."
 msgstr "Para eso, alguien de la llamada necesita Saga 2.4."
 
-#: hlidskjalf/calls.py:54
-#, python-brace-format
-msgid "The call is full (at most {n} devices)."
-msgstr "La llamada está llena (como máximo {n} dispositivos)."
-
 #: hlidskjalf/calls.py:56
 msgid "The call has already ended."
 msgstr "La llamada ya terminó."
