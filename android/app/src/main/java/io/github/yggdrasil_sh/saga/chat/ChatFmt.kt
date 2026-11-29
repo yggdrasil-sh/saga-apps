@@ -20,7 +20,7 @@ object ChatFmt {
     private val MARK = mapOf("*" to "strong", "_" to "em", "~" to "s")
 
     // wie INL in chat-fmt.js; "$" dort = Ende der Eingabe -> \z (Java-$ passt auch vor einem letzten Zeilenumbruch)
-    private val INL = Regex("(^|[$WS(\\[{\"'])([*_~])([^$WS*_~\\n](?:[^\\n]*?[^$WS\\n])?)\\2(?=\\z|[$WS)\\]}\"'.,;:!?])")
+    private val INL = Regex("(^|[$WS(\\[{\"'])([*_~])([^$WS*_~\\n](?:[^\\n]*?[^$WS\\n])??)\\2(?=\\z|[$WS)\\]}\"'.,;:!?])")
     private val CODE = Regex("`([^`\\n]+)`")
     private val BLOCK = Regex("```(?:[a-zA-Z0-9_+-]{0,20}\\n)?([\\s\\S]*?)```")
     private val BLOCK_OPEN = Regex("```(?:[a-zA-Z0-9_+-]{0,20}\\n)?")

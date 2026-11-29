@@ -25,7 +25,9 @@ const inputs = [
   '<img src=x onerror="alert(1)"> *<script>alert(2)</script>* [x](javascript:alert(3)) a_b_c 2*3*4',
   '<b>fett?</b>', '&amp; &lt;', '*<a href="javascript:alert(1)">x</a>*', '`<script>`', '> <iframe src=//x>', '- <svg onload=alert(1)>',
   '```\n</code></pre><script>alert(1)</script>\n```', 'https://example.org/a_b_c_ und ~user/x~y', 'mail@x.org *ok*', '_a_b_', 'x *fett* y', '*a* b',
-  '*mehr\nzeilig*', '~~doppelt~~', '_ _', '*x*', 'ä*ö*ü', '　*cjk*　', '<@~abcdefghijklmnop> *hi*',
+  '*mehr\nzeilig*',
+  // Bugs-DB 2339: einzelnes Zeichen Inhalt nimmt nicht bis zur naechsten gleichen Marke mit
+  '*A* und *B*', '**1** und **2**', '*Preis: 5*3 = 15*', '*a*b*', '_x_ und _y_', '~a~ ~b~', '*a* *b*', '*1*2*', '~~doppelt~~', '_ _', '*x*', 'ä*ö*ü', '　*cjk*　', '<@~abcdefghijklmnop> *hi*',
 ];
 const out = inputs.map(t => { const b = document.createElement('div'); window.SagaChatFmt.render(b, t); return { in: t, html: b.childNodes.map(ser).join(''), strip: window.SagaChatFmt.strip(t) }; });
 process.stdout.write(JSON.stringify({ source: 'static/chat-fmt.js', vectors: out }, null, 1));

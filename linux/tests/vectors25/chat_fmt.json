@@ -91,8 +91,8 @@
  },
  {
   "text": "*a* *b* _c_",
-  "html": "<strong class=\"ct-f-strong\">a* *b</strong> <em class=\"ct-f-em\">c</em>",
-  "strip": "a* *b c"
+  "html": "<strong class=\"ct-f-strong\">a</strong> <strong class=\"ct-f-strong\">b</strong> <em class=\"ct-f-em\">c</em>",
+  "strip": "a b c"
  },
  {
   "text": "*1 *2 *3 *4 *5 deep* * * *",
@@ -368,5 +368,45 @@
   "text": "*a*　x",
   "html": "<strong class=\"ct-f-strong\">a</strong>　x",
   "strip": "a　x"
+ },
+ {
+  "text": "*A* und *B*",
+  "html": "<strong class=\"ct-f-strong\">A</strong> und <strong class=\"ct-f-strong\">B</strong>",
+  "strip": "A und B"
+ },
+ {
+  "text": "**1** und **2**",
+  "html": "**1** und **2**",
+  "strip": "**1** und **2**"
+ },
+ {
+  "text": "*Preis: 5*3 = 15*",
+  "html": "<strong class=\"ct-f-strong\">Preis: 5*3 = 15</strong>",
+  "strip": "Preis: 5*3 = 15"
+ },
+ {
+  "text": "*a*b*",
+  "html": "<strong class=\"ct-f-strong\">a*b</strong>",
+  "strip": "a*b"
+ },
+ {
+  "text": "_x_ und _y_",
+  "html": "<em class=\"ct-f-em\">x</em> und <em class=\"ct-f-em\">y</em>",
+  "strip": "x und y"
+ },
+ {
+  "text": "~a~ ~b~",
+  "html": "<s class=\"ct-f-s\">a</s> <s class=\"ct-f-s\">b</s>",
+  "strip": "a b"
+ },
+ {
+  "text": "*a* *b*",
+  "html": "<strong class=\"ct-f-strong\">a</strong> <strong class=\"ct-f-strong\">b</strong>",
+  "strip": "a b"
+ },
+ {
+  "text": "*1*2*",
+  "html": "<strong class=\"ct-f-strong\">1*2</strong>",
+  "strip": "1*2"
  }
 ]

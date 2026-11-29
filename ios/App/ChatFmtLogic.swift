@@ -13,7 +13,7 @@ indirect enum FmtNode: Equatable {
 
 enum ChatFmt {
     /// Marke nur am Wortrand (wie INL in chat-fmt.js)
-    static let inlinePattern = #"(^|[\s(\[{"'])([*_~])([^\s*_~\n](?:[^\n]*?[^\s\n])?)\2(?=$|[\s)\]}"'.,;:!?])"#
+    static let inlinePattern = #"(^|[\s(\[{"'])([*_~])([^\s*_~\n](?:[^\n]*?[^\s\n])??)\2(?=$|[\s)\]}"'.,;:!?])"#
     private static let inl = try! NSRegularExpression(pattern: inlinePattern)
     private static let code = try! NSRegularExpression(pattern: "`([^`\\n]+)`")
     private static let block = try! NSRegularExpression(pattern: "```(?:[a-zA-Z0-9_+-]{0,20}\\n)?([\\s\\S]*?)```")

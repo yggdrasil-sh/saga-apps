@@ -286,7 +286,7 @@ def plain_mentions(text, c, my_name=None):
 # --- Formatierung (chatfmt1, 9.4) - Port von static/chat-fmt.js ---------------------------------------------------------
 # JS-"\s" (ECMAScript WhiteSpace + LineTerminator) - Pythons \s weicht ab (z. B. \x1c-\x1f, ﻿)
 _WS = "\t\n\x0b\x0c\r    -     　﻿"
-INL = re.compile(r"(\A|[" + _WS + r"(\[{\"'])([*_~])([^" + _WS + r"*_~\n](?:[^\n]*?[^" + _WS + r"\n])?)\2(?=\Z|[" + _WS +
+INL = re.compile(r"(\A|[" + _WS + r"(\[{\"'])([*_~])([^" + _WS + r"*_~\n](?:[^\n]*?[^" + _WS + r"\n])??)\2(?=\Z|[" + _WS +
                  r")\]}\"'.,;:!?])")
 CODE = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"```(?:[a-zA-Z0-9_+-]{0,20}\n)?([\s\S]*?)```")
