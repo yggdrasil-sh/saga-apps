@@ -272,6 +272,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **Android: Anrufe in der Vorschau der Chat-Liste mit Ergebnis** (Bugs-DB 2382): Statt nur „Anruf“ bzw. „Verpasster
+  Anruf“ steht dort derselbe Text wie am Eintrag im Chat (und wie im Web): „Verpasster Anruf (Nicht stören)“, „Anruf
+  abgelehnt“, „Besetzt“, „Anruf – nicht angenommen“, „Anruf – keine Verbindung“, „Anruf · 1:05“ usw. Vorschauen, die
+  vor dem Update gemerkt wurden, zeigen bis zum nächsten Öffnen des Chats weiter den kurzen Text.
 - **iOS: eigener `If-None-Match` am URL-Zwischenspeicher vorbei** (Bugs-DB 2556): Schickt die App selbst einen ETag
   (derzeit nur die Tageszeile), fragt sie ohne lokalen Zwischenspeicher – sonst machte das System aus der 304 des Servers
   eine ältere gespeicherte Antwort eines anderen Stands (Pille bzw. Frage sprang nach `ai.today.changed` zurück).

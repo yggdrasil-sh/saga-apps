@@ -456,7 +456,11 @@ private fun ChatRow(repo: SagaRepository, c: ChatSummary, name: String, selected
     val pvMode by repo.chat.listPreviewMode.collectAsState()
     val pv = previews[c.id]?.takeIf { ListPreviewLogic.valid(it, c, nowSec) }
     val pvLabels = listPreviewLabels()
-    val pvText = remember(pv, pvMode, pvLabels) { pv?.let { ListPreviewLogic.render(it, pvMode, pvLabels) } }
+    val res = androidx.compose.ui.platform.LocalResources.current
+    // 2382: Anruf mit Ergebnis wie im Chat ("Verpasster Anruf (Nicht stoeren)", "Anruf abgelehnt", "Anruf · 1:05" …)
+    val pvText = remember(pv, pvMode, pvLabels, res) {
+        pv?.let { ListPreviewLogic.render(it, pvMode, pvLabels, ListPreviewLogic.callText(it)?.asString(res)) }
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(RoundedCornerShape(SagaRadius.md))
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)

@@ -65,11 +65,18 @@ data class ListPreview(
     /** Absender (nur Gruppen, nie bei eigenen) */
     val from: String? = null,
     val mine: Boolean = false,
-    /** Sprachnachricht: Dauer in s; Anruf: video */
+    /** Sprachnachricht bzw. Anruf: Dauer in s; Anruf: video */
     val dur: Int = 0,
     val video: Boolean = false,
     /** laeuft ab (Serverzeit, s) - danach nicht mehr zeigen */
     val exp: Double? = null,
+    /**
+     * 2382: Anruf-Ergebnis wie im Chat-Eintrag (CallEntry.status/hold/moved) - leer bei Vorschauen, die vor 2382 gemerkt
+     * wurden (dann nur "Anruf"/"Verpasster Anruf")
+     */
+    val status: String = "",
+    val hold: String? = null,
+    val moved: Boolean = false,
 )
 
 object ListPreviewLogic {
@@ -114,7 +121,10 @@ object ListPreviewLogic {
         val call = m.call
         if (call != null) {
             val missed = io.github.yggdrasil_sh.saga.call.CallLogic.missed(call, me)
-            return ListPreview(m.seq, upTo, if (missed) "missed" else "call", video = call.media == "video", mine = call.from == me, exp = m.expiresAt)
+            return ListPreview(
+                m.seq, upTo, if (missed) "missed" else "call", dur = (call.dur ?: 0).coerceAtLeast(0), video = call.media == "video",
+                mine = call.from == me, exp = m.expiresAt, status = call.status, hold = call.hold, moved = call.moved != null,
+            )
         }
         val c = m.content ?: return null
         val f = c.files.firstOrNull { !it.unsupported } ?: c.files.firstOrNull()
@@ -136,11 +146,30 @@ object ListPreviewLogic {
     fun valid(p: ListPreview?, c: ChatSummary, nowSec: Double): Boolean =
         p != null && p.upTo >= c.lastSeq && c.lastSeq > 0 && p.seq > c.clearedSeq && (p.exp == null || p.exp > nowSec)
 
+    /**
+     * 2382: Text eines Anrufs wie der Eintrag im Chat (CallLogic.entryText, Web: callText) - verpasst, abgelehnt, besetzt,
+     * nicht angenommen, keine Verbindung, Dauer, "(Nicht stoeren)". null = kein Anruf bzw. alte Vorschau ohne Ergebnis.
+     */
+    fun callText(p: ListPreview): io.github.yggdrasil_sh.saga.util.UiText? {
+        if (p.kind != "call" && p.kind != "missed" || p.status.isEmpty()) return null
+        val e = io.github.yggdrasil_sh.saga.call.CallEntry(
+            media = if (p.video) "video" else "audio", status = p.status, dur = p.dur, from = if (p.mine) SELF else "",
+            moved = if (p.moved) 0L else null, hold = p.hold,
+        )
+        return io.github.yggdrasil_sh.saga.call.CallLogic.entryText(e, SELF)
+    }
+
+    /** Platzhalter fuer das eigene Konto in [callText] (die Vorschau kennt nur "mine") */
+    private const val SELF = "self"
+
     /** "0:12", "1:05", "61:00" */
     fun dur(sec: Int): String = "%d:%02d".format(sec.coerceAtLeast(0) / 60, sec.coerceAtLeast(0) % 60)
 
-    /** Zeile fuer die Liste: "Du: …", in Gruppen "Name: …", Art (Foto, Sprachnachricht 0:12, Verpasster Anruf …) */
-    fun render(p: ListPreview, mode: Mode, l: Labels): String {
+    /**
+     * Zeile fuer die Liste: "Du: …", in Gruppen "Name: …", Art (Foto, Sprachnachricht 0:12, Verpasster Anruf …);
+     * callText = aufgeloester [callText] (2382), sonst nur "Anruf"/"Verpasster Anruf"
+     */
+    fun render(p: ListPreview, mode: Mode, l: Labels, callText: String? = null): String {
         val what = when (p.kind) {
             "image" -> l.photo
             "video" -> l.video
@@ -150,7 +179,7 @@ object ListPreviewLogic {
             "missed" -> if (p.video) l.missedVideo else l.missed
             else -> l.message
         }
-        if (p.kind == "call" || p.kind == "missed") return what
+        if (p.kind == "call" || p.kind == "missed") return callText?.takeIf { it.isNotEmpty() } ?: what
         val body = when {
             mode == Mode.KIND -> what
             p.kind == "text" -> p.text.ifEmpty { what }
