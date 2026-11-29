@@ -272,6 +272,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **Linux: Anklopf-Leiste blieb nach dem eigenen Gespräch stehen** (Bugs-DB 2384): Endete das eigene Gespräch, kurz
+  nachdem ein zweiter Anruf als „Anklopfen“ ankam (vor der Antwort von `GET /api/calls/active`), blieb die Leiste ohne
+  Klingeln stehen, bis zum nächsten Anlass oder Zeitablauf. Jetzt klingelt der Anruf dann normal mit der restlichen
+  Klingeldauer.
 - **Android: Anrufe in der Vorschau der Chat-Liste mit Ergebnis** (Bugs-DB 2382): Statt nur „Anruf“ bzw. „Verpasster
   Anruf“ steht dort derselbe Text wie am Eintrag im Chat (und wie im Web): „Verpasster Anruf (Nicht stören)“, „Anruf
   abgelehnt“, „Besetzt“, „Anruf – nicht angenommen“, „Anruf – keine Verbindung“, „Anruf · 1:05“ usw. Vorschauen, die

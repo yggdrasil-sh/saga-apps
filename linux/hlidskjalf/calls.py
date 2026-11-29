@@ -916,7 +916,15 @@ class Calls(GObject.Object):
         def fin(j):
             lst = (j or {}).get("calls") if isinstance(j, dict) else None
             runs = own_running(lst if isinstance(lst, list) else [], cid)
-            if cid not in self.holds:
+            if self.holds.get(cid) is not h:
+                return
+            if mode == "wait" and isinstance(lst, list) and not runs:
+                # Bugs-DB 2384: das eigene Gespraech endete vor dieser Antwort - Leiste weg, jetzt normal klingeln
+                # (wie _holds_free; sonst stuende die Anklopf-Leiste bis zum naechsten /active-Anlass oder Zeitablauf)
+                left = h["left"] - (time.monotonic() - h["at"])
+                self._hold_drop(cid, done=False)
+                if left > 2:
+                    self._maybe_ring(dict(c, waiting=False, expires_in=left))
                 return
             if mode == "quiet":
                 h["elsewhere"] = bool(runs)                  # eigenes Gespraech laeuft: kein "Annehmen" (sonst zwei)

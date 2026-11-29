@@ -333,6 +333,23 @@ def test_knock_rings_after_own_call_ends(win, srv, app, monkeypatch):
     CL.calls.decline(k)
 
 
+def test_knock_rings_when_own_call_ended_before_active(win, srv, app, monkeypatch):
+    """Bugs-DB 2384: das eigene Gespraech endet, bevor GET /api/calls/active antwortet (Anruf kam noch als "waiting") -
+    die Anklopf-Leiste bleibt nicht stehen, es klingelt normal (ohne weiteren /active-Anlass)"""
+    opened, a, b = _calls(win, srv, app, monkeypatch)
+    # kein weiterer /active-Anlass (Sitzungsbeginn, Live "hello"): nur die Antwort an _hold_show entscheidet
+    monkeypatch.setattr(CL.calls, "check_active", lambda: None)
+    run = _running(srv, a)
+    srv.calls[run]["state"] = "ended"                   # schon vorbei, wenn /active antwortet
+    k = mockv21.ring(srv, "bert", b, push=False)
+    srv.calls[k]["waiting"] = True                      # GET /api/calls/<id> meldet noch "waiting"
+    CL.calls.on_live("call.ring", {"call_id": k, "waiting": True})
+    assert pump(lambda: CL.calls.ringing is not None and CL.calls.ringing["id"] == k, 4)
+    assert k not in CL.calls.holds and not win.holdbar.get_reveal_child()
+    assert 30 < CL.calls.ringing["until"] - time.monotonic() <= 45       # Restdauer des Klingelns, nicht neu ab null
+    CL.calls.decline(k)
+
+
 def test_quiet_bar(win, srv, app, monkeypatch):
     opened, a, b = _calls(win, srv, app, monkeypatch)
     q = mockv21.ring(srv, "anna", a, push=False)
