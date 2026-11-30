@@ -1,4 +1,5 @@
 """Ticket 2750: Formel/Rollup mit rowdep: nach eigener Bearbeitung die Zeilen neu laden (andere Zeilen aendern sich)."""
+from hlidskjalf import database
 from hlidskjalf import dbvalues as dv
 from hlidskjalf.database import DBModel
 from hlidskjalf.store import store
@@ -21,6 +22,8 @@ def _run(monkeypatch, m, ans):
     monkeypatch.setattr(store, "emit", lambda *a, **k: None)
     monkeypatch.setattr(store, "run", lambda method, path, body=None, **kw: kw["done"](ans))
     m.set(1, "stand", 12)
+    m.set(2, "stand", 16)                                # schnelle Folge: gebuendelt EIN Neuladen
+    m._rowdep_soon.flush()
     return loads
 
 
@@ -39,3 +42,22 @@ def test_set_reloads_with_rowdep(monkeypatch):
 def test_set_no_reload_without_rowdep(monkeypatch):
     assert _run(monkeypatch, _model(None), {"calc": {"verbrauch": 2}}) == []
     assert _run(monkeypatch, _model(False), {"calc": {"verbrauch": 2}}) == []
+
+
+def test_load_keeps_newer_answer(monkeypatch):
+    """2750: Zwei Ladevorgaenge kurz nacheinander - kommt die aeltere Antwort zuletzt, bleibt die neuere stehen."""
+    m = _model(True)
+    calls = []
+    monkeypatch.setattr(database, "bg", lambda fn, *a, done=None, error=None: calls.append(done))
+    monkeypatch.setattr(database, "lane_busy", lambda key: False)
+    monkeypatch.setattr(store, "cached", lambda p: None)
+    m.loaded = True
+    m.load()
+    m.load()
+    schema = {"props": m.props}
+    calls[1]({"schema": schema, "rows": [{"id": 1, "props": {"stand": 12, "verbrauch": 2}}]})
+    calls[0]({"schema": schema, "rows": [{"id": 1, "props": {"stand": 10}}]})
+    assert m.rows[0]["props"] == {"stand": 12, "verbrauch": 2}
+    m.load()                                             # spaeteres Laden gilt wieder
+    calls[2]({"schema": schema, "rows": [{"id": 1, "props": {"stand": 13}}]})
+    assert m.rows[0]["props"] == {"stand": 13}

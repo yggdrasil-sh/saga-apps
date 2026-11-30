@@ -12,7 +12,7 @@ from .blocks import chip, context_menu, flat_button, menu_popover, more_button
 from .i18n import _
 from .store import label, store, watch
 from .entries import blocked_new_hint
-from .util import bg, day_text, iso_day, lane_busy, month_text, num_text, parse_day, parse_num, weekday_names
+from .util import Debounce, bg, day_text, iso_day, lane_busy, month_text, num_text, parse_day, parse_num, weekday_names
 
 PROP_ICON = {"text": "format-justify-left-symbolic", "number": "accessories-calculator-symbolic", "select": "go-down-symbolic",
              "multi_select": "view-list-bullet-symbolic", "checkbox": "checkbox-checked-symbolic", "date": "x-office-calendar-symbolic",
@@ -92,6 +92,9 @@ def rel_date(op, v):
     return d == t
 
 
+ROWDEP_RELOAD_MS = 400                     # 2750: nach eigener Aenderung bei rowdep neu laden (Web 400 ms, Android 700 ms)
+
+
 class DBModel(GObject.Object):
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
 
@@ -111,6 +114,8 @@ class DBModel(GObject.Object):
         self.on_head = None                # 2.5: eingebetteter Block - Kopf ein-/ausblenden (k "title"/"tabs", an)
         self.people = {}                   # 2.5 (person1): Kennung -> {name, avatar, me, remote, gone}
         self.today = None                  # Tests: fester Tag fuer relative Datumsfilter
+        self._load_seq = self._load_applied = 0                     # 2750: aeltere /rows-Antwort nie ueber eine neuere
+        self._rowdep_soon = Debounce(ROWDEP_RELOAD_MS, lambda: self.load())   # 2750: gebuendelt wie Web/Android
 
     @property
     def readonly(self):
@@ -127,6 +132,8 @@ class DBModel(GObject.Object):
         return not self.readonly and not self.host_locked
 
     def load(self):
+        self._load_seq += 1
+        seq = self._load_seq
         if not self.loaded:
             c = store.cached(rows_path(self.db_id))
             if isinstance(c, dict):
@@ -135,8 +142,11 @@ class DBModel(GObject.Object):
                 self.emit("changed")
 
         def fin(j):
+            if seq < self._load_applied:
+                return                                    # 2750: spaeter gestartetes Laden ist schon angekommen
             if lane_busy(("note", self.db_id)):
                 return                                    # Schema wird gerade gespeichert: danach kommt ein neueres Laden
+            self._load_applied = seq
             self._apply(j)
             self.loaded = True
             self.emit("changed")
@@ -382,7 +392,7 @@ class DBModel(GObject.Object):
                     self.people = dv.merge_people(self.people, ppl)
                 self.emit("changed")
             if dv.has_rowdep(self.props):                      # 2750: Werte anderer Zeilen koennen sich geaendert haben
-                self.load()
+                self._rowdep_soon()
             store.emit("row-changed", int(row_id))
         # Warteschlange je Eintrag: schnelles An/Aus kommt in der richtigen Reihenfolge an
         store.run("PATCH", f"api/notes/{row_id}", {"props": {pid: value}}, data_changed=False, key=("note", row_id),
@@ -406,7 +416,7 @@ class DBModel(GObject.Object):
         def done(ans):
             store.drop_cache(f"api/notes/{row_id}")
             if dv.has_rowdep(self.props):                      # 2750
-                self.load()
+                self._rowdep_soon()
             store.emit("row-changed", int(row_id))
         store.run("PATCH", f"api/notes/{row_id}", {"props": props}, data_changed=False, key=("note", row_id),
                   done=done, error=lambda e: (store.emit("error", str(e)), self.load()))
