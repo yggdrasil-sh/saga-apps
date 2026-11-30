@@ -9,8 +9,8 @@ import urllib.parse
 
 from gi.repository import GLib, GObject
 
-from . import config
-from .api import APIError, client, sse_events
+from . import config, mfagate
+from .api import MFA, APIError, client, sse_events
 from .util import bg
 
 PING_LIMIT = 75          # Sekunden ohne jede Zeile (Server pingt alle ~25 s): Verbindung neu aufbauen
@@ -104,7 +104,7 @@ class Live(GObject.Object):
         backoff = 2.0
         while self.want and gen == self.gen:
             from .store import store
-            if not config.settings.server or store.needs_login or time.monotonic() < self.hold_until:
+            if not config.settings.server or store.needs_login or client.gate.pending or time.monotonic() < self.hold_until:
                 self._sleep(5, gen)
                 continue
             path = "api/events"
@@ -120,6 +120,9 @@ class Live(GObject.Object):
                 if e.code == 404:                                   # Server ohne Live-Kanal
                     GLib.idle_add(self._unsupported, gen)
                     return
+                if e.code == MFA:                                   # 2786: Sperre - nicht neu verbinden (poke() nach der Einrichtung)
+                    self._sleep(5, gen)
+                    continue
                 wait = 30 if e.code == 503 else 15 if e.code == 401 else backoff
                 backoff = min(60.0, backoff * 2)
                 self._sleep(wait + random.random(), gen)
@@ -173,6 +176,9 @@ class Live(GObject.Object):
         if reason == "auth":
             client.resume()
             return 1.0
+        if reason == mfagate.BYE:                                  # 2786: zweiter Faktor verlangt - Zustand zeigen, nicht neu verbinden
+            client.mfa_note()
+            return 5.0
         if reason == "account":
             return -1
         return 5.0

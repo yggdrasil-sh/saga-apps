@@ -33,7 +33,8 @@ OFFLINE_GRACE = 15.0             # so lange darf die Verbindung weg sein, bevor 
 REJECT_WINDOW = 60.0
 REJECT_MAX = 3
 CAPS = "inline2,cols6,merge1"
-PERMANENT = (4403, 4400, 4426)   # Live aus / Origin / Protokoll: bis zum naechsten /api/version nicht mehr versuchen
+MFA_CLOSE = 4430                 # 2786: zweiter Faktor verlangt - nicht neu verbinden, Zustand zeigen (Gate in api.py)
+PERMANENT = (4403, 4400, 4426, MFA_CLOSE)   # Live aus / Origin / Protokoll / 2. Faktor: bis zum naechsten /api/version bzw. reset() nicht mehr versuchen
 
 _M = None                        # collabmodel (lazy: braucht pycrdt)
 _M_ERR = None
@@ -356,8 +357,8 @@ class Connection:
     """WS /api/collab. Lesen im Hintergrund-Thread, alles weitere im Haupt-Thread (GLib.idle_add). url(): ws(s)-Adresse,
     headers(): Anmeldung (Bearer hkd_... bzw. Sitzungs-Cookie) - ohne Origin (App)."""
 
-    def __init__(self, url, headers, on_auth=None):
-        self.url, self.headers, self.on_auth = url, headers, on_auth
+    def __init__(self, url, headers, on_auth=None, on_mfa=None):
+        self.url, self.headers, self.on_auth, self.on_mfa = url, headers, on_auth, on_mfa
         self.sessions = {}               # note_id -> Session
         self.ws = None
         self.open = False                # hello (note 0) erhalten
@@ -543,6 +544,8 @@ class Connection:
         self.closed_code = code
         if code in PERMANENT:
             self.off = True
+            if code == MFA_CLOSE and self.on_mfa:
+                self.on_mfa()
         elif code == 4401 and self.on_auth:
             self.on_auth()
         for s in list(self.sessions.values()):
@@ -1039,6 +1042,10 @@ class Session:
             return
         if reason == "off":
             self.conn.off = True
+        if reason == "mfa":                                     # 2786: nicht neu verbinden (livepage.reset() nach der Einrichtung)
+            self.conn.off = True
+            if self.conn.on_mfa:
+                self.conn.on_mfa()
         if reason == "auth" and self.conn.on_auth:
             self.conn.on_auth()
         self.fallback("bye-" + reason, final=reason != "auth")

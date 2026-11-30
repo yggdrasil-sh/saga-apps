@@ -14,6 +14,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   (Signal-Warteschlange, Speichern, Live-Kanal ruhen), und die App zeigt „Zweiter Faktor nötig“ mit „Im Browser
   einrichten“ (öffnet die Einrichtung, auf iOS mit `?user=`), „Erneut prüfen“ und „Abmelden“. Zurück im Vordergrund wird
   `/app/resume` erneut versucht; ist die Pflicht erfüllt, geht es normal weiter. Übersetzt in en, es, ru, th.
+- **Linux: Zustand „Zweiter Faktor nötig“** (2786, Server mit `mfagate1`): Antwortet der Server mit `403`
+  `mfa_setup_required` (auch auf `/app/resume`) oder schließt `/api/collab` mit 4430 bzw. der Live-Kanal mit `bye`
+  `mfa`, löscht die App nichts (Geräte-Schlüssel, Zwischenspeicher bleiben), wiederholt nichts und verbindet nicht neu;
+  der Abgleich ruht. Eine eigene Seite bietet „Im Browser einrichten“ (mit `?user=`), „Erneut prüfen“ und „Abmelden“.
+  Wird das Fenster wieder aktiv, versucht die App `/app/resume` erneut und macht nach erfüllter Pflicht normal weiter.
 
 - **iOS/iPadOS und Mac: Diktat im Ort „Saga“** (2274, K-F, APP-API-KI §15, Server mit `aistt1`): Am Eingabefeld
   (Frage und „Als Auftrag“) gibt es den Knopf „Diktieren“. Gerät zuerst – SpeechAnalyzer mit SpeechTranscriber, Rückfall

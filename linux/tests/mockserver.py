@@ -71,6 +71,7 @@ class MockServer:
         self.sessions = {SERVER: "sess-ok"}       # Server -> gueltiges Sitzungs-Cookie
         self.devices = {}        # Geraete-Schluessel -> Server
         self.forgotten = []      # [(server, geraete-schluessel)] - /app/forget
+        self.mfa_gate = False    # 2786: strenge Sperre - alles ausser der Erlaubnisliste: 403 mfa_setup_required (auch /app/resume)
         self.users = {}          # Server -> angemeldeter Benutzername (/api/account), Standard "test"
         self.next_id = 100
         now = time.time()
@@ -400,6 +401,11 @@ class MockServer:
             if code == 0:
                 raise OSError("mock: nicht erreichbar")
             return self._reply(code, {"error": f"mock {code}"})
+        if self.mfa_gate:
+            from hlidskjalf import mfagate
+            if path == "app/resume" or not mfagate.allows(path):      # der Server sperrt auch /app/resume
+                return self._reply(403, {"error": "Zweiter Faktor noetig.", "code": "mfa_setup_required", "mfa_setup": True,
+                                         "url": base + "/security"})
         if path == "app/forget":
             self.forgotten.append((base, (body or {}).get("device_token")))
         if path == "api/version":

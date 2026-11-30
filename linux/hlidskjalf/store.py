@@ -39,6 +39,8 @@ class Store(GObject.Object):
         "undo": (GObject.SignalFlags.RUN_FIRST, None, (int, str)),      # Papierkorb: Rueckgaengig anbieten
         "task-deleted": (GObject.SignalFlags.RUN_FIRST, None, (int, str)),   # Aufgabe geloescht: Rueckgaengig anbieten
         "server-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "mfa-setup": (GObject.SignalFlags.RUN_FIRST, None, ()),         # 2786: Sperre "Zweiter Faktor noetig" (nichts geloescht)
+        "mfa-cleared": (GObject.SignalFlags.RUN_FIRST, None, ()),       # ... Pflicht erfuellt: normal weiter
     }
 
     def __init__(self):
@@ -83,6 +85,9 @@ class Store(GObject.Object):
         self.server_home = False          # E2 (2.5): Server fuehrt die Startseite als Kontoeinstellung start_page
         self.fresh = {}                   # E4 (2.5): eben aus einer Vorlage angelegte Eintraege -> {"tok", "placeholder"}
         client.on_need_login = lambda: GLib.idle_add(self._need_login)
+        self.mfa_pending = False
+        self._mfa_checking = False
+        client.on_mfa_setup = lambda: GLib.idle_add(self._mfa_setup)
         # Seitenbaum-Abgleich (2.2): _tree_base = Liste genau wie der Server sie zum Stand _tree_cursor kennt (Grundlage
         # fuers Einarbeiten, nie lokal veraendert); die angezeigte Liste (_all, by_id ...) sind Kopien davon, die lokale
         # Aenderungen (neue Seite, Papierkorb ...) sofort zeigen und beim naechsten Abgleich ersetzt werden.
@@ -216,6 +221,43 @@ class Store(GObject.Object):
             self.emit("need-login")
         return False
 
+    # --- Sperre "Zweiter Faktor noetig" (2786) ---------------------------------------------------------
+    def emit(self, name, *args):
+        if name == "error" and self.mfa_pending:           # Fehlerhinweise der ruhenden Hintergrund-Anfragen unterdruecken
+            return None
+        return super().emit(name, *args)
+
+    def _mfa_setup(self):
+        if not self.mfa_pending:
+            self.mfa_pending = True
+            self.emit("mfa-setup")
+        return False
+
+    def mfa_recheck(self, done=None):
+        """Fenster wieder aktiv bzw. "Erneut pruefen": /app/resume erneut versuchen. 200 -> normal weiter; wieder 403
+        mfa_setup_required -> Zustand bleibt; 401 (Schluessel ungueltig) -> Anmeldung."""
+        if self._mfa_checking:
+            return
+        self._mfa_checking = True
+
+        def fin(r):
+            self._mfa_checking = False
+            if r == "ok" and self.mfa_pending:
+                self.mfa_pending = False
+                self.emit("mfa-cleared")
+            elif r == "rejected":
+                client.gate.clear()
+                self.mfa_pending = False
+                self._need_login()
+            if done:
+                done(r)
+
+        def err(_e):
+            self._mfa_checking = False
+            if done:
+                done("offline")
+        bg(client.mfa_recheck, done=fin, error=err)
+
     def logged_in(self):
         self.needs_login = False
         self.emit("logged-in")
@@ -278,6 +320,7 @@ class Store(GObject.Object):
 
         def fin(_):
             self.forget_account_data()
+            self.mfa_pending = False
             self.needs_login = True
             self.emit("need-login")
             if done:

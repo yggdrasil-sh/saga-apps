@@ -10309,3 +10309,23 @@ msgstr "Из общего чата"
 #: hlidskjalf/chatview.py
 msgid "Edit contact …"
 msgstr "Изменить контакт …"
+
+#: hlidskjalf/window.py
+msgid "Second factor required"
+msgstr "Требуется второй фактор"
+
+#: hlidskjalf/window.py
+msgid "Set up in browser"
+msgstr "Настроить в браузере"
+
+#: hlidskjalf/window.py
+msgid "Check again"
+msgstr "Проверить снова"
+
+#: hlidskjalf/api.py
+msgid "A second factor is required."
+msgstr "Требуется второй фактор."
+
+#: hlidskjalf/window.py
+msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
+msgstr "Администратор требует для вашей учётной записи второй фактор (ключ доступа или приложение-аутентификатор). Настройте его в браузере и вернитесь сюда. На этом устройстве ничего не удалено."

@@ -10331,3 +10331,23 @@ msgstr "Aus einem gemeinsamen Chat"
 #: hlidskjalf/chatview.py
 msgid "Edit contact …"
 msgstr "Kontakt bearbeiten …"
+
+#: hlidskjalf/window.py
+msgid "Second factor required"
+msgstr "Zweiter Faktor nötig"
+
+#: hlidskjalf/window.py
+msgid "Set up in browser"
+msgstr "Im Browser einrichten"
+
+#: hlidskjalf/window.py
+msgid "Check again"
+msgstr "Erneut prüfen"
+
+#: hlidskjalf/api.py
+msgid "A second factor is required."
+msgstr "Ein zweiter Faktor ist erforderlich."
+
+#: hlidskjalf/window.py
+msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
+msgstr "Dein Admin verlangt für dein Konto einen zweiten Faktor (Passkey oder Authenticator-App). Richte ihn im Browser ein und komm danach hierher zurück. Auf diesem Gerät wurde nichts gelöscht."

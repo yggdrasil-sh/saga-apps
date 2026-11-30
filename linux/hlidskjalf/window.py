@@ -436,9 +436,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_content(self.toasts)
         self.stack.add_named(self._login_page(), "login")
         self.stack.add_named(self._main(), "main")
+        self.stack.add_named(self._mfa_page(), "mfa")          # 2786: Sperre "Zweiter Faktor noetig" (nichts geloescht)
         self._actions()
         store.connect("need-login", lambda *_: self.stack.set_visible_child_name("login"))
         store.connect("logged-in", lambda *_: self.stack.set_visible_child_name("main"))
+        store.connect("mfa-setup", lambda *_: self._mfa_show())
+        store.connect("mfa-cleared", lambda *_: self._mfa_cleared())
         store.connect("error", lambda s, m: self.toast(m))
         store.connect("undo", lambda s, pid, t: self._undo_toast(pid, t))
         store.connect("task-deleted", lambda s, tid, t: self._task_undo_toast(tid, t))
@@ -631,6 +634,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.old_banner.set_revealed(store.app_too_old)
 
     def _activated(self):
+        if store.mfa_pending:                              # 2786: aus dem Browser zurueck - /app/resume erneut versuchen
+            store.mfa_recheck()
+            return
         if not store.needs_login:
             store.refresh_if_stale(20)                     # Fokuswechsel: nicht jedes Mal alles neu laden
             from .chat import chat
@@ -645,7 +651,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.first_steps_check()                       # 2031: gedrosselt (hoechstens jede Minute)
 
     def _tick(self):
-        if self.is_active() and not store.needs_login:
+        if self.is_active() and not store.needs_login and not store.mfa_pending:
             from .chat import chat
             from .live import live
             from .notifications import notifications
@@ -835,6 +841,67 @@ class MainWindow(Adw.ApplicationWindow):
     def search_sidebar(self):
         self.split.set_show_sidebar(True)
         self.sidebar.search.grab_focus()
+
+    # --- Zweiter Faktor noetig (2786) --------------------------------------------------------------
+    def _mfa_page(self):
+        """Eigener Zustand statt Anmeldung: Geraete-Schluessel, Zwischenspeicher und offene Seiten bleiben unberuehrt"""
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
+        hb.set_title_widget(Adw.WindowTitle(title=""))
+        menu = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text=_("Menu"))
+        m = Gio.Menu()
+        m.append(_("About Saga"), "win.about")
+        m.append(_("Quit"), "app.quit")
+        menu.set_menu_model(m)
+        hb.pack_end(menu)
+        tv.add_top_bar(hb)
+        sp = Adw.StatusPage(title=_("Second factor required"), icon_name="dialog-password-symbolic")
+        self.mfa_status = sp
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
+        b = Gtk.Button(label=_("Set up in browser"))
+        b.add_css_class("suggested-action")
+        b.add_css_class("pill")
+        b.connect("clicked", lambda *_: client.gate.url and self.open_uri(client.gate.url))
+        box.append(b)
+        b2 = Gtk.Button(label=_("Check again"))
+        b2.add_css_class("pill")
+        b2.connect("clicked", lambda *_: store.mfa_recheck())
+        box.append(b2)
+        b3 = Gtk.Button(label=_("Sign out"))
+        b3.add_css_class("flat")
+        b3.connect("clicked", lambda *_: self._mfa_sign_out())
+        box.append(b3)
+        sp.set_child(box)
+        tv.set_content(sp)
+        return tv
+
+    def _mfa_show(self):
+        base = _("Your administrator requires a second factor (passkey or authenticator app) for your account. "
+                 "Set it up in the browser, then come back here. Nothing on this device was deleted.")
+        err = client.gate.error
+        self.mfa_status.set_description(GLib.markup_escape_text(err + "\n\n" + base if err else base))
+        self.stack.set_visible_child_name("mfa")
+
+    def _mfa_cleared(self):
+        """Pflicht erfuellt: normal weiter (Live-Kanal, Live-Bearbeiten und Abgleich nehmen von selbst wieder auf)"""
+        if self.stack.get_visible_child_name() == "mfa":
+            self.stack.set_visible_child_name("main")
+        from . import livepage
+        livepage.reset()
+        self._activated()
+
+    def _mfa_sign_out(self):
+        d = Adw.AlertDialog(heading=_("Sign out?"), body=_("The sign-in and the cache on this device will be removed."))
+        d.add_response("cancel", _("Cancel"))
+        d.add_response("ok", _("Sign out"))
+        d.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def resp(dd, r):
+            if r == "ok":
+                self._flush_all()
+                store.logout()
+        d.connect("response", resp)
+        d.present(self)
 
     def _login_page(self):
         tv = Adw.ToolbarView()

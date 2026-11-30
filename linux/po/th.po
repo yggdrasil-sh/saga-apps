@@ -9973,3 +9973,23 @@ msgstr "จากแชทที่มีร่วมกัน"
 #: hlidskjalf/chatview.py
 msgid "Edit contact …"
 msgstr "แก้ไขผู้ติดต่อ …"
+
+#: hlidskjalf/window.py
+msgid "Second factor required"
+msgstr "ต้องใช้การยืนยันตัวตนขั้นที่สอง"
+
+#: hlidskjalf/window.py
+msgid "Set up in browser"
+msgstr "ตั้งค่าในเบราว์เซอร์"
+
+#: hlidskjalf/window.py
+msgid "Check again"
+msgstr "ตรวจสอบอีกครั้ง"
+
+#: hlidskjalf/api.py
+msgid "A second factor is required."
+msgstr "ต้องใช้การยืนยันตัวตนขั้นที่สอง"
+
+#: hlidskjalf/window.py
+msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
+msgstr "ผู้ดูแลระบบกำหนดให้บัญชีของคุณใช้การยืนยันตัวตนขั้นที่สอง (พาสคีย์หรือแอปยืนยันตัวตน) ตั้งค่าในเบราว์เซอร์แล้วกลับมาที่นี่ ไม่มีสิ่งใดบนอุปกรณ์นี้ถูกลบ"

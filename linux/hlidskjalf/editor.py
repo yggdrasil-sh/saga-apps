@@ -6,7 +6,7 @@ import time
 from gi.repository import GLib
 
 from . import config, drafts
-from .api import SWITCHED, APIError, client
+from .api import MFA, SWITCHED, APIError, client
 from .sharing import RANK, doc_text, role_of
 from .store import is_db, store
 from .i18n import _
@@ -702,7 +702,7 @@ class PageDoc:
                 return
             self.last_error = e
             self._report(e)
-            if not (isinstance(e, APIError) and e.code in (401, 403, 404, 413, 423)):
+            if not (isinstance(e, APIError) and e.code in (401, 403, 404, 413, 423, MFA)):
                 self._retry_src = GLib.timeout_add_seconds(20, self._retry)    # offline: spaeter noch einmal
             self._release()
         srv = self.server

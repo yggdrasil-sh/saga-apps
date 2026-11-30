@@ -46,6 +46,10 @@ def _on_auth():
     bg(client.resume, done=lambda r: None, error=lambda e: None)
 
 
+def _on_mfa():
+    client.mfa_note()                         # 2786: WS-Close 4430 / bye mfa -> Zustand "Zweiter Faktor noetig"
+
+
 def connection():
     global _conn
     srv = config.origin(config.settings.server or "")
@@ -53,7 +57,7 @@ def connection():
         _conn.close()
         _conn = None
     if _conn is None:
-        _conn = collab.Connection(_ws_url, lambda: HEADERS(), on_auth=_on_auth)
+        _conn = collab.Connection(_ws_url, lambda: HEADERS(), on_auth=_on_auth, on_mfa=_on_mfa)
         _conn.server = srv
     return _conn
 

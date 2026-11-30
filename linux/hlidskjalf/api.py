@@ -14,7 +14,7 @@ import uuid
 import zlib
 from http.cookies import SimpleCookie
 
-from . import config
+from . import config, mfagate
 from .i18n import _, ui_language
 
 # --- Bughunt D01: Personen ohne Namen nie als rohe Kennung zeigen ------------------------------------------------------
@@ -92,6 +92,7 @@ ACCEPT_LANGUAGE = {"de": "de, en;q=0.5", "es": "es, en;q=0.5", "ru": "ru, en;q=0
 CHAT_V = "3"
 
 
+MFA = -2           # APIError.code: Sperre "Zweiter Faktor noetig" (2786) - kein Rechte-/Anmeldefehler, nichts loeschen/wiederholen
 SWITCHED = -1      # APIError.code: inzwischen anderer Server/anderes Konto - nichts gesendet (Entwurf bleibt)
 
 
@@ -128,6 +129,14 @@ def _clientlog_json(method, path):
         log.json_failed(method, path)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _json_or_none(out):
+    try:
+        j = json.loads(out)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    return j if isinstance(j, dict) else None
 
 
 class APIError(Exception):
@@ -167,6 +176,8 @@ class Client:
         self.cookies = {}
         self.cookie_server = ""
         self.on_need_login = None          # Rueckruf (Hintergrund-Thread!) wenn erneute Anmeldung noetig
+        self.on_mfa_setup = None           # Rueckruf (Hintergrund-Thread!) wenn die Sperre "Zweiter Faktor noetig" neu eintritt
+        self.gate = mfagate.Gate()
         self._resumed_at = 0.0
         try:
             with open(COOKIE_FILE, encoding="utf-8") as f:
@@ -295,6 +306,39 @@ class Client:
         except (urllib.error.URLError, OSError, TimeoutError, EOFError, zlib.error) as e:
             raise APIError(0, _unreachable(e)) from e
 
+    # --- Sperre "Zweiter Faktor noetig" (2786) -----------------------------------------------------
+    def mfa_note(self, data=None):
+        """Sperre merken (403 mfa_setup_required bzw. WebSocket 4430 / bye mfa): nichts loeschen, nichts wiederholen"""
+        srv = config.settings.server
+        if self.gate.set(data, srv, config.account(srv), default=_("A second factor is required.")) and self.on_mfa_setup:
+            self.on_mfa_setup()
+
+    def mfa_error(self):
+        e = APIError(MFA, self.gate.error or _("A second factor is required."))
+        e.data = {"code": mfagate.CODE, "mfa_setup": True, "url": self.gate.url}
+        return e
+
+    def mfa_recheck(self):
+        """Wieder aktives Fenster / "Erneut pruefen": 'ok' (Pflicht erfuellt, Sperre weg) | 'mfa' | 'rejected' | 'offline'.
+        Mit Geraete-Schluessel /app/resume, sonst die Sitzung mit einer gewoehnlichen Anfrage."""
+        r = self.resume()
+        if r == "rejected" and not config.get_device_token(config.settings.server):
+            try:
+                code, out = self._send("GET", "api/account")
+            except APIError:
+                return "offline"
+            if 200 <= code < 300:
+                r = "ok"
+            elif code == 401:
+                r = "rejected"
+            elif code == 403 and mfagate.is_gate(403, _json_or_none(out)):
+                r = "mfa"
+            else:
+                r = "offline"
+        if r == "ok":
+            self.gate.clear()
+        return r
+
     def request(self, method, path, body=None, raw=None, ctype=None, timeout=20, server=None, account=None, headers=None):
         """JSON-Anfrage -> Bytes. 401: einmal still erneuern und wiederholen, sonst Anmeldung.
         server/account: nur senden, solange noch genau dieser Server (und dieses Konto) eingetragen ist - sonst
@@ -316,6 +360,8 @@ class Client:
                 raise APIError(SWITCHED)
         for attempt in range(2):
             check()
+            if self.gate.blocks(path):                     # Sperre "Zweiter Faktor noetig": nichts senden, nichts wiederholen
+                raise self.mfa_error()
             t0 = time.monotonic()
             try:
                 code, out = self._send(method, path, data, ctype, timeout, headers=headers) if headers else \
@@ -333,6 +379,8 @@ class Client:
                     continue
                 if r == "offline":
                     raise APIError(0, _("Server not reachable"))
+                if r == "mfa":
+                    raise self.mfa_error()
             check()                                    # inzwischen gewechselt: keine Anmeldung verlangen
             if self.on_need_login:
                 self.on_need_login()
@@ -344,6 +392,9 @@ class Client:
             except (ValueError, RecursionError):   # pt2 L1
                 pass
             data = data if isinstance(data, dict) else None
+            if mfagate.is_gate(code, data):
+                self.mfa_note(data)
+                raise self.mfa_error()
             e = APIError(code, str((data or {}).get("error") or ""))
             e.data = data
             raise e
@@ -366,7 +417,7 @@ class Client:
 
     # --- Geraete-Anmeldung --------------------------------------------------------------------
     def resume(self):
-        """'ok' | 'rejected' | 'offline' - gleichzeitige Anfragen teilen sich einen Versuch.
+        """'ok' | 'rejected' | 'offline' | 'mfa' (Schluessel behalten, 2786) - gleichzeitige Anfragen teilen sich einen Versuch.
         Geraete- und App-Schluessel gehoeren zum eingetragenen Server und gehen nur an genau diesen."""
         before = self._resumed_at
         with self.resume_lock:
@@ -381,9 +432,12 @@ class Client:
                 key = config.app_key(srv)
                 if key.startswith("hk_"):
                     body["app_key"] = key                  # Schluessel diesem Geraet zuordnen (Einstellungen: eine Liste)
-                code, _ = self._send("POST", "app/resume", json.dumps(body).encode(), "application/json", auth=False, base=srv)
+                code, out = self._send("POST", "app/resume", json.dumps(body).encode(), "application/json", auth=False, base=srv)
             except APIError:
                 return "offline"
+            if mfagate.is_gate(code, _json_or_none(out)):  # 2786: Schluessel bleibt gueltig - nichts loeschen
+                self.mfa_note(_json_or_none(out))
+                return "mfa"
             if code in (401, 403):
                 config.set_device_token(None, srv)
                 return "rejected"
@@ -468,12 +522,15 @@ class Client:
         if srv:
             self.forget_server(srv)
         self.clear_cookies()
+        self.gate.clear()
 
     # --- Dateien ----------------------------------------------------------------------------
     def download(self, path, write, cancelled=None, progress=None, timeout=60):
         """Datei stueckweise laden (nicht ganz in den Speicher): write(bytes) je Stueck. -> Anzahl Bytes.
         cancelled() -> True bricht ab (Cancelled); progress(geladen, gesamt|0)."""
         for attempt in range(2):
+            if self.gate.blocks(path):
+                raise self.mfa_error()
             url = self.url(path)
             req = urllib.request.Request(url, method="GET")
             req.add_header("X-Saga", "1")
@@ -487,8 +544,20 @@ class Client:
             try:
                 r = _opener.open(req, timeout=timeout)
             except urllib.error.HTTPError as e:
-                if e.code == 401 and attempt == 0 and self.resume() == "ok":
-                    continue
+                if e.code == 401 and attempt == 0:
+                    r = self.resume()
+                    if r == "ok":
+                        continue
+                    if r == "mfa":
+                        raise self.mfa_error() from e
+                if e.code == 403:
+                    try:
+                        j = _json_or_none(e.read())
+                    except (OSError, ValueError):
+                        j = None
+                    if mfagate.is_gate(403, j):
+                        self.mfa_note(j)
+                        raise self.mfa_error() from e
                 raise APIError(e.code) from e
             except (urllib.error.URLError, OSError, TimeoutError) as e:
                 raise APIError(0, _unreachable(e)) from e
@@ -569,6 +638,8 @@ class Client:
                 self.take_cookies_for(url, _HeaderList(rh))
             if code == 401 and not token and attempt == 0 and self.resume() == "ok":
                 continue
+            if code == 403 and mfagate.is_gate(403, _json_or_none(out)):
+                self.mfa_note(_json_or_none(out))          # 2786: Zustand zeigen; der Aufrufer behandelt es wie jeden Fehlschlag
             return code, rh, out
         return 401, {}, b""
 
@@ -591,6 +662,8 @@ class Client:
         der Meldung des Servers (JSON {error}); 401 einmal still erneuern. timeout = Lesezeit ohne jede Zeile (Ping)."""
         data = json.dumps(body).encode() if body is not None else None
         for attempt in range(2):
+            if self.gate.blocks(path):
+                raise self.mfa_error()
             url = self.url(path)
             hd = {"X-Saga": "1", "X-Hlidskjalf": "1", "User-Agent": "Hlidskjalf-Linux/1.0", "Accept-Language": ACCEPT_LANGUAGE,
                   "X-Saga-Chat": CHAT_V, "Accept": "text/event-stream", "Cache-Control": "no-cache"}
@@ -608,6 +681,8 @@ class Client:
                     continue
                 if res == "offline":
                     raise APIError(0, _("Server not reachable"))
+                if res == "mfa":
+                    raise self.mfa_error()
                 if self.on_need_login:
                     self.on_need_login()
                 raise APIError(401)
@@ -623,6 +698,9 @@ class Client:
                 except (ValueError, RecursionError):
                     j = None
                 j = j if isinstance(j, dict) else None
+                if mfagate.is_gate(code, j):
+                    self.mfa_note(j)
+                    raise self.mfa_error()
                 e = APIError(code, str((j or {}).get("error") or ""))
                 e.data = j
                 if code == 401 and self.on_need_login:

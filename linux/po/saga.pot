@@ -9883,3 +9883,23 @@ msgstr ""
 #: hlidskjalf/chatview.py
 msgid "Edit contact …"
 msgstr ""
+
+#: hlidskjalf/window.py
+msgid "Second factor required"
+msgstr ""
+
+#: hlidskjalf/window.py
+msgid "Set up in browser"
+msgstr ""
+
+#: hlidskjalf/window.py
+msgid "Check again"
+msgstr ""
+
+#: hlidskjalf/api.py
+msgid "A second factor is required."
+msgstr ""
+
+#: hlidskjalf/window.py
+msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
+msgstr ""
