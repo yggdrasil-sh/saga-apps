@@ -35,4 +35,74 @@ class SignalBundleTest {
         assertFalse(SignalBundle.pullDue(100, 1500))
         assertTrue(SignalBundle.pullDue(100, 2100))
     }
+
+    // ---- 2437: 429 auf /signal
+
+    @Test
+    fun retryAfterAusDemBody() {
+        assertEquals(3.0, SignalBundle.retryAfter("""{"error":"x","retry_after":3}"""))
+        assertEquals(1.5, SignalBundle.retryAfter("""{"retry_after":1.5}"""))
+        assertEquals(null, SignalBundle.retryAfter("""{"error":"Zu viele Signale"}"""))      // /signal liefert es derzeit nicht
+        assertEquals(null, SignalBundle.retryAfter("""{"retry_after":"abc"}"""))
+        assertEquals(null, SignalBundle.retryAfter("""{"retry_after":0}"""))
+        assertEquals(null, SignalBundle.retryAfter(""))
+        assertEquals(null, SignalBundle.retryAfter(null))
+    }
+
+    @Test
+    fun wartezeitMitUndOhneRetryAfter() {
+        assertEquals(2000L, SignalBundle.rateDelayMs(2.0, 0, 0.0))
+        assertEquals(500L, SignalBundle.rateDelayMs(0.1, 0, 0.0))            // Untergrenze
+        assertEquals(10_000L, SignalBundle.rateDelayMs(60.0, 0, 0.0))        // Obergrenze
+        assertEquals(1000L, SignalBundle.rateDelayMs(null, 0, 0.0))          // ohne retry_after: 1/2/4 s
+        assertEquals(2000L, SignalBundle.rateDelayMs(null, 1, 0.0))
+        assertEquals(4000L, SignalBundle.rateDelayMs(null, 2, 0.0))
+        assertEquals(2500L, SignalBundle.rateDelayMs(2.0, 0, 1.0))           // Streuung bis +25 %
+        assertEquals(2000L, SignalBundle.rateDelayMs(2.0, 0, -5.0))
+    }
+
+    @Test
+    fun hoechstensRateMaxWiederholungen() {
+        assertEquals(3, SignalBundle.RATE_MAX)
+        assertTrue(SignalBundle.rateDelayMs(1.0, 2, 0.0) != null)
+        assertEquals(null, SignalBundle.rateDelayMs(1.0, 3, 0.0))
+        assertEquals(null, SignalBundle.rateDelayMs(null, 3, 0.0))
+    }
+
+    @Test
+    fun neuererSchluesselErsetztWartenden() {
+        val q = SignalBundle.RateQueue()
+        val t1 = q.park(mapOf("a" to """{"t":"fkey","n":1}""", "b" to """{"t":"state"}"""))
+        val t2 = q.park(mapOf("a" to """{"t":"fkey","n":2}"""))                      // neuer Schluessel fuer a
+        val live = setOf("a", "b")
+        assertEquals(mapOf("b" to """{"t":"state"}"""), q.due(t1, live, "me", true))  // der alte fkey fuer a wird nicht gesendet
+        assertEquals(mapOf("a" to """{"t":"fkey","n":2}"""), q.due(t2, live, "me", true))
+        assertTrue(q.due(t2, live, "me", true).isEmpty())                            // nur einmal
+    }
+
+    @Test
+    fun frischeSendungVerdraengtWartenden() {
+        val q = SignalBundle.RateQueue()
+        val t = q.park(mapOf("a" to """{"t":"state"}""", "b" to """{"t":"state"}"""))
+        q.supersede(listOf("a"))
+        assertEquals(setOf("b"), q.due(t, setOf("a", "b"), "me", true).keys)
+    }
+
+    @Test
+    fun abbruchBeiAnrufendeUndGegangenemZiel() {
+        val q = SignalBundle.RateQueue()
+        val t = q.park(mapOf("a" to """{"t":"fkey"}""", "gone" to """{"t":"fkey"}""", "me" to """{"t":"fkey"}"""))
+        assertEquals(setOf("a"), q.due(t, setOf("a", "me"), "me", true).keys)        // gegangen/selbst fallen weg
+        val t2 = q.park(mapOf("a" to """{"t":"fkey"}"""))
+        assertTrue(q.due(t2, setOf("a"), "me", false).isEmpty())                      // Anruf zu Ende
+        val t3 = q.park(mapOf("a" to """{"t":"fkey"}"""))
+        q.clear()
+        assertTrue(q.due(t3, setOf("a"), "me", true).isEmpty())
+    }
+
+    @Test
+    fun nurSchluesselUndZustandWiederholbar() {
+        val x = SignalBundle.resendable(mapOf("a" to """{"t":"fkey"}""", "b" to """{"t":"offer"}""", "c" to """{"t":"ice"}""", "d" to """{"t":"state"}"""))
+        assertEquals(setOf("a", "d"), x.keys)
+    }
 }
