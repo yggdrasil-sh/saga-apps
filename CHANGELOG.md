@@ -272,6 +272,15 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **Android: strenge Sperre „zweiter Faktor verlangt“** (2786, APP-API „Verlangter zweiter Faktor“): `403` mit `code: mfa_setup_required`
+  (auch auf `/app/resume`) und WebSocket-Schließcode 4430 melden nicht mehr ab und löschen nichts (Geräte-Schlüssel, Zwischenspeicher,
+  Chat bleiben); nichts wird wiederholt (429-Warteschlange der Anruf-Signale, Live-Kanal, Push-Verbindung, Widgets, Abgleich ruhen).
+  Die App zeigt „Zweiter Faktor nötig“ mit „Im Browser einrichten“ (öffnet die Adresse des eigenen Servers mit `?user=`), „Erneut prüfen“
+  und „Abmelden“; beim Zurückkehren in den Vordergrund wird `/app/resume` erneut versucht. Texte in de/en/es/ru/th.
+- **Android: Chat-Schlüssel nach abgelehntem `/app/resume`** (2790): Wer sich danach mit demselben Konto am selben Server neu anmeldet,
+  behält Chat-Schlüssel, Chat-Stand und ungesendete Antworten (der Server der bisherigen Anmeldung wird nicht mehr aus dem schon
+  gelöschten Geräte-Schlüssel-Server gelesen, sondern notfalls aus der Server-Einstellung); anderes Konto trennt wie bisher.
+
 - **Linux: Anklopf-Leiste blieb nach dem eigenen Gespräch stehen** (Bugs-DB 2384): Endete das eigene Gespräch, kurz
   nachdem ein zweiter Anruf als „Anklopfen“ ankam (vor der Antwort von `GET /api/calls/active`), blieb die Leiste ohne
   Klingeln stehen, bis zum nächsten Anlass oder Zeitablauf. Jetzt klingelt der Anruf dann normal mit der restlichen

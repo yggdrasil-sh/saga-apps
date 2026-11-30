@@ -207,7 +207,7 @@ class DbViewState(
                 throw e
             } catch (e: ApiException) {
                 if (g != gen) return@launch
-                if (e.code == 404 || e.code == 403) {
+                if (e.code == 404 || e.forbidden) {
                     noAccess = true
                     rows = emptyList()
                 } else error = e.text
@@ -300,7 +300,7 @@ class DbViewState(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            if (e.code == 404 || e.code == 403) throw e
+            if (e.code == 404 || e.forbidden) throw e
             io.github.yggdrasil_sh.saga.db.DbChart.Response.Error(if (e.code == 400) "bad_cfg" else "failed")
         }
         if (g != gen) return

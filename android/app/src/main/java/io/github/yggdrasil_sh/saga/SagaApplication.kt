@@ -87,6 +87,8 @@ class SagaApplication : Application(), SingletonImageLoader.Factory {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                 io.github.yggdrasil_sh.saga.diag.ClientLogger.life("visible")
                 repo.live.foreground(true)
+                // 2786: zurueck aus dem Browser (zweiter Faktor eingerichtet?): /app/resume erneut versuchen
+                if (repo.mfa.active) appScope.launch { repo.recheckMfa() }
             }
             override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
                 io.github.yggdrasil_sh.saga.diag.ClientLogger.life("hidden")

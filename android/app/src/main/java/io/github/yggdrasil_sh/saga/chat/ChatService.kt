@@ -392,7 +392,7 @@ class ChatService(val repo: SagaRepository, private val scope: CoroutineScope) {
     // ---------------------------------------------------------------- Stand
 
     suspend fun refresh() = lock.withLock {
-        if (repo.needsLogin.value) return@withLock
+        if (repo.needsLogin.value || repo.mfa.active) return@withLock
         try {
             cached = null
             var local = withContext(Dispatchers.IO) { keys() }
@@ -418,7 +418,7 @@ class ChatService(val repo: SagaRepository, private val scope: CoroutineScope) {
             throw e
         } catch (e: ApiException) {
             if (e.code == 404) state.value = ChatSetup.UNSUPPORTED
-            else if (e.code == 403) state.value = ChatSetup.OFF
+            else if (e.forbidden) state.value = ChatSetup.OFF
             else {
                 error.value = repo.friendly(e)
                 if (state.value == ChatSetup.LOADING) state.value = ChatSetup.ERROR
@@ -688,7 +688,7 @@ class ChatService(val repo: SagaRepository, private val scope: CoroutineScope) {
         try {
             repo.api.request("PUT", "api/chat/identity", body)
         } catch (e: ApiException) {
-            if (e.code == 403) {
+            if (e.forbidden) {
                 val o = try {
                     Json.parseToJsonElement(e.body) as? JsonObject
                 } catch (_: Exception) {

@@ -38,12 +38,13 @@ object StreamFrames {
 }
 
 /** Schliess-Codes des Servers -> was tun */
-enum class StreamAfter { RECONNECT, RECONNECT_LATER, RESUBSCRIBE, STOP_AUTH, STOP_REPLACED }
+enum class StreamAfter { RECONNECT, RECONNECT_LATER, RESUBSCRIBE, STOP_AUTH, STOP_REPLACED, STOP_MFA }
 
 object StreamClose {
     fun after(code: Int): StreamAfter = when (code) {
         4401 -> StreamAfter.STOP_AUTH            // Geraet abgemeldet/Konto gesperrt: erst nach neuer Anmeldung
         4404 -> StreamAfter.RESUBSCRIBE          // Abo fehlt oder Weg abgeschaltet: GET /api/push, ggf. neu anmelden
+        4430 -> StreamAfter.STOP_MFA             // 2786: zweiter Faktor verlangt - nicht neu verbinden, nichts loeschen
         4409 -> StreamAfter.STOP_REPLACED        // eine neuere Verbindung dieses Geraets hat uebernommen
         4429 -> StreamAfter.RECONNECT_LATER
         else -> StreamAfter.RECONNECT            // 1000/1001/1006/1012 ...

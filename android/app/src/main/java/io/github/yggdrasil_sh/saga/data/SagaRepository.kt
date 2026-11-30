@@ -116,10 +116,15 @@ class SagaRepository(
         isLenient = true
     }
 
+    /** 2786: Zustand "Zweiter Faktor noetig" (403 mfa_setup_required bzw. WebSocket-Schliesscode 4430) */
+    val mfa = MfaGate()
+
     val api = ApiClient(
         serverProvider = { settings.server.value },
         secure = secure,
         onSessionLost = { needsLogin.value = true },
+        onMfa = { onMfaRequired(it) },
+        mfaBlocked = { mfa.info.value },
         userAgent = userAgent,
         onAccount = { name -> scope.launch { settings.setAccount(name) } },
         language = language,
@@ -129,6 +134,41 @@ class SagaRepository(
     /** Einstellungen/Schluessel geladen (vorher zeigt die App nichts an) */
     val ready = MutableStateFlow(false)
     val needsLogin = MutableStateFlow(true)
+
+    /**
+     * 2786: Server verlangt den zweiten Faktor. Nichts loeschen (Schluessel, Zwischenspeicher, Chat), nichts wiederholen;
+     * Hintergrund ruht (Live-Kanal, Push-Verbindung, Abgleich, Widgets), die Oberflaeche zeigt den Zustand.
+     * Aus jedem Faden aufrufbar (OkHttp, Push-Dienst); ohne Anmeldung gibt es nichts zu sperren.
+     */
+    fun onMfaRequired(info: MfaInfo) {
+        if (needsLogin.value) return
+        if (!mfa.trip(info)) return
+        scope.launch { live.restart() }                      // stoppt wegen mfa.active
+        appContext?.let { io.github.yggdrasil_sh.saga.push.PushStreamService.stop(it) }
+    }
+
+    /**
+     * 2786: App wieder im Vordergrund bzw. "Erneut pruefen": /app/resume erneut versuchen. 200 = Pflicht erfuellt, dann
+     * normal weiter; wieder 403 = noch offen (nichts aendert sich); 401/403 sonst = Geraet wirklich abgemeldet.
+     */
+    suspend fun recheckMfa(): ApiClient.Resume? {
+        if (!mfa.active || needsLogin.value) return null
+        val r = api.resumeNow()
+        when (r) {
+            ApiClient.Resume.OK -> {
+                mfa.clear()
+                live.restart()
+                push.ensure()
+                refresh(join = false)
+            }
+            ApiClient.Resume.REJECTED -> {
+                mfa.clear()
+                needsLogin.value = true
+            }
+            else -> {}
+        }
+        return r
+    }
     val pages = MutableStateFlow<List<PageMeta>>(emptyList())
     val tasks = MutableStateFlow<List<TaskItem>>(emptyList())
     val doneTasks = MutableStateFlow<List<TaskItem>>(emptyList())
@@ -456,11 +496,11 @@ class SagaRepository(
      * Aufruf auf dessen Ende und uebernimmt das Ergebnis, statt die (grosse) Liste ein zweites Mal zu laden.
      */
     suspend fun refresh(join: Boolean = true) {
-        if (!ready.value || needsLogin.value) return
+        if (!ready.value || needsLogin.value || mfa.active) return      // 2786: Sperre: Hintergrund-Abgleich ruht
         val seen = refreshDone
         refreshLock.withLock {
             if (join && refreshDone != seen) return          // waehrend des Wartens fertig geworden: mitbenutzen
-            if (!ready.value || needsLogin.value) return
+            if (!ready.value || needsLogin.value || mfa.active) return
             try {
                 refreshNow()
             } finally {
@@ -505,7 +545,7 @@ class SagaRepository(
      */
     private suspend fun refreshLight() {
         lastLightMs = RefreshPolicy.now()
-        if (!ready.value || needsLogin.value) return
+        if (!ready.value || needsLogin.value || mfa.active) return
         try {
             loadShared()
             scope.launch { loadFedShared() }
@@ -689,7 +729,7 @@ class SagaRepository(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: ApiException) {
-                        if (e.code == 404 || e.code == 403) {
+                        if (e.code == 404 || e.forbidden) {
                             if (ownIds?.contains(id) == true) removeSubtreeLocal(id, trashed = true) else shared = true
                         } else {
                             full = true
@@ -1974,6 +2014,7 @@ class SagaRepository(
         serverFeatures.value = emptySet()
         peopleNames.value = emptyMap()
         minApp.value = null
+        mfa.clear()
         needsLogin.value = false
         loginError.value = null
         loginHint.value = null
@@ -1992,6 +2033,7 @@ class SagaRepository(
     }
 
     private suspend fun clearLocalData() {
+        mfa.clear()                                          // 2786: Abmelden/Kontowechsel beendet die Sperre dieses Kontos
         api.cookies.clear()
         withContext(Dispatchers.IO) { treeSync.clear() }     // Seitenbaum-Stand und Zwischenspeicher des Kontos weg
         withContext(Dispatchers.IO) { dbStore.clearCache() }  // 2.4: zwischengespeicherte Datenbank-Zeilen

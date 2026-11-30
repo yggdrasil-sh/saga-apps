@@ -25,6 +25,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.yggdrasil_sh.saga.MainActivity
 import io.github.yggdrasil_sh.saga.R
+import io.github.yggdrasil_sh.saga.data.Mfa
 import io.github.yggdrasil_sh.saga.SagaApplication
 import io.github.yggdrasil_sh.saga.util.ServerUrl
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -273,6 +274,10 @@ class PushStreamService : Service() {
 
     private fun open(g: Int, target: PushService.StreamTarget?) {
         if (stopped) return
+        if (app.repo.mfa.active) {            // 2786: Sperre: nicht verbinden (Wiederaufnahme: /app/resume klappt -> ensure())
+            connecting = false
+            return
+        }
         if (target == null) {                 // abgemeldet / kein Abo mehr: PushService entscheidet neu
             connecting = false
             app.appScope.launch { app.repo.push.ensure() }
@@ -336,7 +341,11 @@ class PushStreamService : Service() {
             dbg("failure ${t.javaClass.simpleName}: ${t.message} (${response?.code})")
             // Protokollfehler (Server/Proxy liefert Unsinn) ist kein Tod der ruhenden Verbindung
             val idle = t !is java.net.ProtocolException
-            main.post { if (g == gen) onEnded(response?.code?.let { if (it == 401 || it == 403) 4401 else -it } ?: -1, true, idle) }
+            // 2786: 403 beim Aufbau mit Sperre (zweiter Faktor, vom Client-Filter schon gemeldet) ist kein Anmeldefehler
+            val mfa = response?.code == 403 && app.repo.mfa.active
+            main.post {
+                if (g == gen) onEnded(if (mfa) Mfa.WS_CLOSE else response?.code?.let { if (it == 401 || it == 403) 4401 else -it } ?: -1, !mfa, idle)
+            }
         }
     }
 
@@ -389,6 +398,12 @@ class PushStreamService : Service() {
         releaseWake()
         publish()
         when (StreamClose.after(if (failure) -1 else code)) {
+            StreamAfter.STOP_MFA -> {
+                // 2786: Sperre melden (stoppt diesen Dienst); Abo und Schluessel bleiben, kein Wiederaufbau bis /app/resume klappt
+                cancelAlarm()
+                app.appScope.launch { app.repo.push.onStreamStopped(code) }
+                return
+            }
             StreamAfter.STOP_AUTH, StreamAfter.STOP_REPLACED -> {
                 cancelAlarm()
                 app.appScope.launch { app.repo.push.onStreamStopped(code) }

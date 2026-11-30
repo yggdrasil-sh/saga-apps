@@ -367,7 +367,7 @@ class PageEditor(
                 }
                 !fetched -> {
                     error = repo.friendly(e)
-                    needsPublicName = isRemote && e is ApiException && e.code == 403
+                    needsPublicName = isRemote && e is ApiException && e.forbidden
                 }
                 repo.isOffline(e) -> offline = true
                 else -> info = UiText.Res(R.string.page_reload_failed, repo.friendly(e))
@@ -1094,7 +1094,7 @@ class PageEditor(
                     conflictBy = conflictAuthor(e.body)
                     return true
                 }
-                403, 404 -> if (!share.role.isOwner) {
+                403, 404 -> if (!share.role.isOwner && !e.mfa) {
                     // Freigabe entzogen / Rolle auf Lesen gefallen: nicht weiter speichern, letzten Text zum Kopieren zeigen
                     lost = LostAccess(e.code, withContext(cpu) { DocText.plain(t, d) })
                     retryJob?.cancel()

@@ -1197,7 +1197,7 @@ class ChatSession(val chatId: Long, private val svc: ChatService) {
                     fresh = true                                     // Mitglieder/Geraete geaendert: frisch holen, neu versiegeln
                     continue
                 }
-                if (e.code == 403 && !certsTried) {
+                if (e.forbidden && !certsTried) {
                     certsTried = true                                // Geraet ohne Zertifikat v2: nachziehen und einmal neu
                     svc.fed.certs()
                     fresh = true

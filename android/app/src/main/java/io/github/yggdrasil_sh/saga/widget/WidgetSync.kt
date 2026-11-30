@@ -87,7 +87,7 @@ object WidgetSync {
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            if (e.code == 404 || e.code == 403 || e.code == 410) {
+            if (e.code == 404 || e.forbidden || e.code == 410) {
                 store.setPage(PageSnapshot(id = id, title = store.page(id)?.title.orEmpty(), missing = true, fetchedAt = System.currentTimeMillis()))
             } else {
                 store.setPageFailed(id, System.currentTimeMillis())
@@ -102,7 +102,7 @@ object WidgetSync {
      * aeltere Server (404) einen Tag lang nicht mehr fragen. Fehler: still (naechster Abgleich versucht es erneut).
      */
     suspend fun report(context: Context, repo: SagaRepository, pages: Collection<Long>, today: Boolean) {
-        if (repo.needsLogin.value) return
+        if (repo.needsLogin.value || repo.mfa.active) return
         val prefs = context.getSharedPreferences("saga_widget_push", Context.MODE_PRIVATE)
         val acct = repo.settings.server.value + "|" + repo.settings.accountKey.value
         val list = WidgetPushLogic.pages(pages)
@@ -142,6 +142,7 @@ object WidgetSync {
         } else {
             val repo = (context.applicationContext as SagaApplication).repo
             repo.awaitReady()
+            if (repo.mfa.active) return                          // 2786: Sperre (zweiter Faktor): nichts abrufen, nichts loeschen, kein Wiederholen
             if (repo.needsLogin.value) {
                 if (!store.signedOut || store.today() != null) store.clearContent(signedOut = true)
             } else {

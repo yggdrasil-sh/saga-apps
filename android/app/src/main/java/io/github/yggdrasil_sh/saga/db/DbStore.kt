@@ -106,7 +106,7 @@ class DbStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            if (e.code == 404 || e.code == 403) withContext(Dispatchers.IO) { cacheFile(key)?.delete() }
+            if (e.code == 404 || e.forbidden) withContext(Dispatchers.IO) { cacheFile(key)?.delete() }
             throw e
         } catch (e: Exception) {
             val cached = withContext(Dispatchers.IO) { readCache(key) } ?: throw e

@@ -123,6 +123,11 @@
     <string name="settings_device_with_key">с ключом виджета</string>
     <string name="settings_more_keys">Другие ключи: %1$d (управление в веб-версии)</string>
     <string name="sign_out">Выйти</string>
+    <string name="mfa_title">Нужен второй фактор</string>
+    <string name="mfa_text">Для вашей учётной записи требуется второй фактор входа (ключ доступа или приложение-аутентификатор), прежде чем приложение сможет продолжить работу. Настройте его в браузере. Ваши данные остаются на этом устройстве.</string>
+    <string name="mfa_setup_browser">Настроить в браузере</string>
+    <string name="mfa_recheck">Проверить снова</string>
+    <string name="mfa_still_open">Пока не настроено. Завершите настройку в браузере и проверьте снова.</string>
     <string name="settings_sign_out_explainer">Удаляет вход этого устройства на сервере и стирает данные в приложении.</string>
     <string name="settings_sign_out_device_title">Выйти на «%1$s»?</string>
     <string name="settings_sign_out_device_text">Приложению придётся войти снова; виджет и функция «Поделиться» потеряют доступ.</string>

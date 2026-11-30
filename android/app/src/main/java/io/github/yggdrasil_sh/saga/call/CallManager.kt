@@ -596,7 +596,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            if (e.code == 404 || e.code == 403) enabled.value = false
+            if (e.code == 404 || e.forbidden) enabled.value = false
         } catch (_: Exception) {
         }
     }
@@ -5006,10 +5006,16 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             throw e
         } catch (e: ApiException) {
             log("horn signal: ${e.message}")
-            if (e.code == 429) hornRateRetry(r, bodies.filterKeys { it in sig }, e.body, rateTry, since)
+            val fail = SignalBundle.failure(e.code, e.body)
+            if (fail == SignalBundle.Fail.DROP_ALL) {            // 2786: zweiter Faktor verlangt - nichts wiederholen, Wartendes verwerfen
+                r.rs.rateQ.clear()
+                r.rs.sigRetry.clear()
+                return
+            }
+            if (fail == SignalBundle.Fail.RATE_RETRY) hornRateRetry(r, bodies.filterKeys { it in sig }, e.body, rateTry, since)
             // 2.5 (9.11.): aelterer Server lehnt das ganze Buendel ab, wenn ein Ziel schon gegangen ist - fkey/state nach der
             // naechsten Liste erneut (vorher bekam das Gegenueber nach einer Uebergabe keinen Schluessel: kein Bild, kein Ton)
-            if (e.code == 400) {
+            if (fail == SignalBundle.Fail.RESEND_AFTER_ROSTER) {
                 val x = SignalBundle.resendable(bodies.filterKeys { it in sig })
                 if (x.isNotEmpty() && r.rs.sigRounds < SignalBundle.RETRY_MAX) {
                     r.rs.sigRounds++

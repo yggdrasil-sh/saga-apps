@@ -120,6 +120,11 @@
     <string name="settings_device_with_key">พร้อมคีย์วิดเจ็ต</string>
     <string name="settings_more_keys">คีย์อื่นๆ: %1$d (จัดการบนเว็บ)</string>
     <string name="sign_out">ออกจากระบบ</string>
+    <string name="mfa_title">ต้องใช้ปัจจัยที่สอง</string>
+    <string name="mfa_text">บัญชีของคุณต้องมีปัจจัยการเข้าสู่ระบบขั้นที่สอง (พาสคีย์หรือแอปยืนยันตัวตน) ก่อนที่แอปจะทำงานต่อได้ โปรดตั้งค่าในเบราว์เซอร์ ข้อมูลของคุณยังอยู่บนอุปกรณ์เครื่องนี้</string>
+    <string name="mfa_setup_browser">ตั้งค่าในเบราว์เซอร์</string>
+    <string name="mfa_recheck">ตรวจสอบอีกครั้ง</string>
+    <string name="mfa_still_open">ยังไม่ได้ตั้งค่า โปรดตั้งค่าในเบราว์เซอร์ให้เสร็จ แล้วตรวจสอบอีกครั้ง</string>
     <string name="settings_sign_out_explainer">นำการเข้าสู่ระบบของอุปกรณ์นี้ออกจากเซิร์ฟเวอร์ และลบข้อมูลในแอป</string>
     <string name="settings_sign_out_device_title">ออกจากระบบ “%1$s” หรือไม่</string>
     <string name="settings_sign_out_device_text">แอปจะต้องเข้าสู่ระบบอีกครั้ง และวิดเจ็ตกับการแชร์จะไม่มีสิทธิ์เข้าถึง</string>

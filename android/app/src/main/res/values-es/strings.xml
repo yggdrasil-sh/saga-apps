@@ -136,6 +136,11 @@
     <string name="settings_device_with_key">con clave de widget</string>
     <string name="settings_more_keys">Otras claves: %1$d (gestiónalas en la web)</string>
     <string name="sign_out">Cerrar sesión</string>
+    <string name="mfa_title">Se requiere un segundo factor</string>
+    <string name="mfa_text">Tu cuenta exige un segundo factor de inicio de sesión (clave de acceso o app de autenticación) antes de que la app pueda continuar. Configúralo en el navegador. Tus datos permanecen en este dispositivo.</string>
+    <string name="mfa_setup_browser">Configurar en el navegador</string>
+    <string name="mfa_recheck">Comprobar de nuevo</string>
+    <string name="mfa_still_open">Aún no está configurado. Termina la configuración en el navegador y vuelve a comprobar.</string>
     <string name="settings_sign_out_explainer">Elimina el inicio de sesión de este dispositivo en el servidor y los datos de la app.</string>
     <string name="settings_sign_out_device_title">¿Cerrar la sesión de «%1$s»?</string>
     <string name="settings_sign_out_device_text">La app tendrá que volver a iniciar sesión; el widget y compartir pierden el acceso.</string>

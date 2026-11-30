@@ -135,6 +135,11 @@
     <string name="settings_device_with_key">mit Widget-Schlüssel</string>
     <string name="settings_more_keys">Weitere Schlüssel: %1$d (verwalten im Web)</string>
     <string name="sign_out">Abmelden</string>
+    <string name="mfa_title">Zweiter Faktor nötig</string>
+    <string name="mfa_text">Für dein Konto ist ein zweiter Faktor (Passkey oder Authenticator-App) vorgeschrieben, bevor die App weiterarbeiten kann. Richte ihn im Browser ein. Deine Daten bleiben auf diesem Gerät.</string>
+    <string name="mfa_setup_browser">Im Browser einrichten</string>
+    <string name="mfa_recheck">Erneut prüfen</string>
+    <string name="mfa_still_open">Noch nicht eingerichtet. Schließe die Einrichtung im Browser ab und prüfe dann erneut.</string>
     <string name="settings_sign_out_explainer">Löscht die Anmeldung dieses Geräts am Server und die Daten in der App.</string>
     <string name="settings_sign_out_device_title">„%1$s“ abmelden?</string>
     <string name="settings_sign_out_device_text">Die App muss sich neu anmelden; Widget und Teilen verlieren den Zugang.</string>

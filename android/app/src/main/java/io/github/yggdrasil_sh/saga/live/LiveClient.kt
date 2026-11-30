@@ -26,6 +26,7 @@ object LivePolicy {
         "refresh", "auth" -> 0L            // auth: die Erneuerung der Sitzung passiert beim naechsten Aufbau (401 -> /app/resume)
         "limit" -> 120_000L                // eine andere Verbindung hat uebernommen: nicht sofort zurueckdraengeln
         "account" -> null                  // Konto geloescht
+        "mfa" -> null                      // 2786: zweiter Faktor verlangt - nicht neu verbinden, bis die Pflicht erfuellt ist
         else -> 5_000L                     // shutdown, slow, closed
     }
 

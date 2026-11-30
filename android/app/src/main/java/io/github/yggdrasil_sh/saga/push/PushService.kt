@@ -16,6 +16,8 @@ import io.github.yggdrasil_sh.saga.MainActivity
 import io.github.yggdrasil_sh.saga.R
 import io.github.yggdrasil_sh.saga.SagaApplication
 import io.github.yggdrasil_sh.saga.data.ApiException
+import io.github.yggdrasil_sh.saga.data.Mfa
+import io.github.yggdrasil_sh.saga.data.MfaInfo
 import io.github.yggdrasil_sh.saga.data.SagaRepository
 import io.github.yggdrasil_sh.saga.util.UiText
 import kotlinx.coroutines.CancellationException
@@ -301,7 +303,7 @@ class PushService(val repo: SagaRepository, private val context: Context, privat
         val ds = distributors()
         when (PushLogic.step(l, ds.map { it.pkg }, streamAllowed(), info.value?.server?.stream)) {
             PushLogic.Step.NONE, PushLogic.Step.STOP_STREAM -> PushStreamService.stop(context)
-            PushLogic.Step.START_STREAM -> if (!repo.needsLogin.value) PushStreamService.start(context) else PushStreamService.stop(context)
+            PushLogic.Step.START_STREAM -> if (!repo.needsLogin.value && !repo.mfa.active) PushStreamService.start(context) else PushStreamService.stop(context)
             PushLogic.Step.TO_DISTRIBUTOR -> {
                 // Dienst laeuft weiter, bis die Adresse des Verteilers angemeldet ist (keine Luecke); der Server bevorzugt
                 // ohnehin das UnifiedPush-Abo desselben Geraets
@@ -373,6 +375,10 @@ class PushService(val repo: SagaRepository, private val context: Context, privat
     suspend fun onStreamStopped(code: Int) {
         when (code) {
             4404 -> load()                    // Abo verschwunden -> load() meldet neu an; Weg abgeschaltet -> ensure() -> DROP
+            Mfa.WS_CLOSE -> {                 // 2786: zweiter Faktor verlangt: Zustand zeigen, Dienst aus; Abo/Schluessel bleiben
+                repo.onMfaRequired(MfaInfo())
+                PushStreamService.stop(context)
+            }
             4401 -> PushStreamService.stop(context)       // Sitzung erneuern passiert beim naechsten Start der App
             else -> PushStreamService.stop(context)
         }

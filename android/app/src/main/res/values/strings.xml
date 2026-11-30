@@ -139,6 +139,11 @@
     <string name="settings_device_with_key">with widget key</string>
     <string name="settings_more_keys">Other keys: %1$d (manage on the web)</string>
     <string name="sign_out">Sign out</string>
+    <string name="mfa_title">Second factor required</string>
+    <string name="mfa_text">Your account requires a second sign-in factor (passkey or authenticator app) before the app can continue. Set it up in the browser. Your data stays on this device.</string>
+    <string name="mfa_setup_browser">Set up in browser</string>
+    <string name="mfa_recheck">Check again</string>
+    <string name="mfa_still_open">Still not set up. Finish the setup in the browser, then check again.</string>
     <string name="settings_sign_out_explainer">Removes this device\'s sign-in from the server and deletes the data in the app.</string>
     <string name="settings_sign_out_device_title">Sign out “%1$s”?</string>
     <string name="settings_sign_out_device_text">The app will have to sign in again; the widget and sharing lose access.</string>

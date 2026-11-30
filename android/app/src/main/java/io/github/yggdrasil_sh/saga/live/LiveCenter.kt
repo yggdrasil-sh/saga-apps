@@ -1,6 +1,7 @@
 package io.github.yggdrasil_sh.saga.live
 
 import io.github.yggdrasil_sh.saga.data.ApiException
+import io.github.yggdrasil_sh.saga.data.MfaInfo
 import io.github.yggdrasil_sh.saga.data.SagaRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -204,7 +205,7 @@ class LiveCenter(private val repo: SagaRepository, private val scope: CoroutineS
 
     /** Nach Anmeldung/Kontowechsel: neu verbinden und Zaehler laden */
     fun restart() {
-        if (!foreground || repo.needsLogin.value || !repo.ready.value) {
+        if (!foreground || repo.needsLogin.value || !repo.ready.value || repo.mfa.active) {   // 2786: Sperre: kein Live-Kanal
             client.stop()
             return
         }
@@ -367,6 +368,8 @@ class LiveCenter(private val repo: SagaRepository, private val scope: CoroutineS
     private suspend fun handle(type: String, data: JsonObject) {
         val ev = LiveEvent(type, data)
         when (type) {
+            // 2786: bye {reason: "mfa"} - zweiter Faktor verlangt: Zustand zeigen, nicht neu verbinden (LivePolicy.afterBye)
+            "bye" -> if ((data["reason"] as? JsonPrimitive)?.content == "mfa") repo.onMfaRequired(MfaInfo())
             "notification" -> {
                 val it = data["item"] as? JsonObject
                 ev.int("unread")?.let { n -> counts(n, ev.int("unread_groups")) }

@@ -44,6 +44,20 @@ object SignalBundle {
         else -> Reply.Other
     }
 
+    /** Was nach einem fehlgeschlagenen /signal zu tun ist (nur ApiException-Antworten; Netzfehler: nichts) */
+    enum class Fail { NONE, RATE_RETRY, RESEND_AFTER_ROSTER, DROP_ALL }
+
+    /**
+     * 2786: 403 mfa_setup_required wiederholt nie (weder 429-Warteschlange noch Nachsenden nach der Liste): alles Wartende
+     * wird verworfen - der Server beendet den Anruf ohnehin (reason "gone"). Sonst wie bisher: 429 -> spaeter erneut, 400 -> nach der Liste.
+     */
+    fun failure(code: Int, body: String?): Fail = when {
+        io.github.yggdrasil_sh.saga.data.Mfa.isRequired(code, body) -> Fail.DROP_ALL
+        code == 429 -> Fail.RATE_RETRY
+        code == 400 -> Fail.RESEND_AFTER_ROSTER
+        else -> Fail.NONE
+    }
+
     /** Art eines Signal-Klartexts ("t"); null = kein JSON */
     fun type(body: String): String? = (obj(body)?.get("t") as? JsonPrimitive)?.takeIf { it.isString }?.content
 

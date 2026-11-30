@@ -21,6 +21,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -32,7 +33,13 @@ import kotlin.coroutines.resumeWithException
  * text = Anzeige fuer die Oberflaeche (uebersetzt; Meldungen des Servers unveraendert), message nur fuers Log.
  * body = Antwort des Servers (JSON) fuer Zusatzangaben wie need_name beim Veroeffentlichen.
  */
-class ApiException(val code: Int, val text: UiText, val body: String = "") : Exception("HTTP $code: $text")
+class ApiException(val code: Int, val text: UiText, val body: String = "") : Exception("HTTP $code: $text") {
+    /** 2786: 403 "zweiter Faktor verlangt" - kein Rechtefehler, nichts loeschen, nicht wiederholen */
+    val mfa: Boolean get() = Mfa.isRequired(code, body)
+
+    /** 403 als echter Rechtefehler (nicht die Sperre des zweiten Faktors) */
+    val forbidden: Boolean get() = code == 403 && !mfa
+}
 
 /** Erneuerung der Sitzung ging nicht durch (Netz) - als "Server nicht erreichbar" anzeigen */
 class ServerUnreachableException : IOException("server unreachable")
@@ -82,6 +89,10 @@ class ApiClient(
     private val language: () -> String = { "" },
     /** 2.5 clientlog1: Status je Anfrage an den eigenen Server (Methode, Pfad, Status - 0 = keine Antwort, ms) */
     private val onNet: (String, String, Int, Long) -> Unit = { _, _, _, _ -> },
+    /** 2786: der Server verlangt den zweiten Faktor (403 mfa_setup_required) */
+    private val onMfa: (MfaInfo) -> Unit = {},
+    /** 2786: Sperre gemeldet und noch nicht aufgehoben - dann gehen nur noch die erlaubten Wege hinaus */
+    private val mfaBlocked: () -> MfaInfo? = { null },
 ) {
     private fun net(method: String, path: String, code: Int, t0: Long) {
         try {
@@ -92,6 +103,9 @@ class ApiClient(
 
     val cookies = MemoryCookieJar()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    /** Pfad-Anfang des eingestellten Servers (Betrieb unter einem Unterpfad), ohne Schraegstrich am Ende */
+    private fun basePath(): String = serverProvider().toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
 
     /** Gehoert die Adresse zum eingestellten Server (Schema, Host, Port und Pfad-Anfang)? */
     fun isOwn(url: HttpUrl): Boolean = sameServer(serverProvider(), url)
@@ -107,10 +121,28 @@ class ApiClient(
         chain.proceed(b.build())
     }
 
+    /** 2786: 403 mfa_setup_required vom eigenen Server melden (auch bei /app/resume und beim WebSocket-Aufbau); Antwort bleibt lesbar */
+    private val mfaWatch = Interceptor { chain ->
+        val resp = chain.proceed(chain.request())
+        if (resp.code == 403 && isOwn(chain.request().url)) {
+            val t = try { resp.peekBody(16_384).string() } catch (_: Exception) { "" }
+            if (Mfa.isRequired(403, t)) {
+                try { onMfa(Mfa.parse(t)) } catch (_: Throwable) {}
+            }
+        }
+        resp
+    }
+
+    /** Anfrage waehrend der Sperre ohne Netz abweisen (gleiche 403 wie vom Server) */
+    private fun blockedResponse(req: Request, info: MfaInfo): Response =
+        Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("mfa_setup_required")
+            .body(Mfa.blockedBody(info).toResponseBody(jsonType)).build()
+
     /** ohne Erneuerung: Anmeldung, Erneuerung selbst, Versionsabfrage */
     val authClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookies)
         .addInterceptor(headers)
+        .addInterceptor(mfaWatch)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -127,7 +159,8 @@ class ApiClient(
     /** Fuer Coil: eigener Server ueber die Sitzung, alles andere ueber einen neutralen Client */
     val imageCallFactory: Call.Factory = Call.Factory { req -> (if (isOwn(req.url)) client else plainClient).newCall(req) }
 
-    private enum class Resume { OK, REJECTED, OFFLINE }
+    /** MFA: Pflicht zum zweiten Faktor offen - Schluessel bleiben, nichts wird abgemeldet */
+    enum class Resume { OK, REJECTED, OFFLINE, MFA }
 
     private val lock = Any()
     @Volatile
@@ -137,6 +170,8 @@ class ApiClient(
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request()
             if (!isOwn(req.url)) return chain.proceed(req)          // nie fuer fremde Hosts erneuern oder abmelden
+            // 2786: waehrend der Sperre nur erlaubte Wege - kein Netz, keine Wiederholungsflut, nichts zu loeschen
+            mfaBlocked()?.let { if (!Mfa.allowedPath(req.url.encodedPath.removePrefix(basePath()))) return blockedResponse(req, it) }
             val gen = generation
             val resp = chain.proceed(req)
             if (resp.code != 401) return resp
@@ -154,6 +189,10 @@ class ApiClient(
                 Resume.REJECTED -> {
                     onSessionLost()
                     return resp
+                }
+                Resume.MFA -> {
+                    resp.close()
+                    return blockedResponse(req, mfaBlocked() ?: MfaInfo())
                 }
                 Resume.OFFLINE -> {
                     resp.close()
@@ -174,7 +213,13 @@ class ApiClient(
             .post(body.toString().toRequestBody(jsonType)).build()
         return try {
             authClient.newCall(req).execute().use { r ->
+                val t = if (r.code == 403) runCatching { r.body.string() }.getOrDefault("") else ""
                 when {
+                    // 2786: Geraete-Schluessel bleibt gueltig, nichts loeschen, nichts abmelden
+                    Mfa.isRequired(r.code, t) -> {
+                        onMfa(Mfa.parse(t))
+                        Resume.MFA
+                    }
                     r.code == 401 || r.code == 403 -> {
                         if (secure.tokenServer == server) secure.clearCredentials()
                         Resume.REJECTED
@@ -191,6 +236,11 @@ class ApiClient(
         } catch (_: IOException) {
             Resume.OFFLINE
         }
+    }
+
+    /** 2786: Erneuerung jetzt versuchen (App wieder im Vordergrund / "Erneut pruefen"); OK = Pflicht erfuellt */
+    suspend fun resumeNow(): Resume = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        synchronized(lock) { resumeBlocking().also { if (it == Resume.OK) generation++ } }
     }
 
     // ---------------------------------------------------------------- Aufrufe

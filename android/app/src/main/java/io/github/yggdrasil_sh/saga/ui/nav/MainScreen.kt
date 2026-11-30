@@ -149,6 +149,9 @@ fun SagaRoot(repo: SagaRepository, appScope: CoroutineScope) {
             // auf ihrem Wolken-Symbol sitzen und entfaellt dann
             if (everLoggedIn && !needsLogin && !offline.visible) LiveLamp(repo, Modifier.align(Alignment.TopStart))   // 4.11.: gruen live, rot gespeicherter Stand
             if (needsLogin) LoginScreen(repo)
+            // 2786: Server verlangt den zweiten Faktor: Zustand statt Abmelden (Schluessel und Daten bleiben)
+            val mfaInfo by repo.mfa.info.collectAsState()
+            mfaInfo?.let { if (!needsLogin) io.github.yggdrasil_sh.saga.ui.login.MfaSetupScreen(repo, it) }
             pendingPair?.let { PairConfirmDialog(repo, it, appScope) }
             io.github.yggdrasil_sh.saga.ui.login.PairRejectedDialog(repo)
             io.github.yggdrasil_sh.saga.ui.common.LocalNetworkPrompt(repo)     // Android 17: Server im lokalen Netz
