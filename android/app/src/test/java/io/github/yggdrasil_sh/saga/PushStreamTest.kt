@@ -61,6 +61,16 @@ class PushStreamTest {
     }
 
     @Test
+    fun vordergrundPruefungGedrosselt2800() {
+        val f = io.github.yggdrasil_sh.saga.push.ForegroundPush
+        assertTrue(f.due(0, 1_000, true, false))
+        assertFalse(f.due(1_000, 30_000, true, false))
+        assertTrue(f.due(1_000, 61_000, true, false))
+        assertFalse(f.due(0, 1_000, false, false))      // abgemeldet
+        assertFalse(f.due(0, 1_000, true, true))        // zweiter Faktor verlangt
+    }
+
+    @Test
     fun keepAliveLadder() {
         val k = KeepAlive()
         assertEquals(9 * 60_000L, k.intervalMs)

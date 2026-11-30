@@ -141,6 +141,14 @@ object StreamBackoff {
     fun restart(rnd: Double): Long = 2_000L + (10_000 * rnd).toLong()
 }
 
+/** 2800: Push beim Wechsel in den Vordergrund pruefen (holt einen nach 401/403 gestoppten Stream zurueck), hoechstens einmal je Minute */
+object ForegroundPush {
+    const val MIN_GAP_MS = 60_000L
+
+    fun due(last: Long, now: Long, signedIn: Boolean, mfaActive: Boolean): Boolean =
+        signedIn && !mfaActive && (last == 0L || now - last >= MIN_GAP_MS || now < last)
+}
+
 /** Soll die eigene Verbindung laufen? (rein) */
 object StreamMode {
     /**

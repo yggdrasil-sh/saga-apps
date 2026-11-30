@@ -83,12 +83,19 @@ class SagaApplication : Application(), SingletonImageLoader.Factory {
             }
         }
         // Live-Kanal nur im Vordergrund (hoechstens eine Verbindung); im Hintergrund kommen Mitteilungen (Push)
+        var lastPushCheck = 0L
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                 io.github.yggdrasil_sh.saga.diag.ClientLogger.life("visible")
                 repo.live.foreground(true)
                 // 2786: zurueck aus dem Browser (zweiter Faktor eingerichtet?): /app/resume erneut versuchen
                 if (repo.mfa.active) appScope.launch { repo.recheckMfa() }
+                // 2800: nach 401/403 gestoppter Stream: Push beim Vordergrund pruefen (ensure() ist idempotent), hoechstens je Minute
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (io.github.yggdrasil_sh.saga.push.ForegroundPush.due(lastPushCheck, now, !repo.needsLogin.value, repo.mfa.active)) {
+                    lastPushCheck = now
+                    appScope.launch { repo.push.ensure() }
+                }
             }
             override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
                 io.github.yggdrasil_sh.saga.diag.ClientLogger.life("hidden")
