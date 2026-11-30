@@ -395,8 +395,13 @@ class ChatService(val repo: SagaRepository, private val scope: CoroutineScope) {
         if (repo.needsLogin.value) return@withLock
         try {
             cached = null
-            val local = withContext(Dispatchers.IO) { keys() }
-            val m = decode<ChatMe>(repo.api.get("api/chat/me" + (local?.dev?.id?.let { "?device=$it" } ?: "")))
+            var local = withContext(Dispatchers.IO) { keys() }
+            var m = decode<ChatMe>(repo.api.get("api/chat/me" + (local?.dev?.id?.let { "?device=$it" } ?: "")))
+            // 2768: Chat-Stand, der unter einer alten Kennung (legacy:/name:) liegen blieb, nur mit passender uid zurueckholen
+            if (local == null && m.enabled && m.uid.isNotEmpty() && repo.recoverOrphanChat(m.uid)) {
+                local = withContext(Dispatchers.IO) { keys() }
+                local?.let { m = decode<ChatMe>(repo.api.get("api/chat/me?device=" + it.dev.id)) }
+            }
             me.value = m
             error.value = null
             state.value = when {

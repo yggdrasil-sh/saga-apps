@@ -196,6 +196,10 @@ class SagaRepository(
 
         override suspend fun username(server: String): String? =
             decode<AccountInfo>(api.request("GET", "api/account", base = server)).username
+
+        override suspend fun chatUid(server: String): String? =
+            (kotlinx.serialization.json.Json.parseToJsonElement(api.request("GET", "api/chat/me", base = server)) as? kotlinx.serialization.json.JsonObject)
+                ?.get("uid")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }?.takeIf { it.isNotEmpty() }
     }
 
     val auth = AuthSession(
@@ -278,7 +282,6 @@ class SagaRepository(
                 rekeyLocal(settings.server.value, "", legacy)        // 2560: Push-Abo/Chat-Stand unter dem alten Schluessel mitnehmen
                 settings.setAccountKey(legacy)
             }
-            if (auth.signedIn) recoverOrphanChat()                 // 2768: Chat-Stand unter altem legacy:/name:-Schluessel zurueckholen
             needsLogin.value = !auth.signedIn
             if (auth.signedIn) restoreTreeCache()            // Seitenbaum aus dem Zwischenspeicher (gleicher Server/Konto)
             if (auth.signedIn) checkLocalNetwork()           // Android 17: Server im Heimnetz -> vorher fragen
@@ -1376,23 +1379,31 @@ class SagaRepository(
      * 2560: lokale Eintraege, deren Schluessel die Konto-Kennung enthaelt (Push-Abo, Chat-Stand im SecureStore,
      * Push-Einstellungen in saga_ui), vor dem Wechsel der Kennung auf den neuen Schluessel umkopieren.
      */
-    /** 2768: einmalig beim Start (idempotent): Kennung uid:<name>, aber Chat-Stand liegt noch unter legacy:/name:<name> */
-    private suspend fun recoverOrphanChat() {
+    /**
+     * 2768: Rueckholung (aus ChatService.refresh, sobald die Chat-uid des angemeldeten Kontos vom Server bekannt ist):
+     * Kennung uid:<name>, Chat-Stand liegt noch unter legacy:/name:<name>. Nur mit Identitaets-Tor (uid im alten
+     * chat_keys == chatUid), je Kennung hoechstens ein fehlerfreier Lauf (Flag in saga_ui). -> true, wenn etwas umzog
+     */
+    suspend fun recoverOrphanChat(chatUid: String): Boolean {
         val server = settings.server.value
         val key = settings.accountKey.value
         val olds = SignOutChat.recoveryScopes(server, key, settings.account.value)
-        if (olds.isEmpty()) return
-        try {
+        if (olds.isEmpty() || chatUid.isEmpty()) return false
+        val prefs = appContext?.getSharedPreferences("saga_ui", android.content.Context.MODE_PRIVATE) ?: return false
+        val flag = "chat_recovered:$server|$key"
+        return try {
             withContext(Dispatchers.IO) {
+                if (prefs.getBoolean(flag, false)) return@withContext false
                 val target = "$server|$key"
-                if (secure.recoverChat(target, olds) > 0) {
-                    appContext?.getSharedPreferences("saga_ui", android.content.Context.MODE_PRIVATE)
-                        ?.let { p -> olds.forEach { AccountRekey.rekeyPrefs(p, it, target) } }
-                }
+                val moved = secure.recoverChat(target, olds, chatUid) > 0
+                if (moved) olds.forEach { AccountRekey.rekeyPrefs(prefs, it, target) }
+                prefs.edit().putBoolean(flag, true).commit()
+                moved
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            false
         }
     }
 

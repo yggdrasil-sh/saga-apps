@@ -159,15 +159,37 @@ class SecureStore(private val store: SecretStore) {
         it.endsWith(":$scope") && it.removeSuffix(":$scope").let { head -> head.startsWith("chat_") && ':' !in head }
     }
 
+    /** 2768: Chat-uid (Server-Kennung des Kontos), die im gespeicherten Chat-Schluessel dieses Bereichs steht; null = keine/unlesbar */
+    fun storedChatUid(scope: String): String? {
+        val raw = store.get("chat_keys:$scope") ?: return null
+        return try {
+            (kotlinx.serialization.json.Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject)
+                ?.get("uid")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                ?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 2768: Identitaets-Tor - umschluesseln nur, wenn der Chat-Stand unter oldScope nachweislich dem Konto mit dieser
+     * Chat-uid gehoert (uid im gespeicherten chat_keys). Unbekannte uid oder fehlende Schluessel: nichts anfassen.
+     * Das Tor gilt fuer alle Eintraege des Bereichs gemeinsam (Chat-Stand und Push-Abo). -> Anzahl umgeschluesselter Eintraege
+     */
+    fun rekeyScopeIfOwner(oldScope: String, newScope: String, chatUid: String?): Int {
+        if (chatUid.isNullOrEmpty() || storedChatUid(oldScope) != chatUid) return 0
+        return rekeyScope(oldScope, newScope)
+    }
+
     /**
      * 2768: Rueckholung - Chat-Stand unter alten Bereichen (legacy:/name:) auf den stabilen Bereich umschluesseln, wenn
-     * dort noch kein Chat-Eintrag liegt. Idempotent; Regeln von rekeyScope (nie ueberschreiben, alten nur bei gleichem
-     * Wert entfernen). -> Anzahl umgeschluesselter Eintraege
+     * dort noch kein Chat-Eintrag liegt und der alte Stand nachweislich zum Konto (chatUid) gehoert. Idempotent;
+     * Regeln von rekeyScope (nie ueberschreiben, alten nur bei gleichem Wert entfernen). -> Anzahl umgeschluesselter Eintraege
      */
-    fun recoverChat(newScope: String, oldScopes: List<String>): Int {
+    fun recoverChat(newScope: String, oldScopes: List<String>, chatUid: String?): Int {
         if (hasChat(newScope)) return 0
         var n = 0
-        for (old in oldScopes) n += rekeyScope(old, newScope)
+        for (old in oldScopes) n += rekeyScopeIfOwner(old, newScope, chatUid)
         return n
     }
 

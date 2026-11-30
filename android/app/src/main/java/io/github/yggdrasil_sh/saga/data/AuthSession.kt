@@ -18,6 +18,8 @@ interface AuthApi {
     suspend fun forget(server: String, deviceToken: String)
     /** Stabile Kennung des gerade angemeldeten Kontos (Benutzername aus /api/account); null = nicht ermittelbar */
     suspend fun username(server: String): String?
+    /** 2768: Chat-uid des gerade angemeldeten Kontos (GET api/chat/me); null = nicht ermittelbar */
+    suspend fun chatUid(server: String): String? = null
 }
 
 /**
@@ -78,17 +80,19 @@ class AuthSession(
         // Review: nur sicher anderes Konto loescht (Kennung kurz unbekannt -> name:, alte Kennung legacy:/name: -> behalten)
         val oldServer = secure.tokenServer.orEmpty()
         val oldKey = settings.accountKey.value
-        val oldName = settings.account.value
         val same = SignOutChat.keepOnRepair(oldServer, oldKey, server, newKey)
         // 2768: gleiches Konto, aber andere Kennung (legacy:/name:/leer -> uid:): Chat-Stand und Push-Abo mitnehmen
-        val rekey = same && SignOutChat.rekeyOnRepair(oldKey, oldName, newKey, r.name.orEmpty())
+        val rekey = same && SignOutChat.rekeyOnRepair(oldKey, newKey)
+        // Identitaets-Tor: Anzeigenamen sind nicht eindeutig - die Chat-uid des neuen Kontos muss zum alten Stand passen
+        val chatUid = if (rekey) try { api.chatUid(server) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } else null
         signOutLocal(forgetRemote = true, keepChat = same)
         withContext(io) {
             secure.setCredentials(server, token, r.appKey?.takeIf { it.startsWith("hk_") })
             if (rekey) {
                 try {
-                    secure.rekeyScope("$server|$oldKey", "$server|$newKey")
-                    rekeyExtra("$server|$oldKey", "$server|$newKey")
+                    if (secure.rekeyScopeIfOwner("$server|$oldKey", "$server|$newKey", chatUid) > 0) {
+                        rekeyExtra("$server|$oldKey", "$server|$newKey")
+                    }
                 } catch (_: Exception) {                // Umschluesseln darf die Anmeldung nicht kippen; alte Eintraege bleiben
                 }
             }
@@ -152,13 +156,11 @@ object SignOutChat {
 
     /**
      * 2768: beim erneuten Koppeln desselben Kontos die Kennung wechseln und den Chat-Stand mitnehmen? Nur wenn die
-     * alte Kennung nicht stabil ist (leer/legacy:/name:) und der Kontoname gleich geblieben ist - ein anderes Konto
-     * mit anderem Namen bekommt fremde Eintraege nie. (uid: -> andere uid: ist ein Kontowechsel, uid: -> name: braucht
-     * kein Umziehen: die Eintraege liegen schon unter der stabilen Kennung.)
+     * alte Kennung nicht stabil ist (leer/legacy:/name:). Ob der Stand wirklich diesem Konto gehoert, entscheidet
+     * danach das Identitaets-Tor (SecureStore.rekeyScopeIfOwner, Chat-uid); uid: -> name: braucht kein Umziehen.
      */
-    fun rekeyOnRepair(oldKey: String, oldName: String, newKey: String, newName: String): Boolean =
-        !AccountKey.isStable(oldKey) && oldKey != newKey && newKey.isNotEmpty() &&
-            oldName.isNotBlank() && oldName == newName
+    fun rekeyOnRepair(oldKey: String, newKey: String): Boolean =
+        !AccountKey.isStable(oldKey) && oldKey != newKey && newKey.isNotEmpty()
 
     /**
      * 2768: Rueckholung fuer schon Betroffene: Namen, unter denen Chat-Stand eines frueheren legacy:/name:-Schluessels
