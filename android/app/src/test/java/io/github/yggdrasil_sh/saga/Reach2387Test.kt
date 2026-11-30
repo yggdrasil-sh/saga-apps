@@ -73,6 +73,8 @@ class Reach2387Test {
         assertFalse(UserStatusLogic.validHandle("~$h16@"))
     }
 
+    private val unk: (String) -> String = { "Unbekannte Person ($it)" }
+
     /** Bugs-DB 2393: Treffer anderer Server - Host nur in der Unterzeile */
     @Test
     fun remoteTitleHostOnce() {
@@ -86,10 +88,14 @@ class Reach2387Test {
         assertEquals("Person auf b.example (spqz)" to null, UserStatusLogic.remoteTitle("Person auf b.example (spqz)", "b.example"))
         // kein Host bekannt
         assertEquals("Anna Berg" to null, UserStatusLogic.remoteTitle("Anna Berg", ""))
-        // Treffer ohne Namen: Kennung (enthaelt den Host) ohne Unterzeile
+        // Treffer ohne Namen (2405, wie Web): "Unbekannte Person (tag)", Host nur in der Unterzeile
+        assertEquals("Unbekannte Person (${h16.takeLast(4)})" to "b.example", UserStatusLogic.refTitle("~$h16@b.example", unk))
+        assertEquals("Unbekannte Person (${h16.takeLast(4)})" to null, UserStatusLogic.refTitle("~$h16", unk))
+        // "Name (host)" von der genauen Suche: Host nur in der Unterzeile
+        assertEquals("Anna Berg" to "b.example", UserStatusLogic.remoteTitle("Anna Berg (b.example)", "b.example", "~$h16@b.example", unk))
         val r = json.decodeFromString(ShareTargets.serializer(), """{"remote": [{"type": "remote", "target": "@~$h16@b.example", "name": "", "host": "b.example"}]}""")
-        assertEquals(listOf(UserStatusLogic.ExcHit(StatusException("user", "~$h16@b.example", null), null, "~$h16@b.example")),
-            UserStatusLogic.exceptionHits(r, "b.example", "Gruppe"))
+        assertEquals(listOf(UserStatusLogic.ExcHit(StatusException("user", "~$h16@b.example", null), "b.example", "Unbekannte Person (${h16.takeLast(4)})")),
+            UserStatusLogic.exceptionHits(r, "b.example", "Gruppe", unk))
     }
 
     @Test
@@ -148,8 +154,8 @@ class Reach2387Test {
     fun directHandleLikeWeb() {
         // ohne Treffer: gueltige Kennung direkt waehlbar (eigener Server bzw. anderer Server)
         assertEquals(
-            listOf(UserStatusLogic.ExcHit(StatusException("user", "~$h16@b.example", null), "~$h16@b.example")),
-            UserStatusLogic.exceptionHits(ShareTargets(), "  ~$h16@b.example ", "Gruppe"),
+            listOf(UserStatusLogic.ExcHit(StatusException("user", "~$h16@b.example", null), "b.example", "Unbekannte Person (${h16.takeLast(4)})")),
+            UserStatusLogic.exceptionHits(ShareTargets(), "  ~$h16@b.example ", "Gruppe", unk),
         )
         assertEquals(listOf("~$h16"), UserStatusLogic.exceptionHits(null, "~$h16", "Gruppe").map { it.x.ref })   // Suche fehlgeschlagen
         // ungueltig: nichts

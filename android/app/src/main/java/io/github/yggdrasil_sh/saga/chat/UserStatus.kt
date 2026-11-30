@@ -304,20 +304,35 @@ object UserStatusLogic {
      * Unterzeile (sonst doppelt). Steckt der Host anders im Namen (Ersatz "Person auf host (tag)"), keine Unterzeile.
      * -> (Zeile, Unterzeile)
      */
-    fun remoteTitle(label: String, host: String?): Pair<String, String?> {
+    fun remoteTitle(label: String, host: String?, ref: String? = null, unknown: (String) -> String = ::unknownTitle): Pair<String, String?> {
         val h = host?.trim().orEmpty()
         if (h.isEmpty()) return label to null
+        // 2405 (wie static/push.js): Ersatzname des Servers fuer die Kennung -> "Unbekannte Person (tag)", Host in die Unterzeile
+        val tag = ref?.let { PersonName.unnamed(null, it)?.tag }
+        if (tag != null && label == PersonName.shown(null, ref)) return unknown(tag) to h
+        // "Name (host)" (Treffer zu '~x@host'): Host nur in der Unterzeile
+        val suf = " (${h.lowercase()})"
+        if (label.length > suf.length && label.lowercase().endsWith(suf)) return label.dropLast(suf.length).trim() to h
         val parts = label.split(" · ")
         val rest = parts.filterNot { it.trim().equals(h, ignoreCase = true) }.joinToString(" · ").trim()
         val t = if (rest.isEmpty() || rest.length == label.length) label else rest
         return t to (if (t.contains(h, ignoreCase = true)) null else h)
     }
 
+    /** "Unbekannte Person (tag)" in der App-Sprache (ohne Kontext, z. B. im Test: nur der Unterscheider) */
+    fun unknownTitle(tag: String): String = PersonName.ctx?.getString(io.github.yggdrasil_sh.saga.R.string.person_unknown, tag) ?: tag
+
+    /** 2405: Kennung ohne bekannten Namen (direkte Eingabe) wie ein Treffer: Zeile "Unbekannte Person (tag)", Unterzeile nur der Host */
+    fun refTitle(ref: String, unknown: (String) -> String = ::unknownTitle): Pair<String, String?> {
+        val u = PersonName.unnamed(null, ref) ?: return ref to null
+        return unknown(u.tag) to u.host
+    }
+
     /**
      * Treffer der Ausnahme-Suche wie static/push.js excCard: Personen, eigene Gruppen, Personen anderer Server (nur mit
      * Handle) - ohne Treffer und bei gueltiger Kennung im Feld die direkte Eingabe (Handle bzw. Handle@host).
      */
-    fun exceptionHits(r: io.github.yggdrasil_sh.saga.data.ShareTargets?, query: String, groupWord: String): List<ExcHit> {
+    fun exceptionHits(r: io.github.yggdrasil_sh.saga.data.ShareTargets?, query: String, groupWord: String, unknown: (String) -> String = ::unknownTitle): List<ExcHit> {
         val out = ArrayList<ExcHit>()
         val seen = HashSet<String>()
         r?.users?.forEach { if (it.username.isNotEmpty() && seen.add("u:" + it.username)) out += ExcHit(StatusException("user", it.username, it.name), it.sub) }
@@ -326,11 +341,12 @@ object UserStatusLogic {
             val ref = remoteRef(t.type, t.target, t.handle) ?: return@forEach
             if (!seen.add("u:$ref")) return@forEach
             val nm = t.label?.ifEmpty { null } ?: t.name.ifEmpty { null }
-            val (title, sub) = remoteTitle(nm ?: PersonName.shown(null, ref), t.host)
+            val host = t.host.ifEmpty { null } ?: ref.substringAfter('@', "").ifEmpty { null }
+            val (title, sub) = if (nm == null) refTitle(ref, unknown) else remoteTitle(nm, host, ref, unknown)
             out += ExcHit(StatusException("user", ref, nm), sub, title)
         }
         val s = query.trim()
-        if (out.isEmpty() && validHandle(s)) out += ExcHit(StatusException("user", s, null), s)
+        if (out.isEmpty() && validHandle(s)) refTitle(s, unknown).let { out += ExcHit(StatusException("user", s, null), it.second, it.first) }
         return out
     }
 
