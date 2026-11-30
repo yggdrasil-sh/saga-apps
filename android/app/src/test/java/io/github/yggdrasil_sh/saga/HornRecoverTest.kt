@@ -97,13 +97,38 @@ class HornRecoverTest {
 
     @Test
     fun avoidRule() {
-        assertEquals(emptyList<String>(), HornRecover.avoid(listOf("n1"), listOf("n1")))
-        assertEquals(emptyList<String>(), HornRecover.avoid(listOf("n1"), emptyList()))
-        assertEquals(listOf("n1"), HornRecover.avoid(listOf("n1"), listOf("n1", "n2")))
-        assertEquals(emptyList<String>(), HornRecover.avoid(listOf("n1", "n2"), listOf("n1", "n2")))
-        assertEquals(listOf("n1", "n2"), HornRecover.avoid(listOf("n2", "n1"), listOf("n1", "n2", "n3")))
-        assertEquals(emptyList<String>(), HornRecover.avoid(listOf("n1"), listOf("n1", "n2"), lost = "n1"))   // verlorenen nie
-        assertEquals(listOf("n2"), HornRecover.avoid(listOf("n1", "n2"), listOf("n1", "n2", "n3"), lost = "n1"))
+        // 2758: auch der einzige bekannte gescheiterte Knoten wird genannt
+        assertEquals(listOf("n1"), HornRecover.avoid(listOf("n1")))
+        assertEquals(listOf("n1", "n2"), HornRecover.avoid(listOf("n2", "n1")))
+        assertEquals(emptyList<String>(), HornRecover.avoid(emptyList()))
+        // verlorener Knoten: nicht meiden, solange er nicht selbst gescheitert ist
+        assertEquals(emptyList<String>(), HornRecover.avoid(listOf("n1"), lost = "n1"))
+        assertEquals(listOf("n2"), HornRecover.avoid(listOf("n1", "n2"), lost = "n1"))
+        // 2759: gescheitert -> lost wird geleert -> gemieden
+        assertEquals(listOf("n1"), HornRecover.avoid(listOf("n1"), lost = null))
+    }
+
+    @Test
+    fun fallbackWithoutCandidates() = kotlinx.coroutines.runBlocking {
+        // Server bietet nur "horn-1" an, ausser es steht in avoid (dann der eingebaute Knoten); ohne Kandidat: leer
+        val asked = ArrayList<List<String>>()
+        var reset = 0
+        val r = HornRecover.withFallback(listOf("horn-1"), { reset++ }) { av -> asked.add(av); if ("horn-1" in av) listOf("tunnel") else listOf("horn-1") }
+        assertEquals(listOf("tunnel"), r)
+        assertEquals(listOf(listOf("horn-1")), asked)
+        assertEquals(0, reset)
+        // keine Kandidaten trotz avoid -> einmal mit leerem avoid
+        asked.clear()
+        val r2 = HornRecover.withFallback(listOf("horn-1"), { reset++ }) { av -> asked.add(av); if (av.isEmpty()) listOf("horn-1") else emptyList() }
+        assertEquals(listOf("horn-1"), r2)
+        assertEquals(listOf(listOf("horn-1"), emptyList<String>()), asked)
+        assertEquals(1, reset)
+        // leeres avoid und leere Antwort: kein zweiter Aufruf
+        asked.clear()
+        val r3 = HornRecover.withFallback(emptyList(), { reset++ }) { av -> asked.add(av); emptyList<String>() }
+        assertEquals(emptyList<String>(), r3)
+        assertEquals(1, asked.size)
+        assertEquals(1, reset)
     }
 
     @Test

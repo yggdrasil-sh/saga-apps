@@ -202,9 +202,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
     private var retryJob: Job? = null
     /** Horn-Fix: Wiederaufbau nach Knotenverlust (immer ueber Knoten, nie direkt); Regeln in HornRecover.kt */
     private val rec = HornRecover()
-    /** Knoten, die der Server in dieser Sitzung angeboten hat (avoid-Regel: einzigen Knoten nicht meiden) */
-    private val knownNodes = HashSet<String>()
-    /** im laufenden Wiederaufbau verlorener Knoten (nie meiden, als letzter Versuch) */
+    /** im laufenden Wiederaufbau verlorener Knoten (nicht meiden, solange er nicht selbst gescheitert ist) */
     private var lostNode: String? = null
     /** TT 67: Knoten, die in dieser Runde am Zertifikat scheiterten; anderer Fehler in dieser Runde; Runden nur Zertifikat */
     private val certBad = LinkedHashSet<String>()
@@ -530,12 +528,19 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
         val a = bad.filter { it.value > now }.keys.toMutableList()
         leaving?.let { (n, until) -> if (until > now && n !in a) a.add(n) }
         for (n in extra) if (n !in a) a.add(n)
-        return HornRecover.avoid(a, knownNodes + blk.candidates.map { it.node }, lostNode)   // verlorenen/einzigen nie meiden
+        return HornRecover.avoid(a, lostNode)                       // 2758: auch den einzigen bekannten nennen
     }
 
-    /** Kandidaten vom Server; merkt sich die angebotenen Knoten */
-    private suspend fun cands(node: String?, avoid: List<String>): List<HornLogic.Cand> =
-        host.cands(node, avoid).also { l -> knownNodes.addAll(l.map { it.node }) }
+    /** Kandidaten vom Server; ohne Kandidat trotz avoid: einmal mit leerem avoid neu fragen (2758) */
+    private suspend fun cands(node: String?, avoid: List<String>): List<HornLogic.Cand> {
+        if (node != null) return host.cands(node, avoid)
+        return HornRecover.withFallback(avoid, {
+            log("avoid leer: neuer Durchgang")
+            bad.clear()
+            leaving = null
+            lostNode = null
+        }) { host.cands(null, it) }
+    }
 
     private suspend fun fresh(c: HornLogic.Cand): HornLogic.Cand =
         cands(c.node, avoid()).firstOrNull { it.node == c.node } ?: throw NoNode()
@@ -581,6 +586,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
             if (e is HttpErr && e.code == 404) throw CallEnded()
             if (HornLogic.certError(e)) certBad.add(c.node) else otherFail = true
             bad[c.node] = System.currentTimeMillis() + HornLogic.BAD_MS
+            if (c.node == lostNode) lostNode = null                 // 2759: scheitert der verlorene selbst, wird er gemieden
             list.getOrNull(i + 1)?.let { nx -> setNote(UiText.Res(R.string.horn_node_try_next, c.node, nx.node)) }
             tryList(list, why, i + 1)
         }
@@ -1323,8 +1329,9 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
     private fun directOk(): Boolean = since > 0 && host.canDirect()
 
     /**
-     * Horn-Fix: Verbindung zum Knoten verloren -> neu ueber einen Knoten verbinden (nie direkt/p2p). Der einzige Knoten
-     * wird dabei nicht gemieden; die Beobachtung bleibt stumm, solange ein Versuch laeuft oder geplant ist.
+     * Horn-Fix: Verbindung zum Knoten verloren -> neu ueber einen Knoten verbinden (nie direkt/p2p). Der verlorene Knoten
+     * wird zunaechst nicht gemieden (lostNode), nach eigenem Scheitern im Wiederaufbau aber schon (Bugs-DB 2758/2759);
+     * bleibt dann kein Kandidat, folgt ein Durchgang mit leerem avoid. Die Beobachtung bleibt stumm, solange ein Versuch laeuft oder geplant ist.
      */
     private fun recover(why: String, node: String?, rx: Boolean = true) {
         if (closed) return
@@ -1332,7 +1339,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
         val st = rec.lost(now, rnd.nextDouble(), directOk(), rx) ?: return   // laeuft schon
         log("wiederaufbau ${node ?: "-"} $why")
         host.diagEvent("switch", "lost (wiederaufbau)")
-        if (node != null) {                                         // nie gemieden, nur zuletzt versucht
+        if (node != null) {                                         // bis zum eigenen Scheitern nicht in avoid, zuletzt versucht
             bad[node] = now + HornLogic.BAD_MS
             lostNode = node
         }

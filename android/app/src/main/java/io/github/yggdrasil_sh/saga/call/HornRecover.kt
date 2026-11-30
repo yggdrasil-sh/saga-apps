@@ -148,12 +148,23 @@ class HornRecover {
             return Math.round(b * (1 - JITTER + 2 * JITTER * rnd.coerceIn(0.0, 1.0)))
         }
 
-        /** Zu meidende Knoten: der verlorene nie (zuletzt versuchen), andere nur, wenn danach noch ein bekannter uebrig bleibt */
-        fun avoid(bad: Collection<String>, known: Collection<String>, lost: String? = null): List<String> {
-            val a = bad.toSortedSet().also { if (lost != null) it.remove(lost) }
-            val k = known.toSet()
-            if (k.size <= 1 || (k - a).isEmpty()) return emptyList()
-            return a.toList()
+        /**
+         * Zu meidende Knoten (Bugs-DB 2758, wie Web 2360): alle gescheiterten, auch wenn sie die einzigen bekannten sind
+         * (im foederierten 1:1 bietet der Server den eingebauten Tunnel-Knoten nur, wenn der geteilte in avoid steht).
+         * Ausgenommen ist nur der verlorene Knoten, solange er im Wiederaufbau nicht selbst gescheitert ist (lost != null).
+         */
+        fun avoid(bad: Collection<String>, lost: String? = null): List<String> =
+            bad.toSortedSet().also { if (lost != null) it.remove(lost) }.toList()
+
+        /**
+         * Kandidaten mit avoid fragen; nennt der Server dann keinen, einmal mit leerem avoid neu fragen (neuer Durchgang,
+         * onReset vergisst die gescheiterten Knoten), damit niemand ausgesperrt bleibt.
+         */
+        suspend fun <T> withFallback(avoid: List<String>, onReset: () -> Unit, ask: suspend (List<String>) -> List<T>): List<T> {
+            val first = ask(avoid)
+            if (first.isNotEmpty() || avoid.isEmpty()) return first
+            onReset()
+            return ask(emptyList())
         }
 
         /**
