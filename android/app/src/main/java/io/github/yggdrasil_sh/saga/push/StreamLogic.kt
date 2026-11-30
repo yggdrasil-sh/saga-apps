@@ -42,13 +42,23 @@ enum class StreamAfter { RECONNECT, RECONNECT_LATER, RESUBSCRIBE, STOP_AUTH, STO
 
 object StreamClose {
     fun after(code: Int): StreamAfter = when (code) {
-        4401 -> StreamAfter.STOP_AUTH            // Geraet abgemeldet/Konto gesperrt: erst nach neuer Anmeldung
+        4401, 4403 -> StreamAfter.STOP_AUTH      // Geraet abgemeldet/Konto gesperrt (auch 401/403 beim Handshake, 2800): erst nach neuer Anmeldung
         4404 -> StreamAfter.RESUBSCRIBE          // Abo fehlt oder Weg abgeschaltet: GET /api/push, ggf. neu anmelden
         4430 -> StreamAfter.STOP_MFA             // 2786: zweiter Faktor verlangt - nicht neu verbinden, nichts loeschen
         4409 -> StreamAfter.STOP_REPLACED        // eine neuere Verbindung dieses Geraets hat uebernommen
         4429 -> StreamAfter.RECONNECT_LATER
         else -> StreamAfter.RECONNECT            // 1000/1001/1006/1012 ...
     }
+
+    /** 2800: HTTP-Status der abgelehnten Handshake-Antwort -> Code (401 -> 4401, 403 -> 4403); sonst (kein HTTP, 5xx, Zeitueberschreitung) -1 */
+    fun handshakeCode(http: Int?): Int = when (http) {
+        401 -> 4401
+        403 -> 4403
+        else -> -1
+    }
+
+    /** Code fuer [after] bei einem Abbruch (failure): nur abgelehnte Anmeldung (4401/4403) bleibt erhalten, alles andere ist ein Netzfehler */
+    fun afterFailure(code: Int): StreamAfter = after(if (code == 4401 || code == 4403) code else -1)
 }
 
 /**

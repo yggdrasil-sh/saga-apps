@@ -344,7 +344,7 @@ class PushStreamService : Service() {
             // 2786: 403 beim Aufbau mit Sperre (zweiter Faktor, vom Client-Filter schon gemeldet) ist kein Anmeldefehler
             val mfa = response?.code == 403 && app.repo.mfa.active
             main.post {
-                if (g == gen) onEnded(if (mfa) Mfa.WS_CLOSE else response?.code?.let { if (it == 401 || it == 403) 4401 else -it } ?: -1, !mfa, idle)
+                if (g == gen) onEnded(if (mfa) Mfa.WS_CLOSE else StreamClose.handshakeCode(response?.code), !mfa, idle)
             }
         }
     }
@@ -397,7 +397,7 @@ class PushStreamService : Service() {
         pingOut = false
         releaseWake()
         publish()
-        when (StreamClose.after(if (failure) -1 else code)) {
+        when (if (failure) StreamClose.afterFailure(code) else StreamClose.after(code)) {
             StreamAfter.STOP_MFA -> {
                 // 2786: Sperre melden (stoppt diesen Dienst); Abo und Schluessel bleiben, kein Wiederaufbau bis /app/resume klappt
                 cancelAlarm()

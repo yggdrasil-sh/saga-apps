@@ -44,6 +44,23 @@ class PushStreamTest {
     }
 
     @Test
+    fun handshakeAblehnung2800() {
+        assertEquals(4401, StreamClose.handshakeCode(401))
+        assertEquals(4403, StreamClose.handshakeCode(403))
+        assertEquals(StreamAfter.STOP_AUTH, StreamClose.afterFailure(StreamClose.handshakeCode(401)))
+        assertEquals(StreamAfter.STOP_AUTH, StreamClose.afterFailure(StreamClose.handshakeCode(403)))
+        // Netzfehler ohne Antwort, 5xx, 404, 429: weiter Wiederverbinden mit Backoff
+        for (h in listOf(null, 500, 502, 503, 504, 404, 429, 408)) {
+            assertEquals("http=$h", StreamAfter.RECONNECT, StreamClose.afterFailure(StreamClose.handshakeCode(h)))
+        }
+        // Ein failure mit anderem Code (z. B. 4404/4430 als Zahl) bleibt Netzfehler
+        assertEquals(StreamAfter.RECONNECT, StreamClose.afterFailure(4404))
+        assertEquals(StreamAfter.RECONNECT, StreamClose.afterFailure(-1))
+        // MFA (2786) bleibt unveraendert gesondert
+        assertEquals(StreamAfter.STOP_MFA, StreamClose.after(4430))
+    }
+
+    @Test
     fun keepAliveLadder() {
         val k = KeepAlive()
         assertEquals(9 * 60_000L, k.intervalMs)
