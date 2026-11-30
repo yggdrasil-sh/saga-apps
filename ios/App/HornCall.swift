@@ -1470,8 +1470,7 @@ extension CallManager {
             if let a = pk.fkey(k, now: Self.hornNow()) {
                 if a.reset { for kid in 0..<HornE2E.ring { HornCryptor.scrub(H.provider, device: from, kid: kid) } }
                 for (kid, key) in a.set { H.provider.setKey(key, with: Int32(kid), forParticipant: from) }
-                H.need.good(from)
-                hornAck(to: from, n: k.n, s: k.s, ok: true)
+                hornAck(to: from, n: k.n, s: k.s, ok: true)                // Drossel bleibt bis zum ersten lesbaren Rahmen (Web: peerKey)
             }
             H.recv[from] = pk
         } else if kind == .fkeyAck, let a = HornLogic.parseAck(o) {

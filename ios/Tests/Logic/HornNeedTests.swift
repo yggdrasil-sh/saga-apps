@@ -44,6 +44,15 @@ func hornNeedTests() {
     check(r.due(now: 11_999, rnd: { 0 }).isEmpty && r.due(now: 12_000, rnd: { 0 }) == ["a"], "nach good() wieder 2 s, Fenster zurueck auf 5 s")
     check(r.due(now: 16_999, rnd: { 0 }).isEmpty && r.due(now: 17_000, rnd: { 0 }) == ["a"], "... zweite Anforderung nach 5 s")
     r.forget("a"); check(r.due(now: 99_000, rnd: { 0 }).isEmpty, "forget: nichts mehr")
+    // lesbar -> unlesbar im Wechsel (Web: needAt bleibt): hoechstens eine Anforderung je 5 s, nicht alle 2 s
+    var fl = N.Watch()
+    fl.bad("a", now: 0)
+    check(fl.due(now: 2000, rnd: { 0 }) == ["a"], "Wechsel: erste Anforderung nach 2 s")
+    fl.good("a"); fl.bad("a", now: 3000)
+    check(fl.due(now: 5000, rnd: { 0 }).isEmpty && fl.due(now: 6999, rnd: { 0 }).isEmpty && fl.due(now: 7000, rnd: { 0 }) == ["a"],
+          "Wechsel: nach good() und erneutem Fehler erst 5 s nach der letzten Anforderung")
+    fl.good("a"); check(fl.due(now: 60_000, rnd: { 0 }).isEmpty, "good() ohne neuen Fehler: nichts")
+    var g0 = N.Watch(); g0.good("z"); check(g0.peers.isEmpty, "good() fuer unbekannten Sender legt nichts an")
     // bosher Sender 2 min: Anforderungen nach 2, 7, 17, 37, 67, 97 s
     var b = N.Watch(), n = 0; b.bad("c", now: 0)
     var tb = 0.0

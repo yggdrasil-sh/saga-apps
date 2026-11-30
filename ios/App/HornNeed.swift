@@ -26,7 +26,13 @@ enum HornNeed {
             if p.bad == nil { p.bad = now }
             peers[dev] = p
         }
-        mutating func good(_ dev: String) { peers[dev] = nil }
+        /// lesbarer Rahmen (Web: p.ok = now; p.bad = 0; p.needN = 0): Fenster zurueck auf 5 s, letzte Anforderung bleibt -
+        /// ein Sender, der zwischen lesbar und unlesbar wechselt, loest so hoechstens eine Anforderung je 5 s aus
+        mutating func good(_ dev: String) {
+            guard var p = peers[dev] else { return }
+            p.bad = nil; p.needN = 0
+            peers[dev] = p
+        }
         mutating func forget(_ dev: String) { peers[dev] = nil }
         /// Fenster nach n Anforderungen ohne Erfolg: 5, 10, 20, dann 30 s
         static func window(_ n: Int) -> Double { Swift.min(max, every * pow(2, Double(Swift.max(0, n - 1)))) }
