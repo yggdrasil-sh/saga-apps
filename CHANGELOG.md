@@ -13,6 +13,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   („Geräte & Apps“), damit vor der strengen 2FA-Sperre sichtbar ist, welche Geräte noch alt sind. Nur Plattform und Version,
   kein Gerätemodell, keine Systemangaben.
 - **Linux: Formeln/Rollups mit `rowdep` nach einer Bearbeitung neu laden** (2750): Hängt ein Wert von anderen Zeilen ab (`prev()`/`next()`, Schema `rowdep: true`), lädt die Datenbank nach dem Speichern einer Zelle die Zeilen gebündelt (400 ms, wie im Web) neu, weil sich auch Werte anderer Zeilen ändern; eine ältere Ladeantwort überschreibt nie eine neuere. Die Anzeige nach `rtype` (Zahl, Datum, Häkchen nur lesend, Text, Liste, Fehler als „#Fehler“ mit Erklärung) gab es schon. Android lädt nach jeder Tabellenänderung ohnehin neu und zeigt die Werte bereits nach `rtype`: dort nichts zu ändern.
+- **iOS/iPadOS: große Tabellen der vollen Datenbank-Seite bauen Zeilen erst beim Scrollen** (2898): Ab 26 Zeilen scrollt die Tabelle senkrecht in einer
+  eigenen, auf die Bildschirmhöhe begrenzten Ansicht (Kopfzeile bleibt oben, Kopf und Zeilen scrollen waagrecht gemeinsam, Spaltenbreiten unverändert),
+  statt alle Zeilen auf einmal zu bauen (Hänger bei großen Datenbanken). Kleine Tabellen und die eingebettete 25-Zeilen-Ansicht bleiben wie sie waren.
 - **iOS/iPadOS: eingebettete Datenbanken zeigen höchstens 25 Zeilen** (2896): Eine Seite mit einer großen eingebetteten Tabelle
   (141 Zeilen × 14 Spalten) blockierte den Hauptthread rund 11 s, weil alle Zeilen auf einmal gebaut wurden. Tabelle, Liste und
   Galerie zeigen eingebettet nun höchstens 25 Zeilen, das Board 25 Karten je Spalte; darunter öffnet „Alle N anzeigen“ bzw.

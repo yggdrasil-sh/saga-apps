@@ -484,9 +484,54 @@ struct TableGrid: View {
     var body: some View {
         let cols = self.cols, w = widths(cols), rows = m.rows(for: view)
         let cut = EmbedLimitLogic.cut(rows, embedded: embedded)                 // 2896: eingebettet hoechstens 25 Zeilen
+        let lazy = !embedded && cut.shown.count > TableGrid.lazyFrom                   // 2898: grosse Tabelle der vollen Seite
         VStack(alignment: .leading, spacing: 0) {
         ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
+            if lazy {
+                // Zeilen erst beim Scrollen bauen: ein LazyVStack baut nur, was die naechste (senkrechte) ScrollView zeigt - die
+                // Seiten-ScrollView liegt hinter der waagrechten und zaehlt nicht. Daher eine eigene senkrechte ScrollView mit
+                // begrenzter Hoehe; Kopf (pinned) und Zeilen scrollen waagrecht gemeinsam, Spaltenbreiten sind fest.
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section { tableRows(cut.shown, cols, w, rows) } header: { tableHead(cols, w).background(.background) }
+                        tableFoot(cols, w, rows)
+                    }
+                    .frame(minWidth: avail, alignment: .leading)
+                }
+                .frame(width: max(avail, tableWidth(cols, w)), height: bodyH)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in if abs(h - contentH) > 1 { contentH = h } }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    tableHead(cols, w)
+                    tableRows(cut.shown, cols, w, rows)
+                    tableFoot(cols, w, rows)
+                }
+                .frame(minWidth: avail, alignment: .leading)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs($0 - avail) > 1 { avail = $0 } }   // 2896: nur echte Aenderung neu bauen
+        // schmale Spalte: Schattenkante zeigt, dass die Tabelle waagrecht weitergeht (links/rechts)
+        .onScrollGeometryChange(for: [Bool].self) { g in
+            [g.contentOffset.x > 1, g.contentSize.width - g.contentOffset.x - g.containerSize.width > 1]
+        } action: { _, v in if v != more { more = v } }
+        .overlay(alignment: .leading) { if more[0] { edgeShadow(toLeading: true) } }
+        .overlay(alignment: .trailing) { if more[1] { edgeShadow(toLeading: false) } }
+            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.bounds(of: .scrollView(axis: .vertical))?.height ?? 0 } action: { if abs($0 - pageH) > 1 { pageH = $0 } }   // Hoehe der Seiten-ScrollView
+    }
+    /// ab so vielen Zeilen baut die volle Seite lazy (darunter bleibt es der einfache Aufbau in der Seiten-ScrollView)
+    static let lazyFrom = EmbedLimitLogic.maxRows
+    @State private var contentH: CGFloat = 0
+    @State private var pageH: CGFloat = 0
+    /// Hoehe der senkrechten Tabellen-ScrollView: Inhalt, hoechstens ~ Bildschirmhoehe (Rest der Seite bleibt erreichbar)
+    private var bodyH: CGFloat { max(160, min(contentH > 0 ? contentH : .infinity, pageH > 0 ? max(320, pageH - 110) : 560)) }
+    private func tableWidth(_ cols: [DBProp], _ w: [String: CGFloat]) -> CGFloat {
+        (w["title"] ?? 260) + cols.reduce(0) { $0 + (w[$1.id] ?? 170) } + (m.locked ? 0 : 60)
+    }
+
+    @ViewBuilder private func tableHead(_ cols: [DBProp], _ w: [String: CGFloat]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
                     head(Text(verbatim: "Aa"), String(localized: "Name"), w["title"] ?? 260).overlay(alignment: .trailing) { resizer("title", w["title"] ?? 260) }
                     ForEach(cols) { p in
@@ -496,8 +541,12 @@ struct TableGrid: View {
                     }
                     if !m.locked { AddColumnMenu(m: m).padding(.horizontal, 10) }
                 }
-                Divider()
-                ForEach(cut.shown) { r in
+            Divider()
+        }
+    }
+
+    @ViewBuilder private func tableRows(_ shown: [DBRow], _ cols: [DBProp], _ w: [String: CGFloat], _ rows: [DBRow]) -> some View {
+                ForEach(shown) { r in
                     HStack(spacing: 0) {
                         TitleCell(m: m, row: r) { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: rows.map(\.id)) }
                             .padding(.leading, CGFloat(min(r.depth, 6)) * 14)      // 2.5 Unteraufgaben
@@ -515,6 +564,9 @@ struct TableGrid: View {
                     .contextMenu { RowMenu(m: m, row: r) { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: rows.map(\.id)) } }
                     Divider()
                 }
+    }
+
+    @ViewBuilder private func tableFoot(_ cols: [DBProp], _ w: [String: CGFloat], _ rows: [DBRow]) -> some View {
                 CalcRow(m: m, view: view, cols: cols, widths: w, rows: rows)
                 let empty = EmptyStateLogic.rows(total: m.rows.count, shown: rows.count)
                 if empty != .shown {                                                     // 2031: leer - was hier erscheint + naechster Schritt
@@ -525,19 +577,8 @@ struct TableGrid: View {
                         Label("Neu", systemImage: "plus").font(.subheadline).foregroundStyle(.secondary).padding(8)
                     }.buttonStyle(.plain)
                 }
-            }
-            .frame(minWidth: avail, alignment: .leading)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs($0 - avail) > 1 { avail = $0 } }   // 2896: nur echte Aenderung neu bauen
-        // schmale Spalte: Schattenkante zeigt, dass die Tabelle waagrecht weitergeht (links/rechts)
-        .onScrollGeometryChange(for: [Bool].self) { g in
-            [g.contentOffset.x > 1, g.contentSize.width - g.contentOffset.x - g.containerSize.width > 1]
-        } action: { _, v in if v != more { more = v } }
-        .overlay(alignment: .leading) { if more[0] { edgeShadow(toLeading: true) } }
-        .overlay(alignment: .trailing) { if more[1] { edgeShadow(toLeading: false) } }
-            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total) }
-        }
     }
+
     @State private var more = [false, false]
     @Environment(\.colorScheme) private var scheme
     /// hell: Schatten; dunkel: heller Schimmer (ein schwarzer Schatten verschwaende auf schwarzem Grund)
