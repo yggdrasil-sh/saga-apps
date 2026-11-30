@@ -36,12 +36,21 @@ class Rekey2560Test {
     }
 
     @Test
-    fun neuerEintragWirdNichtUeberschriebenAlterWirdEntfernt() {
-        val m = store("push_local:$server|" to "{alt}", "push_local:$server|legacy:anna" to "{neu}")
+    fun neuerEintragWirdNichtUeberschriebenAlterBleibt() {
+        val m = store("chat_keys:$server|" to "{alt}", "chat_keys:$server|legacy:anna" to "{neu}")
         val s = SecureStore(m)
         assertEquals(0, s.rekeyScope("$server|", "$server|legacy:anna"))
-        assertEquals("{neu}", s.get("push_local:$server|legacy:anna"))
-        assertNull(s.get("push_local:$server|"))
+        assertEquals("{neu}", s.get("chat_keys:$server|legacy:anna"))
+        assertEquals("{alt}", s.get("chat_keys:$server|"))           // im Zweifel nichts verwerfen (Chat-Schluessel)
+    }
+
+    @Test
+    fun gleicherWertUnterNeuemSchluesselAlterWirdAufgeraeumt() {
+        val m = store("chat_keys:$server|" to "K", "chat_keys:$server|legacy:anna" to "K")   // Abbruch nach dem Kopieren
+        val s = SecureStore(m)
+        assertEquals(0, s.rekeyScope("$server|", "$server|legacy:anna"))
+        assertEquals("K", s.get("chat_keys:$server|legacy:anna"))
+        assertNull(s.get("chat_keys:$server|"))
     }
 
     @Test
@@ -70,8 +79,10 @@ class Rekey2560Test {
 
     @Test
     fun prefsPlanUeberschreibtNichts() {
-        val ex = setOf("push_names:s|", "push_user_off:s|", "push_user_off:s|legacy:a")
-        assertEquals(listOf("push_names:s|" to "push_names:s|legacy:a"), AccountRekey.plan(ex, "s|", "s|legacy:a"))
+        // Namen wie in PushService: "push_names:" + "push_local:<server>|<kennung>"
+        val ex = setOf("push_names:push_local:s|", "push_user_off:push_local:s|", "push_user_off:push_local:s|legacy:a")
+        assertEquals(listOf("push_names:push_local:s|" to "push_names:push_local:s|legacy:a"), AccountRekey.plan(ex, "s|", "s|legacy:a"))
+        assertEquals(emptyList<Pair<String, String>>(), AccountRekey.plan(setOf("push_names:s|"), "s|", "s|legacy:a"))
         assertEquals(emptyList<Pair<String, String>>(), AccountRekey.plan(ex, "s|", "s|"))
     }
 }

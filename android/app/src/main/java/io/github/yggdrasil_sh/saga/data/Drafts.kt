@@ -213,7 +213,8 @@ object AccountRekey {
     /** Umzuschluesselnde (alt -> neu) Namen unter allen vorhandenen; Ziele, die schon existieren, fehlen (nicht ueberschreiben) */
     fun plan(existing: Set<String>, oldScope: String, newScope: String): List<Pair<String, String>> {
         if (oldScope == newScope || oldScope.isEmpty() || newScope.isEmpty()) return emptyList()
-        return HEADS.map { "$it:$oldScope" to "$it:$newScope" }.filter { (from, to) -> from in existing && to !in existing }
+        // Namen wie in PushService: "<kopf>:" + "push_local:<server>|<kennung>"
+        return HEADS.map { "$it:push_local:$oldScope" to "$it:push_local:$newScope" }.filter { (from, to) -> from in existing && to !in existing }
     }
 
     fun rekeyPrefs(prefs: android.content.SharedPreferences, oldScope: String, newScope: String) {

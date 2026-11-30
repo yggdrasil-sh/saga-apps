@@ -129,8 +129,8 @@ class SecureStore(private val store: SecretStore) {
     /**
      * 2560: Konto-Kennung hat sich geaendert (z. B. "" -> legacy:<Name> -> uid:<Name>): kontobezogene Eintraege
      * (Push-Abo "push_local:", Chat-Eintraege "chat_*:") von "<server>|<alt>" auf "<server>|<neu>" umkopieren.
-     * Idempotent; ein vorhandener Eintrag unter dem neuen Schluessel (neuer) wird nicht ueberschrieben; der alte
-     * Eintrag wird erst entfernt, wenn der neue lesbar vorliegt. -> Anzahl umgeschluesselter Eintraege
+     * Idempotent; ein vorhandener Eintrag unter dem neuen Schluessel wird nicht ueberschrieben (der alte bleibt dann
+     * liegen); der alte Eintrag wird nur entfernt, wenn derselbe Wert lesbar unter dem neuen vorliegt. -> Anzahl umgeschluesselter Eintraege
      */
     fun rekeyScope(oldScope: String, newScope: String): Int {
         if (oldScope == newScope || oldScope.isEmpty() || newScope.isEmpty()) return 0
@@ -141,10 +141,13 @@ class SecureStore(private val store: SecretStore) {
             if (head != "push_local" && !(head.startsWith("chat_") && ':' !in head)) continue
             val value = store.get(name) ?: continue
             val target = "$head:$newScope"
-            if (store.get(target) == null) {
+            val present = store.get(target)
+            if (present == null) {
                 store.put(target, value)
                 if (store.get(target) != value) continue            // Schreiben nicht bestaetigt: alten behalten
                 n++
+            } else if (present != value) {
+                continue                                            // anderer Eintrag unter dem neuen Schluessel: alten behalten, nie verwerfen
             }
             store.put(name, null)
         }
