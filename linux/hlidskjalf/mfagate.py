@@ -17,7 +17,11 @@ ALLOW = ("app/forget", "app/resume", "api/version", "api/account/security", "api
 
 def is_gate(status, data):
     """403 mit code == mfa_setup_required bzw. mfa_setup: true (aeltere Server, 2710: nur das Merkmal)"""
-    return status == 403 and isinstance(data, dict) and (data.get("code") == CODE or data.get("mfa_setup") is True)
+    if not isinstance(data, dict):
+        return False
+    if status == 503:                                  # 2882: auch 503 mit code (nur die Kennung, nie "mfa_setup" allein)
+        return data.get("code") == CODE
+    return status == 403 and (data.get("code") == CODE or data.get("mfa_setup") is True)
 
 
 def _norm(path):

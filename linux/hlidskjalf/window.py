@@ -10,7 +10,7 @@ from . import APP_ID, PROJECT_URL, avatars, config, images
 from .api import APIError, Cancelled, client, pkce
 from .blocks import context_menu, flat_button, menu_popover
 from .config import device_name, get_device_token, settings
-from .i18n import _, ngettext
+from .i18n import _, ngettext, pgettext
 from .graphview import available as graph_available
 from .page import PageView
 from .publish import available as publish_available, globe_icon, header_state, open_publish
@@ -628,10 +628,31 @@ class MainWindow(Adw.ApplicationWindow):
             self.sidebar.reset()
         self.show_root(("today",))
 
+    def _old_banner_new(self):
+        """2882: deutlicher Hinweis "App zu alt": Adw.Banner ohne Schliessen-Knopf, Knopf "Update" zum vorhandenen Update-Weg"""
+        b = Adw.Banner(title="", revealed=False, button_label=pgettext("button", "Update"))
+        b.add_css_class("hk-old-banner")
+        b.connect("button-clicked", lambda *_: self._old_update())
+        self._old_banners = getattr(self, "_old_banners", []) + [b]
+        return b
+
+    def _old_update(self):
+        """Update-Weg der App: bekannte Release-Seite (updatecheck) im Browser; sonst Suche anstossen, zuletzt Projektseite"""
+        from . import updatehint as U
+        from .updatecheck import hint
+        u = U.action(hint.available) if hint.available else None
+        if not u:
+            hint.check(manual=True)
+            u = PROJECT_URL + "/releases"
+        self.open_uri(u)
+
     def _version_banner(self):
-        if store.app_too_old:
-            self.old_banner.set_title(_("This app is too old for the server (version {version} or later needed) – please update.").format(version=store.min_app))
-        self.old_banner.set_revealed(store.app_too_old)
+        old = store.app_too_old
+        for b in getattr(self, "_old_banners", []):
+            if old:
+                b.set_title(_("This app is too old for the server (version {version} or later needed) – please update.")
+                            .format(version=store.min_app_needed))
+            b.set_revealed(old)
 
     def _activated(self):
         if store.mfa_pending:                              # 2786: aus dem Browser zurueck - /app/resume erneut versuchen
@@ -781,7 +802,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.presence_box.add_css_class("hk-presence")
         self.chb.pack_end(self.presence_box)
         ct.add_top_bar(self.chb)
-        self.old_banner = Adw.Banner(title="", revealed=False)      # Server ist neuer, als diese App kann
+        self.old_banner = self._old_banner_new()                    # Server ist neuer, als diese App kann (2882: mit Update-Knopf)
         ct.add_top_bar(self.old_banner)
         from .calls import CallBar
         self.callbar = CallBar(self)                                # eingehender Anruf (2.1): Ablehnen / Annehmen
@@ -855,6 +876,8 @@ class MainWindow(Adw.ApplicationWindow):
         menu.set_menu_model(m)
         hb.pack_end(menu)
         tv.add_top_bar(hb)
+        tv.add_top_bar(self._old_banner_new())             # 2882: auch hier, wenn die App fuer die Sperre zu alt ist
+        self._version_banner()
         sp = Adw.StatusPage(title=_("Second factor required"), icon_name="dialog-password-symbolic")
         self.mfa_status = sp
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)

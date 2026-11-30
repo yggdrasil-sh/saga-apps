@@ -807,7 +807,7 @@ class InfoPage(Adw.PreferencesPage):
             g.add(r)
         if store.app_too_old:
             old = Adw.ActionRow(title=_("This app is older than the server expects (version {version} or later). Please update the app.")
-                                .format(version=GLib.markup_escape_text(str(store.min_app))))
+                                .format(version=GLib.markup_escape_text(str(store.min_app_needed))))
             old.set_title_lines(0)
             old.add_css_class("warning")
             old.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic"))

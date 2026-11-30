@@ -202,7 +202,7 @@ class Store(GObject.Object):
         for k in ("recent", "home_page", "expanded"):
             config.settings.set(k, None)
         self.server_home, self.fresh = False, {}
-        self.server_version = self.min_app = None
+        self.server_version = self.min_app = self.min_app_strict = None
         self.merge_seen = False
         self.features = frozenset()
         from .clientlog import log
@@ -230,6 +230,7 @@ class Store(GObject.Object):
     def _mfa_setup(self):
         if not self.mfa_pending:
             self.mfa_pending = True
+            self.check_version_throttled()                 # 2882: ist die App zu alt? Dann Hinweis statt nur "2FA noetig"
             self.emit("mfa-setup")
         return False
 
@@ -872,14 +873,19 @@ class Store(GObject.Object):
     server_version = None
     merge_seen = False          # 2.5 (P3): der Server hat schon einmal zusammengefuehrt (merged in einer PATCH-Antwort)
     min_app = None
+    min_app_strict = None        # 2882: erste App-Version, die die strenge 2FA-Sperre versteht (None = nicht gesetzt)
+    _version_at = None           # 2882: Zeitpunkt des letzten Abrufs von /api/version (Drosselung bei Sperre)
     features = frozenset()              # 2.5: Faehigkeiten des Servers (/api/version "features"), aeltere Server: leer
     graph_api = None                    # 2.5: False = Server kennt api/graph nicht (404) -> Einstieg "Graph" ausblenden
 
     def check_version(self):
         """Server-Version + aelteste App-Version, die er voll unterstuetzt (/api/version, ohne Anmeldung)"""
+        self._version_at = time.monotonic()
         def fin(j):
             if isinstance(j, dict):
                 self.server_version, self.min_app = j.get("version"), j.get("min_app")
+                ms = j.get("min_app_strict")
+                self.min_app_strict = ms if isinstance(ms, str) and ms else None
                 f = j.get("features")
                 self.features = frozenset(x for x in f if isinstance(x, str)) if isinstance(f, list) else frozenset()
                 from . import pagewidgets
@@ -898,9 +904,27 @@ class Store(GObject.Object):
         return feature in self.features
 
     @property
+    def min_app_needed(self):
+        """2882: noetige App-Version = Maximum aus min_app und min_app_strict (None, wenn der Server keine meldet).
+        Unlesbare Werte zaehlen als 0.0.0 und loesen nie einen Hinweis aus."""
+        from . import version_tuple
+        vals = [v for v in (self.min_app, self.min_app_strict) if isinstance(v, str) and v]
+        return max(vals, key=version_tuple) if vals else None
+
+    @property
     def app_too_old(self):
         from . import VERSION, version_tuple
-        return bool(self.min_app) and version_tuple(VERSION) < version_tuple(self.min_app)
+        need = self.min_app_needed
+        return bool(need) and version_tuple(VERSION) < version_tuple(need)
+
+    def check_version_throttled(self, every=60):
+        """2882: nach Sperre (mfa_setup_required / 4430) /api/version neu holen, hoechstens einmal je Minute"""
+        now = time.monotonic()
+        if self._version_at is not None and now - self._version_at < every:
+            return False
+        self._version_at = now
+        self.check_version()
+        return True
 
     def run(self, method, path, body=None, done=None, error=None, refresh=False, data_changed=False, key=None, coalesce=None):
         """Anfrage im Hintergrund; danach optional Seitenliste/Datenbanken auffrischen.

@@ -140,6 +140,7 @@ class MockServer:
         # Graph (Server ab 2.5): None = aus den Seiten gebaut, dict = feste Antwort (z. B. graphsim.demo), False = 404
         self.graph = None
         self.version = "1.0.0"      # /api/version
+        self.min_app_strict = None  # 2882: /api/version "min_app_strict" (None = Feld fehlt wie bei aelteren Servern)
         # Widgets in Seiten (Server ab 2.5): widgets_api False = aelterer Server (404), "unsupported" = fremder Server ohne
         # widgets1; widget_values: feste Antworten je Block-ID (sonst einfach aus den Zeilen gerechnet)
         self.widgets_api = True
@@ -411,7 +412,10 @@ class MockServer:
         if path == "api/version":
             if self.v25:
                 return self._reply(200, mockv25.version(self))
-            return self._reply(200, {"version": self.version, "min_app": "1.0.0"})
+            out = {"version": self.version, "min_app": "1.0.0"}
+            if self.min_app_strict is not None:
+                out["min_app_strict"] = self.min_app_strict
+            return self._reply(200, out)
         if path == "app/pair":
             if (body or {}).get("code", "").startswith("bad"):
                 return self._reply(400, {"error": "Code ungueltig"})

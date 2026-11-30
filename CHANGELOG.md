@@ -8,6 +8,7 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Linux: deutlicher Update-Hinweis bei zu alter App** (2882): Die App liest `min_app_strict` aus `/api/version` und rechnet mit dem Maximum aus `min_app` und `min_app_strict`. Ist sie zu alt, zeigt das Hauptfenster (und die Seite „Zweiter Faktor nötig“) ein Banner ohne Schließen-Knopf mit Knopf „Update“ (Release-Seite). Nach `mfa_setup_required` (403/503) oder 4430 holt die App `/api/version` neu (höchstens einmal je Minute). Unlesbare Versionen und Offline lösen keinen Hinweis aus.
 - **iOS/iPadOS und Mac: gedrosselte Nachforderung im Knoten-Anruf** (2784, HORN-E2E.md Abschnitt 4): fehlt ein Schlüssel oder passt er
   nicht (`nokey` und `auth`), fordert die App nach 2 s (+ 0–1 s Streuung) nach, danach im Fenster 5, 10, 20, 30 s; als Sender sammelt
   sie Nachforderungen 250–500 ms und antwortet je Empfänger höchstens alle 2 s, in einer Anfrage.
