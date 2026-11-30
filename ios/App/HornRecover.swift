@@ -4,7 +4,7 @@ import Foundation
 /// WebRTC/Netz, gleiche Regeln wie Android HornRecover.kt:
 /// - zuerst 30 s lang ueber einen Knoten neu verbinden; erst danach (Horn faellt aus) auf direkt umschalten, wenn das
 ///   moeglich ist (canDirect, z. B. Gruppe in der Geraetegrenze); sonst weiter ueber Knoten bis 120 s, dann aufgeben
-/// - den einzigen bekannten Knoten nicht meiden (avoid leer), andere nur, wenn noch einer uebrig bleibt
+/// - gescheiterte Knoten in avoid nennen (auch den einzigen bekannten); ohne Kandidaten einmal mit leerem avoid neu fragen
 /// - waehrend ein Versuch laeuft oder geplant ist, bleibt die Beobachtung stumm (kein neues "switch lost")
 /// - Backoff 1/2/4/8/15 s mit +-20 % Zufall; Rueckstellung erst, wenn die neue Verbindung >= 10 s Daten liefert;
 ///   Verlust < 10 s nach dem Uebernehmen zaehlt als Fehlversuch
@@ -181,13 +181,16 @@ struct HornRecover {
         return b * (1 - jitter + 2 * jitter * min(max(rnd, 0), 1))
     }
 
-    /// Zu meidende Knoten: der verlorene nie (Vertrag 2: oft der einzige; er kommt als letzter Versuch dran), andere
-    /// gescheiterte nur, wenn danach noch ein bekannter Knoten uebrig bleibt
-    static func avoid(_ bad: [String], known: [String], lost: String? = nil) -> [String] {
-        let a = Set(bad).subtracting([lost].compactMap { $0 }), k = Set(known)
-        if k.count <= 1 || k.subtracting(a).isEmpty { return [] }
-        return a.sorted()
+    /// Zu meidende Knoten (Bugs-DB 2757, wie Web 2360): alle gescheiterten, auch wenn sie der einzige bekannte sind -
+    /// nur so nennt der Server im foederierten 1:1 den eingebauten Knoten. Der gerade verlorene Knoten (lost) wird beim
+    /// ersten Neuversuch nicht gemieden; scheitert dieser selbst, wird lost geleert (HornSession.lost) und er gemieden.
+    static func avoid(_ bad: [String], lost: String? = nil) -> [String] {
+        Set(bad).subtracting([lost].compactMap { $0 }).sorted()
     }
+
+    /// Server nannte mit avoid keinen Kandidaten: einmal mit leerem avoid neu fragen (neuer Durchgang), damit niemand
+    /// ausgesperrt bleibt (einziger Knoten, der kurz ausfiel)
+    static func retryOpen(found: Int, avoid: [String]) -> Bool { found == 0 && !avoid.isEmpty }
 
     /// 429-Vertrag: Status 429, Body {"error": ..., "retry_after": <s>} bzw. Header Retry-After -> Sekunden (1 ... 60).
     /// nil = kein 429 oder aelterer Server ohne Angabe (dann normaler Backoff).

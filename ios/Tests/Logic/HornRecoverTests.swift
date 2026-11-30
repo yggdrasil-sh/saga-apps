@@ -62,14 +62,16 @@ func hornRecoverTests() {
     check(R.retryAfter(status: 503, body: ["retry_after": 5]) == nil, "nur 429")
     check(R.retryAfter(status: 429, body: ["retry_after": true]) == nil, "kein Wahrheitswert")
 
-    // ---- avoid-Regel einziger/mehrere Knoten
-    check(R.avoid(["n1"], known: ["n1"]) == [], "einziger Knoten: nicht meiden")
-    check(R.avoid(["n1"], known: []) == [], "unbekannte Liste: nicht meiden")
-    check(R.avoid(["n1"], known: ["n1", "n2"]) == ["n1"], "mehrere Knoten: verlorenen meiden")
-    check(R.avoid(["n1", "n2"], known: ["n1", "n2"]) == [], "alle gemieden waere leer: nichts meiden")
-    check(R.avoid(["n2", "n1"], known: ["n1", "n2", "n3"]) == ["n1", "n2"], "mehrere gemieden, einer bleibt (sortiert)")
-    check(R.avoid(["n1"], known: ["n1", "n2"], lost: "n1") == [], "verlorenen Knoten nie in avoid (letzter Versuch)")
-    check(R.avoid(["n1", "n2"], known: ["n1", "n2", "n3"], lost: "n1") == ["n2"], "andere gescheiterte weiter meiden")
+    // ---- avoid-Regel (Bugs-DB 2757): gescheiterte Knoten immer nennen, auch den einzigen bekannten
+    check(R.avoid(["n1"]) == ["n1"], "einziger gescheiterter Knoten wird gemieden (2757)")
+    check(R.avoid(["n2", "n1"]) == ["n1", "n2"], "mehrere gemieden (sortiert)")
+    check(R.avoid(["n1", "n1"]) == ["n1"], "ohne Doppel")
+    check(R.avoid(["n1"], lost: "n1") == [], "verlorenen Knoten beim ersten Neuversuch nicht meiden")
+    check(R.avoid(["n1", "n2"], lost: "n1") == ["n2"], "andere gescheiterte weiter meiden")
+    check(R.avoid([], lost: nil) == [], "nichts gescheitert: leer")
+    check(R.retryOpen(found: 0, avoid: ["n1"]), "ohne Kandidaten mit avoid: neuer Durchgang ohne avoid")
+    check(!R.retryOpen(found: 0, avoid: []), "schon ohne avoid gefragt: kein weiterer Durchgang")
+    check(!R.retryOpen(found: 1, avoid: ["n1"]), "Kandidat da: kein neuer Durchgang")
 
     // ---- 30-s-Fenster, dann direkt (Horn faellt aus)
     r = R()

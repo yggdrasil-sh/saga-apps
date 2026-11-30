@@ -155,9 +155,9 @@ final class HornSession: ObservableObject {
     var retryTask: Task<Void, Never>?
     /// Horn-Fix: Wiederaufbau nach Knotenverlust (immer ueber Knoten, nie direkt); Regeln in App/HornRecover.swift
     var rec = HornRecover()
-    /// Knoten, die der Server in dieser Sitzung angeboten hat (avoid-Regel: einzigen Knoten nicht meiden)
+    /// Knoten, die der Server in dieser Sitzung angeboten hat
     var known = Set<String>()
-    /// im laufenden Wiederaufbau verlorener Knoten (nie meiden, als letzter Versuch)
+    /// im laufenden Wiederaufbau verlorener Knoten (nur bis zu seinem eigenen Scheitern nicht meiden; danach wie jeder gescheiterte Knoten in avoid)
     var lost: String?
     /// Vertrag horn_direct1: Signale anderer Geraete waehrend des Knoten-Anrufs (Angebote nach dem Wechsel auf direkt)
     var meshQ: [(t: Double, s: [String: Any])] = []
@@ -210,7 +210,7 @@ final class HornSession: ObservableObject {
         var a = bad.filter { $0.value > now }.map(\.key)
         if let l = leaving, l.until > now, !a.contains(l.node) { a.append(l.node) }
         for n in extra where !a.contains(n) { a.append(n) }
-        return HornRecover.avoid(a, known: Array(known.union(blk.map(\.node))), lost: lost)   // verlorenen/einzigen nie meiden
+        return HornRecover.avoid(a, lost: lost)   // verlorenen Knoten beim ersten Neuversuch nicht meiden (2757)
     }
     func note(_ s: String) { if note != s { note = s } }
     func trace(_ s: String) {
@@ -340,8 +340,17 @@ extension CallManager {
         horn?.known.formUnion(list.map(\.node))
         return list
     }
+    /// Kandidaten mit avoid der Sitzung; nennt der Server so keinen, einmal ohne avoid (neuer Durchgang, Bugs-DB 2757)
+    func hornCandsOpen(_ H: HornSession) async throws -> [HornLogic.Candidate] {
+        let av = H.avoid(now: Self.hornNow())
+        let list = try await hornCands(node: nil, avoid: av)
+        guard HornRecover.retryOpen(found: list.count, avoid: av), hornLive(H) else { return list }
+        H.trace("avoid leer: neuer Durchgang")
+        H.bad = [:]; H.lost = nil; H.leaving = nil
+        return try await hornCands(node: nil, avoid: [])
+    }
     func hornFresh(_ c: HornLogic.Candidate, avoid: [String]) async throws -> HornLogic.Candidate {
-        guard let x = try await hornCands(node: c.node, avoid: avoid).first(where: { $0.node == c.node }) else { throw HornFail.noNode }
+        guard let x = try await hornCands(node: c.node, avoid: avoid.filter { $0 != c.node }).first(where: { $0.node == c.node }) else { throw HornFail.noNode }
         return x
     }
     func hornMeasure(_ cands: [HornLogic.Candidate]) async -> [String: HornLogic.Measure] {
@@ -393,6 +402,7 @@ extension CallManager {
             if error is HornBusy { throw error }                            // Server 429: warten statt naechster Knoten
             H.trace("err \(c.node) \(error.localizedDescription)")
             H.bad[c.node] = Self.hornNow() + HornLogic.badMs
+            if H.lost == c.node { H.lost = nil }                            // Wiederaufbau scheitert selbst: ab jetzt auch meiden (2759)
             if i + 1 < list.count { H.note(String(localized: "Knoten \(c.node) ist nicht erreichbar – versuche \(list[i + 1].node) …")); status = H.note }
             return try await hornTry(list, why: why, i: i + 1)
         }
@@ -809,7 +819,7 @@ extension CallManager {
                     let conn = try await hornConnect(c2, path: p)
                     hornAdopt(conn, why: why)
                 } else {
-                    var list = try await hornCands(node: nil, avoid: H.avoid(now: Self.hornNow()))
+                    var list = try await hornCandsOpen(H)
                     if let to { list = list.filter { $0.node == to } }
                     else if hard, let c = cur {
                         let other = list.filter { $0.node != c.node }
@@ -834,15 +844,15 @@ extension CallManager {
         hornRecoverStep(H, why, H.rec.failed(now: Self.hornNow(), retryAfter: after, rnd: Double.random(in: 0..<1),
                                              canDirect: hornCanDirect && connected))
     }
-    /// Horn-Fix: Verbindung zum Knoten verloren -> neu ueber einen Knoten verbinden (nie direkt/p2p). Der einzige Knoten
-    /// wird dabei nicht gemieden; die Beobachtung bleibt stumm, solange ein Versuch laeuft oder geplant ist.
+    /// Horn-Fix: Verbindung zum Knoten verloren -> neu ueber einen Knoten verbinden (nie direkt/p2p). Der verlorene Knoten
+    /// wird nur bis zu seinem eigenen Scheitern nicht gemieden (bleibt dann kein Kandidat: Durchgang mit leerem avoid); die Beobachtung bleibt stumm, solange ein Versuch laeuft oder geplant ist.
     func hornRecover(_ why: HornLogic.Why, lost node: String?, rx: Bool = true) {
         guard let H = horn, hornLive(H) else { return }
         let now = Self.hornNow()
         guard let step = H.rec.lost(now: now, rnd: Double.random(in: 0..<1), canDirect: hornCanDirect && connected, rx: rx) else { return }   // laeuft schon
         H.trace("wiederaufbau \(node ?? "-") \(why.rawValue)")
         diagEvent("switch", "lost (wiederaufbau)")
-        if let node { H.bad[node] = now + HornLogic.badMs; H.lost = node }   // nie gemieden, nur zuletzt versucht
+        if let node { H.bad[node] = now + HornLogic.badMs; H.lost = node }   // bis zum eigenen Scheitern nicht gemieden, dann in avoid
         hornRecoverStep(H, why, step)
     }
     /// Vertrag horn_direct1: der Server kann einen laufenden Knoten-Anruf auf direkt umschalten
@@ -875,7 +885,7 @@ extension CallManager {
             if s > 0 { try? await Task.sleep(for: .milliseconds(Int(s * 1000))) }
             guard let self, let H, self.hornLive(H), !Task.isCancelled else { return }
             do {
-                let list = try await self.hornCands(node: nil, avoid: H.avoid(now: Self.hornNow()))
+                let list = try await self.hornCandsOpen(H)
                 _ = try await self.hornStart(list, why: self.connected ? .lost : why == .join ? .join : .retry)
             } catch {
                 guard self.hornLive(H), !Task.isCancelled else { return }        // ueberholt bzw. Anruf vorbei
