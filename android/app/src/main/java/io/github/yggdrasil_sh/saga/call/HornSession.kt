@@ -183,9 +183,12 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
     val st = HashMap<String, Triple<Boolean, Boolean, Boolean>>()
     /** P9/P10: Kennungen anderer Geraete an ihren Knoten aus state.hp (Kaskade, Knoten anderer Server) */
     private val hpx = HashMap<String, List<String>>()
-    /** zuletzt "need" je Sender */
-    private val needAt = HashMap<String, Long>()
-    private val unreadSince = HashMap<String, Long>()
+    /** 2784 (§4 Nachforderung): Zustand je Sender (Fenster 5 -> 30 s, Streuung) und Messung der Bild-Spuren */
+    private val need = HashMap<String, HornNeed.Peer>()
+    private val needWatch = HashMap<String, HornNeed.Watch>()
+    /** 2784: Nachforderungen als Sender sammeln (250 ms + Streuung, je Empfaenger hoechstens eine Antwort je 2 s) */
+    private val resendQ = HornNeed.ResendQueue()
+    private var resendJob: Job? = null
 
     var cur: Conn? = null
         private set
@@ -363,6 +366,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
         rekeyJob?.cancel()
         switchJob?.cancel()
         ackJob?.cancel()
+        resendJob?.cancel()
         stateJob?.cancel()
         for (c in conns() + olds) closeConn(c)
         cur = null
@@ -1611,6 +1615,21 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
         host.changed()
     }
 
+    /**
+     * 2784 (§4): Unlesbares eines Senders (nokey UND auth - mit FrameCryptor nicht zu trennen) -> fkey-ack ok:false mit dem
+     * neuesten bekannten n (sonst -1, Sitzung 0000000000000000), gedrosselt 5 -> 10 -> 20 -> 30 s mit Streuung 0-1 s;
+     * ein lesbarer Rahmen setzt zurueck.
+     */
+    private fun needCheck(o: String, bytes: Long, frames: Long, now: Long) {
+        when (needWatch.getOrPut(o) { HornNeed.Watch() }.sample(bytes, frames)) {
+            true -> need[o]?.readable(now)
+            false -> if (need.getOrPut(o) { HornNeed.Peer() }.unreadable(now) { rnd.nextDouble() }) {
+                ack(o, peerKeys[o]?.newest ?: -1, peerKeys[o]?.session ?: HornNeed.NO_SID, false)
+            }
+            null -> {}
+        }
+    }
+
     /** Qualitaet (RTT, Verlust, Einfrieren), UDP-Regeln, "need" aus getStats (Sprechpegel: levels) */
     private suspend fun quality(c: Conn) {
         var rtt: Double? = null
@@ -1622,6 +1641,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
         val now = System.currentTimeMillis()
         var cpuS: Double? = null                                        // 2.5 (9.11.): CPU-Grenze der Kamera (s, kumulativ)
         var cpuNow = false                                              // Bugs-DB 2202: qualityLimitationReason "cpu" (wie Web)
+        val rx = HashMap<String, LongArray>()                           // 2784: je Sender (Bytes, Bilder) der eingehenden Bild-Spuren
         for (L in c.legs.values) {
             val r = stats(L.pc) ?: continue
             val byTrack = L.recv.associateBy { it.track?.id() }
@@ -1651,22 +1671,19 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
                     val rr = byTrack[m["trackIdentifier"]?.toString()]
                     if (m["kind"] == "video") {
                         fz += num(m["freezeCount"])
-                        // need: Bytes kommen, aber kein Bild geht auf (FrameCryptor meldet mit failureTolerance -1 nichts)
+                        // need: Bytes kommen, aber kein Bild geht auf (FrameCryptor meldet mit failureTolerance -1 nichts);
+                        // je Sender summiert, ausgewertet nach der Schleife (2784)
                         val o = rr?.owner
                         if (o != null) {
-                            val unread = num(m["bytesReceived"]) > 2000 && num(m["framesDecoded"]) == 0L
-                            if (unread) {
-                                val t0 = unreadSince.getOrPut(o) { now }
-                                if (now - t0 >= 2000 && now - (needAt[o] ?: 0) >= 5000) {
-                                    needAt[o] = now
-                                    ack(o, peerKeys[o]?.newest ?: -1, peerKeys[o]?.session, false)
-                                }
-                            } else unreadSince.remove(o)
+                            val a = rx.getOrPut(o) { LongArray(2) }
+                            a[0] += num(m["bytesReceived"])
+                            a[1] += num(m["framesDecoded"])
                         }
                     }
                 }
             }
         }
+        for ((o, a) in rx) needCheck(o, a[0], a[1], now)
         if (cur === c) {
             if (cpuConn !== c) { cpuConn = c; cpuPrev = null }           // andere Verbindung: Zaehler neu
             val cpu = CallDiag.cpuLimited(cpuPrev?.first, cpuPrev?.second, cpuS, now)
@@ -1730,6 +1747,9 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
             known.remove(d)
             st.remove(d)
             peerKeys.remove(d)
+            need.remove(d)
+            needWatch.remove(d)
+            resendQ.forget(d)
             speaking.remove(d)
         }
         if (gone.isNotEmpty()) {
@@ -1816,9 +1836,19 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
                     if (s != own.session) return
                     if (own.ack(from, n)) own.due(now, force = true)?.let { switchOwn(it) }
                 } else if (from in known) {
-                    // Nachforderung: nur den neuesten Schluessel (nie einen aelteren)
-                    val body = fkeyBody(own.newest)
-                    scope.launch { host.sendSignals(mapOf(from to body)) }
+                    // Nachforderung (2784, §4): sammeln, in EINER Anfrage mit dem neuesten Schluessel beantworten (nie einen
+                    // aelteren), je Empfaenger hoechstens eine Antwort je 2 s
+                    resendQ.add(from, now) { rnd.nextDouble() }?.let { wait ->
+                        if (wait > 0) resendJob = scope.launch {
+                            delay(wait)
+                            resendJob = null
+                            val who = resendQ.take(System.currentTimeMillis()).filter { it in known }
+                            if (who.isNotEmpty() && !closed) {
+                                val body = fkeyBody(own.newest)
+                                host.sendSignals(who.associateWith { body })
+                            }
+                        }
+                    }
                 }
             }
             "state" -> {
