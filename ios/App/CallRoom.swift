@@ -28,7 +28,7 @@ extension CallManager {
         if let h = c["host"] as? Bool { callHost = h }
         if let m = c["media"] as? String, kind == "group" || !joinRole.isEmpty { media = m == "video" ? "video" : "audio" }
         if chatID == 0, let ch = ShareJSON.int(c["chat_id"]) { chatID = ch }
-        limit = CallRoom.limit(media: media, server: ShareJSON.int(c["limit"]), horn: topo == "horn")
+        limit = CallRoom.limit(media: media, server: ShareJSON.int(c["limit"]), horn: topo == "horn", cfgHorn: hornLimit(media: media))
         oldNames = (c["old"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).flatMap { ShareJSON.str($0["name"]) ?? ShareJSON.str($0["who"]) } }
         if let d = c["dm"] as? Bool { dmRoom = d }
         if kind == "group", dmRoom {                                        // 2.5: 1:1 ueber Knoten - peer = Gegenueber
@@ -352,7 +352,7 @@ extension CallManager {
         let here = myDevice ?? ""
         if let e = extra {
             // 2.6 (Bugs-DB 2418): topo aus demselben Objekt (call.roster traegt es), sonst der bekannte Stand
-            if let n = ShareJSON.int(e["limit"]) { limit = CallRoom.limit(media: media, server: n, horn: ((e["topo"] as? String) ?? topo) == "horn") }
+            if let n = ShareJSON.int(e["limit"]) { limit = CallRoom.limit(media: media, server: n, horn: ((e["topo"] as? String) ?? topo) == "horn", cfgHorn: hornLimit(media: media)) }
             // 2.5 P10: Gruppenanruf ueber Servergrenzen ohne Knoten (ein Server kann keinen nutzen) - einmal sagen
             if let m = CallRoom.meshNote(e), !meshNoted { meshNoted = true; toast = m }
         }
@@ -617,7 +617,7 @@ extension CallManager {
         let rows = ShareJSON.obj(d)?["calls"] as? [[String: Any]] ?? []
         var bars: [CallRoom.Running] = []
         for c in rows {
-            guard let x = CallRoom.running(c) else { continue }
+            guard let x = CallRoom.running(c, limits: cfg["limits"] as? [String: Any]) else { continue }
             if ringDM, !busy, x.kind == "dm", x.state == "ringing", x.role == "callee" { await ringing(callID: x.id); continue }
             if x.kind == "group", !x.mine.isEmpty, incoming?.id == x.id { stopGroupRing(x.id, declined: false) }
             else if x.kind == "group", x.invite == "ringing", x.mine.isEmpty, !busy, incoming == nil,

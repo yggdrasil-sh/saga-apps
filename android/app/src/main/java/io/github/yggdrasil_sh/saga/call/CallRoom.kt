@@ -208,12 +208,13 @@ object CallRoom {
     }
 
     /**
-     * 2263 (Bugs-DB 2418): Grenze je Anruf mit Weg. Im Knoten-Anruf (`topo horn`) gilt die Grenze des Anrufs vom Server
-     * (Vertrag APP-API: `limit` bzw. `limits.horn`, z. B. 12/25 Video, 50 Ton) - nie die Mesh-Grenze 4/6. Fehlt der Wert:
-     * wie bisher die Mesh-Grenze. Ohne Knoten wie [limit].
+     * 2263 (Bugs-DB 2418, 2422): Grenze je Anruf mit Weg. Im Knoten-Anruf (`topo horn`) gilt die Grenze des Anrufs vom Server
+     * (Vertrag APP-API: `limit` des Anrufs, sonst `limits.horn` aus /api/calls/config = [cfgHorn], nie fest im Client) - nie
+     * die Mesh-Grenze 4/6, solange der Server eine Grenze meldet. Fehlt beides (aelterer Server): die vorsichtigere
+     * Mesh-Grenze. Ohne Knoten wie [limit].
      */
-    fun limit(media: String, server: Int?, horn: Boolean): Int =
-        if (horn) server?.takeIf { it > 0 }?.coerceAtLeast(2) ?: limit(media, null) else limit(media, server)
+    fun limit(media: String, server: Int?, horn: Boolean, cfgHorn: Int? = null): Int =
+        if (horn) (server?.takeIf { it > 0 } ?: cfgHorn?.takeIf { it > 0 })?.coerceAtLeast(2) ?: limit(media, null) else limit(media, server)
 
     /**
      * 2.5 P10: Hinweis `horn_mesh` (Teilnehmerliste, Antwort auf join): Gruppenanruf ueber Servergrenzen bleibt im Mesh,
@@ -344,7 +345,8 @@ object CallRoom {
      * Leiste fuer dieses Geraet aus GET /api/calls/active: eigenes anderes Geraet im Anruf -> "Anruf laeuft auf <Geraet>";
      * Gruppenanruf ohne eigenes Geraet -> "Gruppenanruf laeuft · n Geraete"; dieses Geraet schon dabei -> keine Leiste.
      */
-    fun runBar(calls: List<CallInfo>, me: String, myDevice: String, busy: String?, ended: Set<String> = emptySet(), reenter: Boolean = false): RunBar? {
+    fun runBar(calls: List<CallInfo>, me: String, myDevice: String, busy: String?, ended: Set<String> = emptySet(), reenter: Boolean = false,
+               hornLimit: (String) -> Int? = { null }): RunBar? {
         for (c in calls) {
             // TT 64: als beendet bekannt (Live-Ereignis, Beitritt "schon beendet") -> keine Leiste, auch wenn die Liste
             // des Servers noch nachhinkt
@@ -358,7 +360,7 @@ object CallRoom {
             val on = (mine.firstOrNull { !it.companion } ?: mine.firstOrNull())?.devName?.ifEmpty { "?" }.orEmpty()
             if (on.isEmpty() && c.kind != KIND_GROUP) continue
             if (on.isEmpty() && c.state != "active" && c.state != "ringing") continue
-            return RunBar(c.id, c.chatId, c.kind, c.media, on, c.legs.size, c.joinable, c.joinBlock, limit(c.media, c.limit, c.topo == TOPO_HORN),
+            return RunBar(c.id, c.chatId, c.kind, c.media, on, c.legs.size, c.joinable, c.joinBlock, limit(c.media, c.limit, c.topo == TOPO_HORN, hornLimit(c.media)),
                 takeover = c.takeover && on.isNotEmpty())
         }
         return null

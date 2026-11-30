@@ -106,11 +106,20 @@ enum CallRoom {
     /// Wer hinzukommt, bietet allen anderen an (jedem Geraet ein Angebot, in einem POST /join)
     static func offerTargets(_ legs: [Leg], here: String) -> [String] { legs.map(\.device).filter { $0 != here } }
     /// Grenze fuer den Anruf: Server-Wert (limit bzw. limits.endpoints_*) gilt nur, wenn er niedriger ist
-    /// 2.5: Anruf ueber einen Knoten - die Grenze des Anrufs kommt vom Server (TCP 12/50, UDP 25/100)
-    static func limit(media: String, server: Int?, horn: Bool) -> Int {
+    /// 2.5: Anruf ueber einen Knoten - die Grenze des Anrufs kommt vom Server (Vertrag APP-API: `limit` des Anrufs, sonst
+    /// `limits.horn` aus /api/calls/config, nie fest im Client). cfgHorn = Wert daraus (hornLimit); fehlt beides (aelterer
+    /// Server): die vorsichtigere Mesh-Grenze.
+    static func limit(media: String, server: Int?, horn: Bool, cfgHorn: Int? = nil) -> Int {
         guard horn else { return limit(media: media, server: server) }
-        guard let s = server, s >= 2 else { return media == "video" ? 12 : 50 }
-        return s
+        if let s = server, s >= 2 { return s }
+        if let c = cfgHorn, c >= 2 { return c }
+        return limit(media: media, server: nil)
+    }
+    /// Bugs-DB 2422: Grenze ueber Knoten aus `limits.horn` (video_tcp/audio_tcp - ohne Angabe zum Weg des Anrufs gilt die
+    /// niedrigere TCP-Grenze; UDP-Anrufe tragen ihre Grenze in `limit`). nil = Server meldet nichts.
+    static func hornLimit(media: String, limits: [String: Any]?) -> Int? {
+        guard let h = limits?["horn"] as? [String: Any], let n = ShareJSON.int(h[media == "video" ? "video_tcp" : "audio_tcp"]), n >= 2 else { return nil }
+        return n
     }
     /// 2.5 P10: Hinweis horn_mesh in Teilnehmerliste/Antwort auf join (Gruppenanruf ueber Servergrenzen bleibt im Mesh,
     /// weil ein Server keinen Knoten nutzen kann) - Text vom Server in der Sprache der Anfrage; leer/kein Text = nichts
@@ -372,7 +381,7 @@ enum CallRoom {
         var inviteSince: Double? = nil
         var now: Double? = nil
     }
-    static func running(_ any: Any?) -> Running? {
+    static func running(_ any: Any?, limits: [String: Any]? = nil) -> Running? {
         guard let d = any as? [String: Any], let id = d["id"] as? String, id.count == 32 else { return nil }
         let peer = d["peer"] as? [String: Any] ?? [:]
         return Running(id: id, chatID: (d["chat_id"] as? NSNumber)?.intValue ?? 0, kind: (d["kind"] as? String) == "group" ? "group" : "dm",
@@ -381,7 +390,8 @@ enum CallRoom {
                        joinable: (d["joinable"] as? Bool) == true, block: block(d["join_block"] as? String),
                        // 2.6 (Bugs-DB 2418): Knoten-Anruf - Grenze des Servers (sonst zeigte die Leiste "alle 4 Plaetze")
                        limit: limit(media: (d["media"] as? String) ?? "audio", server: (d["limit"] as? NSNumber)?.intValue,
-                                    horn: (d["topo"] as? String) == "horn"),
+                                    horn: (d["topo"] as? String) == "horn",
+                                    cfgHorn: hornLimit(media: (d["media"] as? String) ?? "audio", limits: limits)),
                        invite: d["invite"] as? String, created: (d["created"] as? NSNumber)?.doubleValue ?? 0,
                        ringS: (d["ring_s"] as? NSNumber)?.doubleValue ?? 45, peerName: (peer["name"] as? String) ?? "", role: (d["role"] as? String) ?? "",
                        takeover: (d["takeover"] as? Bool) == true, inviteSince: (d["invite_since"] as? NSNumber)?.doubleValue,

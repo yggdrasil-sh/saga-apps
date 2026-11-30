@@ -2286,7 +2286,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
                 }
                 val r = json.decodeFromString(CallsActive.serializer(), api.get("api/calls/active"))
                 for (x in r.calls) if (x.state == "ended") markEnded(x.id)
-                run.value = CallRoom.runBar(r.calls, myUser(), myDevId(), cur?.id, endedIds, reenter = Handover.on(cfg.featureSet))
+                run.value = CallRoom.runBar(r.calls, myUser(), myDevId(), cur?.id, endedIds, reenter = Handover.on(cfg.featureSet), hornLimit = cfg::hornLimit)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -2364,7 +2364,8 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
                 if (k.dm && k.peer.name.isNotEmpty()) c.peer = k.peer          // 2.5: 1:1 ueber Knoten - Gegenueber als Titel
                 c.v2 = k.v == 2
                 // 2263 (2418): im Knoten-Anruf die Grenze des Anrufs, nicht 4/6 (sonst "voll (4)" beim Beitritt)
-                c.rs.limit = CallRoom.limit(k.media, k.limit ?: cfg.endpoints(k.media), k.topo == CallRoom.TOPO_HORN)
+                c.rs.limit = if (k.topo == CallRoom.TOPO_HORN) CallRoom.limit(k.media, k.limit, true, cfg.hornLimit(k.media))
+                else CallRoom.limit(k.media, k.limit ?: cfg.endpoints(k.media), false)
                 c.rs.old = k.old.map { it.name.ifEmpty { it.username } }
                 st.signals.forEach { c.seen.add(it.seq) }
                 if (k.state == "ended") {
@@ -4405,7 +4406,9 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             )
         }
         val ownOther = rs.roster.legs.any { it.who == me && it.device != myDevId() }
-        val limit = if (rs.limit > 0) rs.limit else config?.endpoints(c.media) ?: CallRoom.limit(c.media, null)
+        val limit = if (rs.limit > 0) rs.limit
+            else if (rs.horn != null) CallRoom.limit(c.media, null, true, config?.hornLimit(c.media))
+            else config?.endpoints(c.media) ?: CallRoom.limit(c.media, null)
         return RoomUi(
             kind = rs.kind, mesh = mesh, tiles = tiles, companion = rs.companion, playback = rs.playback,
             canTakeOver = rs.companion && ownOther && rs.hoRep == null, takingOver = rs.hoRep != null,

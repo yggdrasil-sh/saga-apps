@@ -347,6 +347,9 @@ final class CallManager: NSObject, ObservableObject {
     var aliveSeconds: Double { Double(ShareJSON.int(cfg["alive_s"]) ?? 15) }
     var handoverSeconds: Double { Double(ShareJSON.int((cfg["limits"] as? [String: Any])?["handover_s"]) ?? Int(CallRoom.handoverSeconds)) }
 
+    /// Bugs-DB 2422: Rueckfall der Knoten-Grenze, wenn der Anruf kein `limit` traegt (limits.horn aus /api/calls/config)
+    func hornLimit(media: String) -> Int? { CallRoom.hornLimit(media: media, limits: cfg["limits"] as? [String: Any]) }
+
     /// Chat-Schluessel dieses Geraets bereit? (Anrufe brauchen das Chat-Geraet)
     func ensureChat() async -> Bool {
         guard let store else { return false }

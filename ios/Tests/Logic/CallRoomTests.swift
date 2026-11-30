@@ -184,7 +184,12 @@ private func roomBarTests() {
     }
     check(hornRun("video", limit: 12).limit == 12, "2418: Knoten-Anruf Video - Leiste zeigt die Grenze des Servers (12)")
     check(hornRun("audio", limit: 50).limit == 50, "2418: Knoten-Anruf nur Ton - Grenze 50")
-    check(hornRun("audio", limit: nil).limit == 50 && hornRun("video", limit: nil).limit == 12, "2418: Knoten ohne Angabe - 12/50")
+    check(hornRun("audio", limit: nil).limit == 6 && hornRun("video", limit: nil).limit == 4, "2418/2422: Knoten ohne Angabe - nie fest 12/50, ohne limits.horn Mesh-Grenze")
+    let lh: [String: Any] = ["horn": ["video_tcp": 16, "audio_tcp": 50]]
+    func hornRunCfg(_ media: String) -> CallRoom.Running {
+        CallRoom.running(["id": String(repeating: "h", count: 32), "chat_id": 12, "kind": "group", "media": media, "state": "active", "mine": [], "legs": [], "topo": "horn"], limits: lh)!
+    }
+    check(hornRunCfg("video").limit == 16 && hornRunCfg("audio").limit == 50, "2422: Leiste ohne limit - limits.horn")
     check(CallRoom.fullText(server: nil, limit: hornRun("video", limit: 12).limit).contains("alle 12 Plätze"), "2418: Text der Leiste nennt 12 Plätze")
     check(hornRun("video", limit: 12, topo: "mesh").limit == 4 && hornRun("audio", limit: 12, topo: "p2p").limit == 6, "Mesh/1:1: weiter 4/6")
     check(hornRun("video", limit: 3).limit == 3, "Knoten: Admin senkt - gilt")
@@ -208,7 +213,15 @@ private func roomGroupTests() {
     check(hl[0].hp == "p1" && hl[0].hpn == ["horn-0.example.org": "p1", "horn-1.example.org": "q7"] && hl[0].avatar == "av", "legs: hp, hpn, avatar")
     check(hl[1].hp == nil && hl[1].hpn.isEmpty && hl[1].avatar == nil, "legs ohne Knoten-Kennung")
     check(CallRoom.limit(media: "video", server: 12, horn: true) == 12 && CallRoom.limit(media: "video", server: 12, horn: false) == 4, "Grenze: Knoten vs. Mesh")
-    check(CallRoom.limit(media: "audio", server: nil, horn: true) == 50, "Grenze Knoten ohne Angabe")
+    // Bugs-DB 2422: ohne `limit` gilt limits.horn aus der Konfiguration, nie ein fester Wert; fehlt auch das: Mesh-Grenze
+    let hornCfg: [String: Any] = ["endpoints_video": 4, "horn": ["video_tcp": 16, "audio_tcp": 50, "video_udp": 25, "audio_udp": 50]]
+    check(CallRoom.hornLimit(media: "video", limits: hornCfg) == 16 && CallRoom.hornLimit(media: "audio", limits: hornCfg) == 50, "limits.horn gelesen (TCP)")
+    check(CallRoom.hornLimit(media: "video", limits: ["endpoints_video": 4]) == nil && CallRoom.hornLimit(media: "video", limits: nil) == nil, "ohne limits.horn: nil")
+    check(CallRoom.hornLimit(media: "video", limits: ["horn": ["video_tcp": 1]]) == nil, "unsinniger Wert: nil")
+    check(CallRoom.limit(media: "video", server: nil, horn: true, cfgHorn: 16) == 16 && CallRoom.limit(media: "audio", server: nil, horn: true, cfgHorn: 50) == 50, "Knoten ohne limit: limits.horn")
+    check(CallRoom.limit(media: "video", server: 25, horn: true, cfgHorn: 16) == 25, "limit des Anrufs geht vor limits.horn")
+    check(CallRoom.limit(media: "video", server: nil, horn: true) == 4 && CallRoom.limit(media: "audio", server: nil, horn: true) == 6, "Knoten ohne jede Angabe: Mesh-Grenze, nicht fest 12/50")
+    check(CallRoom.limit(media: "video", server: nil, horn: false, cfgHorn: 16) == 4, "Mesh ignoriert limits.horn")
     check(CallRoom.groupButton(kind: "group", group: true, myCaps: caps, enabled: true), "Gruppenanruf-Knopf")
     check(CallRoom.groupButton(kind: "free", group: true, myCaps: caps, enabled: true) && CallRoom.groupButton(kind: "page", group: true, myCaps: caps, enabled: true), "freie und Seiten-Chats")
     check(!CallRoom.groupButton(kind: "dm", group: true, myCaps: caps, enabled: true), "Direkt-Chat: 1:1")

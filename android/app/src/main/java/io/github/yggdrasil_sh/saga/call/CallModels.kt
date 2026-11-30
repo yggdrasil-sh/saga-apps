@@ -54,6 +54,15 @@ data class CallConfig(
 
     /** 2.4: Geraete je Anruf (Mesh 4 Video / 6 Ton; der Admin kann nur senken) */
     fun endpoints(media: String): Int = CallRoom.limit(media, lim(if (media == "video") "endpoints_video" else "endpoints_audio"))
+
+    /**
+     * Bugs-DB 2422: Grenze ueber Knoten aus `limits.horn` (`video_tcp`/`audio_tcp`; ohne Angabe zum Weg des Anrufs gilt die
+     * niedrigere TCP-Grenze, UDP-Anrufe tragen ihre Grenze in `limit`). null = Server meldet nichts.
+     */
+    fun hornLimit(media: String): Int? {
+        val h = (limits as? kotlinx.serialization.json.JsonObject)?.get("horn") as? kotlinx.serialization.json.JsonObject ?: return null
+        return (h[if (media == "video") "video_tcp" else "audio_tcp"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toInt()?.takeIf { it >= 2 }
+    }
     val handoverS: Int get() = lim("handover_s")?.coerceIn(5, 60) ?: CallRoom.HANDOVER_S
 
     /** TURN eingetragen? (Server: true/false bzw. Adresse) */
