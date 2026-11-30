@@ -619,22 +619,7 @@ extension HornLogic {
         }
     }
 
-    /// Nachforderung: liefert ein Sender seit 2 s nur Unlesbares (MissingKey/DecryptionFailed bzw. Pakete ohne dekodierte
-    /// Bilder in getStats), fkey-ack ok:false - hoechstens alle 5 s je Sender
-    struct NeedWatch: Equatable {
-        private var badSince: [String: Double] = [:]
-        private var asked: [String: Double] = [:]
-        mutating func bad(_ dev: String, now: Double) { if badSince[dev] == nil { badSince[dev] = now } }
-        mutating func good(_ dev: String) { badSince[dev] = nil }
-        mutating func forget(_ dev: String) { badSince[dev] = nil; asked[dev] = nil }
-        mutating func due(now: Double) -> [String] {
-            var out: [String] = []
-            for (d, t) in badSince where now - t >= 2000 && now - (asked[d] ?? -.infinity) >= 5000 {
-                asked[d] = now; out.append(d)
-            }
-            return out.sorted()
-        }
-    }
+    /// Nachforderung: siehe HornNeed.swift (2784, HORN-E2E.md Abschnitt 4)
     /// getStats je Empfangsplatz: kamen Pakete, aber keine Bilder (Video) bzw. keine Samples (Ton)? -> unlesbar
     struct RxSample: Equatable { var packets: Int; var decoded: Int }
     static func unreadable(prev: RxSample?, now: RxSample) -> Bool? {

@@ -165,7 +165,9 @@ final class HornSession: ObservableObject {
     var ownAt = 0.0
     var plan = HornLogic.KeyPlan()
     var recv: [String: HornLogic.PeerKeys] = [:]
-    var need = HornLogic.NeedWatch()
+    var need = HornNeed.Watch()
+    var resend = HornNeed.Resend()      // 2784: Sender sammelt Nachforderungen
+    var resendTask: Task<Void, Never>?
     var acks: [String: String] = [:]
     var ackTask: Task<Void, Never>?
     var rekeyTask: Task<Void, Never>?
@@ -1303,7 +1305,7 @@ extension CallManager {
                 H.recv[d] = k
             }
         }
-        for x in removed { H.recv[x.device] = nil; H.st[x.device] = nil; H.need.forget(x.device); H.acked[x.device] = nil }
+        for x in removed { H.recv[x.device] = nil; H.st[x.device] = nil; H.need.forget(x.device); H.resend.forget(x.device); H.acked[x.device] = nil }
         hornKeys()
         if !H.q.isEmpty, H.started {                                        // Signale, die vor der Liste kamen
             let q = H.q; H.q = []
@@ -1404,6 +1406,21 @@ extension CallManager {
             if !b.isEmpty { await self.hornSend(b, rateTry: tried + 1, rateSince: since) }
         }
     }
+    /// 2784: Nachforderung (fkey-ack ok:false) sammeln (250 ms + 0-250 ms), je Empfaenger hoechstens eine Antwort je 2 s,
+    /// alle Anfragenden in EINER Anfrage (hornSend: 429-Warteschlange und 2FA-Sperre bleiben dort zustaendig)
+    func hornResend(_ dev: String) {
+        guard let H = horn, let wait = H.resend.add(dev, now: Self.hornNow()) else { return }
+        guard wait > 0 else { return }
+        H.resendTask = Task { [weak self, weak H] in
+            try? await Task.sleep(for: .milliseconds(Int(wait)))
+            guard !Task.isCancelled, let self, let H, self.hornLive(H) else { return }
+            H.resendTask = nil
+            let devs = H.resend.take(now: Self.hornNow()).filter { self.roster.leg($0) != nil }
+            let body = H.own.body(H.own.newest)
+            let b = Dictionary(uniqueKeysWithValues: devs.map { ($0, body) })
+            if !b.isEmpty { await self.hornSend(b) }
+        }
+    }
     func hornAck(to: String, n: Int, s: String, ok: Bool) {
         guard let H = horn else { return }
         H.acks[to] = HornLogic.ackBody(n: n, s: s, ok: ok)
@@ -1458,7 +1475,7 @@ extension CallManager {
             }
             H.recv[from] = pk
         } else if kind == .fkeyAck, let a = HornLogic.parseAck(o) {
-            if !a.ok { await hornSend([from: H.own.body(H.own.newest)]) }   // Nachforderung: nur den neuesten
+            if !a.ok { hornResend(from) }                                    // Nachforderung: gesammelt, nur den neuesten
             else if a.n == H.own.pending?.n, H.plan.known.allSatisfy({ $0 == from || H.acked[$0] == a.n }) {
                 if H.own.commit() != nil { hornKeyIndex(H) }                 // alle haben bestaetigt: frueher umschalten
             }
@@ -1532,7 +1549,7 @@ extension CallManager {
     /// Alles abbauen (Auflegen, Ende)
     func hornStop() {
         guard let H = horn else { return }
-        H.monTask?.cancel(); H.retryTask?.cancel(); H.ackTask?.cancel(); H.rekeyTask?.cancel(); H.commitTask?.cancel(); H.stTask?.cancel()
+        H.monTask?.cancel(); H.retryTask?.cancel(); H.ackTask?.cancel(); H.resendTask?.cancel(); H.rekeyTask?.cancel(); H.commitTask?.cancel(); H.stTask?.cancel()
         for c in H.conns + H.olds { hornConnClose(c) }
         H.cur = nil; H.next = nil; H.side = nil; H.olds = []
         for (_, L) in H.links { L.close() }

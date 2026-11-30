@@ -280,11 +280,11 @@ final class HornLogicTests: XCTestCase {
         XCTAssertEqual(g.due(now: 4499), []); XCTAssertEqual(g.due(now: 4500), [13, 14, 15])
     }
     func testNeedWatch() {
-        var w = H.NeedWatch()
+        var w = HornNeed.Watch()
         w.bad("a", now: 0)
-        XCTAssertEqual(w.due(now: 1999), []); XCTAssertEqual(w.due(now: 2000), ["a"])
-        XCTAssertEqual(w.due(now: 4000), [], "hoechstens alle 5 s"); XCTAssertEqual(w.due(now: 7000), ["a"])
-        w.good("a"); XCTAssertEqual(w.due(now: 20_000), [])
+        XCTAssertEqual(w.due(now: 1999, rnd: { 0 }), []); XCTAssertEqual(w.due(now: 2000, rnd: { 0 }), ["a"])
+        XCTAssertEqual(w.due(now: 4000, rnd: { 0 }), [], "Fenster 5 s"); XCTAssertEqual(w.due(now: 7000, rnd: { 0 }), ["a"])
+        w.good("a"); XCTAssertEqual(w.due(now: 20_000, rnd: { 0 }), [])
         XCTAssertNil(H.unreadable(prev: nil, now: .init(packets: 10, decoded: 0)))
         XCTAssertEqual(H.unreadable(prev: .init(packets: 10, decoded: 3), now: .init(packets: 20, decoded: 3)), true)
         XCTAssertEqual(H.unreadable(prev: .init(packets: 10, decoded: 3), now: .init(packets: 20, decoded: 5)), false)

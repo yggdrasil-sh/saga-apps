@@ -8,6 +8,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **iOS/iPadOS und Mac: gedrosselte Nachforderung im Knoten-Anruf** (2784, HORN-E2E.md Abschnitt 4): fehlt ein Schlüssel oder passt er
+  nicht (`nokey` und `auth`), fordert die App nach 2 s (+ 0–1 s Streuung) nach, danach im Fenster 5, 10, 20, 30 s; als Sender sammelt
+  sie Nachforderungen 250–500 ms und antwortet je Empfänger höchstens alle 2 s, in einer Anfrage.
 - **iOS/iPadOS und Mac: „Zweiter Faktor nötig“ statt Abmelden** (2786, Server mit `mfagate1`, APP-API „strenge Sperre“):
   Antwortet der Server mit `403 mfa_setup_required` (auch auf `/app/resume`) oder schließt/meldet `4430` bzw.
   `bye {reason: "mfa"}`, bleibt alles erhalten – Geräte-Schlüssel, Zwischenspeicher, Chat. Es wird nichts wiederholt
