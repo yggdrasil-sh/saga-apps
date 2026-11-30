@@ -25,8 +25,8 @@
     <string name="r4t_services_empty_hint">Los servicios son enlaces a tus herramientas, como Nextcloud o Immich. Los administradores los crean para todos; los tuyos los añades como enlace.</string>
     <string name="r4t_services_no_match">No se encontró nada</string>
     <string name="r4t_link_add">Añadir enlace</string>
-    <string name="r4t_link_new">Nuevo enlace</string>
-    <string name="r4t_link_edit">Editar enlace</string>
+    <string name="r4t_link_new">Nuevo marcador</string>
+    <string name="r4t_link_edit">Editar marcador</string>
     <string name="r4t_link_added">Enlace añadido</string>
     <string name="r4t_link_saved">Enlace guardado</string>
     <string name="r4t_link_deleted">Enlace eliminado</string>

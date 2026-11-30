@@ -18,7 +18,8 @@ enum FaviconLogic {
     /// Serverpfad wie bisher: `icon_url` (nur eigener Server, beginnt mit /api/), sonst festes Symbol (aeltere Server).
     static func serverPath(iconURL: String?, icon: String?) -> String? {
         if let u = iconURL, u.hasPrefix("/api/") { return u }
-        if let i = icon, !i.isEmpty { return "/api/services/icon/" + i }
+        // nur ein Symbolname (wie Android Service.iconPath), nie ein Pfad wie "/files/..." (sonst /api/services/icon//files/...)
+        if let i = icon, !i.isEmpty, i.count <= 64, i.range(of: "^[a-z0-9][a-z0-9-]*$", options: .regularExpression) != nil { return "/api/services/icon/" + i }
         return nil
     }
 

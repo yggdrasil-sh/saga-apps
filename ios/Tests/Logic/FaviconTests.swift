@@ -9,6 +9,7 @@ func faviconTests() {
     check(L.serverPath(iconURL: "/api/services/favicon/k1?h=ab", icon: nil) == "/api/services/favicon/k1?h=ab", "icon_url zuerst")
     check(L.serverPath(iconURL: "https://fremd.example/x.png", icon: "nextcloud") == "/api/services/icon/nextcloud", "fremde icon_url nie, festes Symbol")
     check(L.serverPath(iconURL: nil, icon: "") == nil, "nichts -> Buchstabe")
+    check(L.serverPath(iconURL: nil, icon: "/files/logo.png") == nil && L.serverPath(iconURL: nil, icon: "nextcloud") == "/api/services/icon/nextcloud", "2468: /files-Logo ohne icon_url -> Buchstabe")
     // Kandidaten
     let c = L.directCandidates(direct, bookmarkURL: bm)
     check(c.map(\.absoluteString) == direct, "Reihenfolge wie geliefert")

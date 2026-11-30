@@ -25,8 +25,8 @@
     <string name="r4t_services_empty_hint">บริการคือลิงก์ไปยังเครื่องมือของคุณ เช่น Nextcloud หรือ Immich ผู้ดูแลระบบเพิ่มให้ทุกคน ส่วนของคุณเองให้เพิ่มเป็นลิงก์</string>
     <string name="r4t_services_no_match">ไม่พบผลลัพธ์</string>
     <string name="r4t_link_add">เพิ่มลิงก์</string>
-    <string name="r4t_link_new">ลิงก์ใหม่</string>
-    <string name="r4t_link_edit">แก้ไขลิงก์</string>
+    <string name="r4t_link_new">บุ๊กมาร์กใหม่</string>
+    <string name="r4t_link_edit">แก้ไขบุ๊กมาร์ก</string>
     <string name="r4t_link_added">เพิ่มลิงก์แล้ว</string>
     <string name="r4t_link_saved">บันทึกลิงก์แล้ว</string>
     <string name="r4t_link_deleted">ลบลิงก์แล้ว</string>

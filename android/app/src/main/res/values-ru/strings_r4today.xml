@@ -25,8 +25,8 @@
     <string name="r4t_services_empty_hint">Сервисы — это ссылки на ваши инструменты, например Nextcloud или Immich. Администраторы добавляют их для всех, свои вы добавляете как ссылки.</string>
     <string name="r4t_services_no_match">Ничего не найдено</string>
     <string name="r4t_link_add">Добавить ссылку</string>
-    <string name="r4t_link_new">Новая ссылка</string>
-    <string name="r4t_link_edit">Изменить ссылку</string>
+    <string name="r4t_link_new">Новая закладка</string>
+    <string name="r4t_link_edit">Изменить закладку</string>
     <string name="r4t_link_added">Ссылка добавлена</string>
     <string name="r4t_link_saved">Ссылка сохранена</string>
     <string name="r4t_link_deleted">Ссылка удалена</string>

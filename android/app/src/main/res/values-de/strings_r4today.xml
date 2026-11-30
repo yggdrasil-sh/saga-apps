@@ -25,8 +25,8 @@
     <string name="r4t_services_empty_hint">Dienste sind Links zu deinen Werkzeugen, z. B. Nextcloud oder Immich. Admins legen sie für alle an, eigene fügst du als Link hinzu.</string>
     <string name="r4t_services_no_match">Nichts gefunden</string>
     <string name="r4t_link_add">Link hinzufügen</string>
-    <string name="r4t_link_new">Neuer Link</string>
-    <string name="r4t_link_edit">Link bearbeiten</string>
+    <string name="r4t_link_new">Neues Lesezeichen</string>
+    <string name="r4t_link_edit">Lesezeichen bearbeiten</string>
     <string name="r4t_link_added">Link hinzugefügt</string>
     <string name="r4t_link_saved">Link gespeichert</string>
     <string name="r4t_link_deleted">Link gelöscht</string>
