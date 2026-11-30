@@ -543,7 +543,7 @@ class HornSession(private val host: Host, val callId: String, block: HornLogic.B
     }
 
     private suspend fun fresh(c: HornLogic.Cand): HornLogic.Cand =
-        cands(c.node, avoid()).firstOrNull { it.node == c.node } ?: throw NoNode()
+        cands(c.node, HornRecover.avoidFor(c.node, avoid())).firstOrNull { it.node == c.node } ?: throw NoNode()
 
     // ---------------------------------------------------------------- Kandidaten -> Verbindung
 

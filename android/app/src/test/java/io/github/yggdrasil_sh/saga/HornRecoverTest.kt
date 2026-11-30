@@ -109,6 +109,16 @@ class HornRecoverTest {
     }
 
     @Test
+    fun freshNeverSendsRequestedNode() {
+        // Draining, einziger Knoten: horn-1 ist gescheitert (in avoid), fresh(horn-1) darf ihn nicht mitschicken
+        val av = HornRecover.avoid(listOf("horn-1"))
+        assertEquals(listOf("horn-1"), av)
+        assertEquals(emptyList<String>(), HornRecover.avoidFor("horn-1", av))
+        assertEquals(listOf("n2"), HornRecover.avoidFor("horn-1", listOf("horn-1", "n2")))
+        assertEquals(listOf("n2"), HornRecover.avoidFor("n3", listOf("n2")))
+    }
+
+    @Test
     fun fallbackWithoutCandidates() = kotlinx.coroutines.runBlocking {
         // Server bietet nur "horn-1" an, ausser es steht in avoid (dann der eingebaute Knoten); ohne Kandidat: leer
         val asked = ArrayList<List<String>>()

@@ -156,6 +156,9 @@ class HornRecover {
         fun avoid(bad: Collection<String>, lost: String? = null): List<String> =
             bad.toSortedSet().also { if (lost != null) it.remove(lost) }.toList()
 
+        /** Anfrage fuer einen bestimmten Knoten: ihn nie in avoid schicken (der Server antwortet sonst 409 may_use) */
+        fun avoidFor(node: String, avoid: List<String>): List<String> = avoid.filter { it != node }
+
         /**
          * Kandidaten mit avoid fragen; nennt der Server dann keinen, einmal mit leerem avoid neu fragen (neuer Durchgang,
          * onReset vergisst die gescheiterten Knoten), damit niemand ausgesperrt bleibt.
