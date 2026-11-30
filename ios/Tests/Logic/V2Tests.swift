@@ -51,6 +51,7 @@ func v2Tests() {
     check(users.count == 2 && users[0].editing && users[1].name == "bert", "Anwesende ohne mich, Name-Ersatz")
     check(LiveLogic.presenceLine(users) == .many(n: 2, editing: 1) && LiveLogic.presenceLine([users[0]]) == .one(name: "Anna Beispiel", editing: true)
           && LiveLogic.presenceLine([]) == nil, "Anwesenheits-Satz")
+    check(LiveLogic.initials("Chris (Arbeit)") == "C" && LiveLogic.initials("Chris Meier (Arbeit)") == "CM" && LiveLogic.initials("(Test) Anna") == "A" && LiveLogic.initials("Anna.Bert_Cem") == "AB" && LiveLogic.initials("(") == "(", "Kuerzel ohne Sonderzeichen")
     check(LiveLogic.initials("Anna Beispiel") == "AB" && LiveLogic.initials("bert") == "B" && LiveLogic.initials("") == "?", "Anfangsbuchstaben")
 
     // --- Benachrichtigungen ---

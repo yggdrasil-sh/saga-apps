@@ -123,9 +123,12 @@ enum LiveLogic {
     static func lamp(connected: Bool, reachable: Bool) -> Lamp { connected && reachable ? .live : .cache }
     /// Anfangsbuchstaben fuer Avatare
     static func initials(_ name: String) -> String {
-        let parts = name.split(whereSeparator: { $0 == " " || $0 == "-" }).prefix(2)
-        let s = parts.compactMap { $0.first }.map { String($0) }.joined().uppercased()
-        return s.isEmpty ? "?" : s
+        // wie Android (ChatDesign.initials): nur Woerter, die mit Buchstabe/Ziffer beginnen ("(Test)" zaehlt nicht)
+        let seps: Set<Character> = [" ", "\u{00A0}", "-", "_", "."]
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = t.split(whereSeparator: { seps.contains($0) }).filter { $0.first.map { $0.isLetter || $0.isNumber } ?? false }
+        if words.isEmpty { return t.first.map { String($0).uppercased() } ?? "?" }
+        return words.prefix(2).compactMap { $0.first }.map { String($0).uppercased() }.joined()
     }
 }
 
