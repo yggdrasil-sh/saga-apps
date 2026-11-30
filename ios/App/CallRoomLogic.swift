@@ -536,7 +536,7 @@ extension CallRoom {
     /// Wiederholungen nach 429 je Sendung (danach aufgeben: der Schluessel kommt ueber Nachforderung/Rekey)
     static let rateMax = 3
     static let rateMinS = 0.5, rateMaxS = 10.0
-    /// retry_after (Sekunden) aus dem 429-Body; nil = fehlt/ungueltig (/signal liefert es derzeit nicht, /horn schon)
+    /// retry_after (Sekunden) aus dem 429-Body; nil = fehlt/ungueltig (/signal und /horn liefern es, Server ab 2437)
     static func retryAfter(_ body: [String: Any]?) -> Double? {
         guard let n = body?["retry_after"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         let v = n.doubleValue

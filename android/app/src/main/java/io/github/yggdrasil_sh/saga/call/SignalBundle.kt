@@ -64,7 +64,7 @@ object SignalBundle {
     const val RATE_MIN_MS = 500L
     const val RATE_MAX_MS = 10_000L
 
-    /** retry_after (Sekunden) aus dem 429-Body; null = fehlt/ungueltig (/signal liefert es derzeit nicht, /horn schon) */
+    /** retry_after (Sekunden) aus dem 429-Body; null = fehlt/ungueltig (/signal und /horn liefern es, Server ab 2437) */
     fun retryAfter(body: String?): Double? =
         (obj(body)?.get("retry_after") as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }
 
