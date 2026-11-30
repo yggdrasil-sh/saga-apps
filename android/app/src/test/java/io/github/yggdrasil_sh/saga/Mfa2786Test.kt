@@ -13,7 +13,11 @@ import io.github.yggdrasil_sh.saga.live.LivePolicy
 import io.github.yggdrasil_sh.saga.push.StreamAfter
 import io.github.yggdrasil_sh.saga.push.StreamClose
 import io.github.yggdrasil_sh.saga.util.UiText
+import io.github.yggdrasil_sh.saga.data.TaskQueue
+import io.github.yggdrasil_sh.saga.db.DbStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -180,6 +184,34 @@ class Mfa2786Test {
                 try { api.get("api/notes") } catch (_: ApiException) {}
                 assertNull(sec.deviceToken); assertNull(sec.tokenServer); assertEquals(1, lost)
             }
+        }
+    }
+
+    /** Offline-Warteschlangen (Aufgaben, Datenbank-Werte) verwerfen bei 403 mfa_setup_required nichts - nach der Einrichtung nachholen */
+    @Test
+    fun warteschlangenBehaltenBeiMfa() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("mfa2786").toFile()
+        try {
+            var locked = true
+            val sent = ArrayList<String>()
+            val call: suspend (String, String, JsonElement?) -> String = { m, p, _ ->
+                if (locked) throw ApiException(403, UiText.Raw("x"), mfaBody)
+                sent.add("$m $p"); "{}"
+            }
+            val q = TaskQueue({ dir }, { m, p, b -> call(m, p, b) })
+            q.put("t:7", true)
+            val r = q.flush()
+            assertEquals(0, r.dropped); assertEquals(1, r.kept); assertTrue(q.pending.value.containsKey("t:7"))
+            val db = DbStore(dir, { "srv|anna" }, call)
+            assertEquals(DbStore.Saved.QUEUED, db.setProp(1, "status", JsonPrimitive("done")))
+            db.flush()
+            assertTrue(db.pending.value.containsKey(1L))
+            locked = false
+            assertEquals(1, q.flush().sent); db.flush()
+            assertTrue(q.pending.value.isEmpty()); assertTrue(db.pending.value.isEmpty())
+            assertEquals(listOf("PATCH api/tasks/7", "PATCH api/notes/1"), sent)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }

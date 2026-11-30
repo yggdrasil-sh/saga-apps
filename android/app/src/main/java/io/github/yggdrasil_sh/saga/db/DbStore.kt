@@ -179,7 +179,8 @@ class DbStore(
             throw e
         } catch (e: ApiException) {
             // abgemeldet / Zeitueberschreitung / gebremst / Server gestoert: spaeter noch einmal (nicht verwerfen)
-            if (e.code == 401 || e.code == 408 || e.code == 429 || e.code >= 500) return false
+            // 2786: 403 mfa_setup_required ist kein Rechtefehler - behalten, nach der Einrichtung nachholen
+            if (e.code == 401 || e.code == 408 || e.code == 429 || e.code >= 500 || e.mfa) return false
             done(rowId, sent)                                           // abgelehnt (400/403/404/409/423): verwerfen
             throw e
         } catch (_: Exception) {

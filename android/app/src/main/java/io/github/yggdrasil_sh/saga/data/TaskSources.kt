@@ -279,7 +279,8 @@ class TaskQueue(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            return if (e.code == 401 || e.code == 408 || e.code == 429 || e.code >= 500) Kept else { done(a, null); Dropped }
+            // 2786: 403 mfa_setup_required ist kein Rechtefehler - behalten, nach der Einrichtung nachholen
+            return if (e.code == 401 || e.code == 408 || e.code == 429 || e.code >= 500 || e.mfa) Kept else { done(a, null); Dropped }
         } catch (_: Exception) {
             return Kept
         }
