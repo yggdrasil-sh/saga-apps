@@ -13,6 +13,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   `min_app_strict` von `/api/version`. Der Hinweis steht oben, ist nicht wegklickbar (Fehlerfarbe) und hat einen Knopf zum vorhandenen Update-Weg.
   Bei `mfa_setup_required` (403 oder 503) und WebSocket 4430 holt die App `/api/version` neu (höchstens einmal je Minute) und zeigt den Hinweis
   auch auf dem Bildschirm „Zweiter Faktor nötig“; nichts wird gelöscht, niemand abgemeldet. `-rc`, unlesbare Versionen und Offline lösen keinen Fehlalarm aus.
+- **iOS/iPadOS und Mac: deutlicher Hinweis „App zu alt“** (2882, `/api/version` mit `min_app_strict`): Die App rechnet
+  `nötig` = Maximum aus `min_app` und `min_app_strict` (numerische App-Version, nie die Build-Nummer) und zeigt, wenn sie
+  älter ist, oben einen roten, nicht wegklickbaren Balken „Diese App ist zu alt für den Server (nötig: X). Bitte jetzt
+  aktualisieren.“ mit dem Hinweis auf Geräteverwaltung bzw. App Store (kein sicherer Link, daher nur Text). Er steht auch über
+  „Zweiter Faktor nötig“ (iOS und Mac-Hülle), verdeckt weder Einrichten noch Abmelden. Bei `403`/`503 mfa_setup_required`
+  und Live-Sperre holt die App `/api/version` neu (höchstens einmal je Minute). Unlesbare Versionen (`-rc`, Build-Nummer)
+  und fehlendes Netz lösen keinen Hinweis aus bzw. lassen den alten Stand; nichts wird gelöscht. Übersetzt in en, es, ru, th.
 - **iOS/iPadOS und Mac: gedrosselte Nachforderung im Knoten-Anruf** (2784, HORN-E2E.md Abschnitt 4): fehlt ein Schlüssel oder passt er
   nicht (`nokey` und `auth`), fordert die App nach 2 s (+ 0–1 s Streuung) nach, danach im Fenster 5, 10, 20, 30 s; als Sender sammelt
   sie Nachforderungen 250–500 ms und antwortet je Empfänger höchstens alle 2 s, in einer Anfrage.

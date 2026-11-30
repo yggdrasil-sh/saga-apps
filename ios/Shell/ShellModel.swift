@@ -408,6 +408,7 @@ final class ShellModel: NSObject, ObservableObject {
 
     private func clearLocal() async {
         mfaState.leave(); mfaGate = nil; mfaChecking = false
+        requiredApp = nil                                  // 2882: Hinweis gehoert zum alten Server
         ShellKeys.setDeviceToken(nil)
         AppConfig.token = ""
         setAccount("")
