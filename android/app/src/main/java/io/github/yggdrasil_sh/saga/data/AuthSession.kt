@@ -78,8 +78,11 @@ class AuthSession(
         // A10: erneut mit demselben Konto am selben Server gekoppelt -> Chat-Schluessel behalten (kein Abmelden)
         val newKey = if (user != null) AccountKey.uid(user) else AccountKey.name(r.name.orEmpty())
         // Review: nur sicher anderes Konto loescht (Kennung kurz unbekannt -> name:, alte Kennung legacy:/name: -> behalten)
-        val oldServer = secure.tokenServer.orEmpty()
         val oldKey = settings.accountKey.value
+        // 2790: tokenServer ist nach einer Ablehnung von /app/resume (401/403) schon geloescht (clearCredentials) - dann
+        // gilt der eingestellte Server (settings.server wird erst nach erfolgreicher Anmeldung gesetzt, bleibt also der
+        // des bisherigen Kontos). Sonst wuerde dasselbe Konto am selben Server als "anderer Server" erkannt und der Chat geloescht.
+        val oldServer = SignOutChat.previousServer(secure.tokenServer, settings.server.value)
         val same = SignOutChat.keepOnRepair(oldServer, oldKey, server, newKey)
         // 2768: gleiches Konto, aber andere Kennung (legacy:/name:/leer -> uid:): Chat-Stand und Push-Abo mitnehmen
         val rekey = same && SignOutChat.rekeyOnRepair(oldKey, newKey)
@@ -140,6 +143,10 @@ object SignOutChat {
     /** Ablage-Bereich der Chat-Eintraege eines Kontos wie in ChatStore; null = kein Konto bekannt */
     fun scope(server: String, accountKey: String): String? =
         if (server.isEmpty() || accountKey.isEmpty()) null else "$server|$accountKey"
+
+    /** 2790: Server des bisherigen Kontos - gemerkter Schluessel-Server, sonst (nach Ablehnung geloescht) der eingestellte */
+    fun previousServer(tokenServer: String?, settingsServer: String): String =
+        tokenServer?.takeIf { it.isNotEmpty() } ?: settingsServer
 
     /** Neue Anmeldung gehoert zum selben Konto am selben Server (dann bleiben die Chat-Schluessel) */
     fun sameAccount(oldServer: String, oldKey: String, newServer: String, newKey: String): Boolean =
