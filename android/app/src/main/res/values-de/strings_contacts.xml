@@ -31,7 +31,7 @@
     <string name="cb_type_mobile">Mobil</string>
     <string name="cb_type_home">Privat</string>
     <string name="cb_type_work">Arbeit</string>
-    <string name="cb_type_other">Andere</string>
+    <string name="cb_type_other">Sonstige</string>
     <string name="cb_type_none">Ohne Typ</string>
     <string name="cb_type_desc">Typ: %1$s</string>
     <string name="cb_call_desc">%1$s anrufen</string>
