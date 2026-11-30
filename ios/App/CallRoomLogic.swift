@@ -549,26 +549,45 @@ extension CallRoom {
         let base = min(max(retryAfter ?? Double(1 << attempt), rateMinS), rateMaxS)
         return base * (1 + 0.25 * min(max(jitter, 0), 1))
     }
-    /// Wartende (wegen 429 zurueckgestellte) fkey/state je Zielgeraet. Ein neuerer Schluessel/Zustand fuer dasselbe Ziel
-    /// ersetzt den wartenden; beim Ablauf kommt nur, was nicht ersetzt wurde, der Anruf noch laeuft und das Ziel noch in der Liste steht.
+    /// Wartende (wegen 429 zurueckgestellte) fkey/state je Zielgeraet UND Art. Eine neuere Sendung derselben Art an dasselbe Ziel
+    /// ersetzt die wartende (ein fkey-ack oder state verdraengt also kein wartendes fkey); beim Ablauf kommt nur, was nicht ersetzt
+    /// wurde, der Anruf noch laeuft und das Ziel noch in der Liste steht. Marke von supersede je frischer Sendung: eine spaeter fuer
+    /// eine aeltere Sendung eintreffende 429 stellt nichts zurueck, was inzwischen frischer unterwegs ist (sonst ueberschriebe der
+    /// alte Schluessel den neueren).
     struct RateQueue {
-        private var m: [String: (body: String, token: Int)] = [:]
+        private struct K: Hashable { let dev: String, t: String }
+        private var m: [K: (body: String, token: Int)] = [:]
+        /// letzte frische Sendung je (Ziel, Art)
+        private var last: [K: Int] = [:]
         private var n = 0
-        /// Buendel zurueckstellen (ersetzt je Ziel einen wartenden); Rueckgabe = Marke fuer due
-        mutating func park(_ bodies: [String: String]) -> Int {
+        private static func keys(_ bodies: [String: String]) -> [(K, String)] {
+            bodies.compactMap { d, b in
+                guard let t = CallRoom.signalType(b), t == "fkey" || t == "state" else { return nil }
+                return (K(dev: d, t: t), b)
+            }
+        }
+        /// Buendel einer Sendung mit Marke since zurueckstellen (ersetzt je Ziel/Art einen wartenden); Rueckgabe = Marke fuer due
+        mutating func park(_ bodies: [String: String], since: Int) -> Int {
             n += 1
-            for (d, b) in bodies { m[d] = (b, n) }
+            for (k, b) in Self.keys(bodies) where (last[k] ?? 0) <= since { m[k] = (b, n) }
             return n
         }
-        /// Eine frische Sendung an diese Ziele: wartende aeltere verfallen
-        mutating func supersede(_ devs: some Sequence<String>) { for d in devs { m[d] = nil } }
+        /// Frische Sendung an diese Ziele: wartende aeltere derselben Art verfallen; Rueckgabe = Marke der Sendung
+        mutating func supersede(_ bodies: [String: String]) -> Int {
+            n += 1
+            for (k, _) in Self.keys(bodies) { m[k] = nil; last[k] = n }
+            return n
+        }
         /// Nach der Wartezeit: noch gueltige Eintraege dieser Marke (werden entnommen); leer, wenn der Anruf nicht mehr laeuft
         mutating func due(token: Int, live: Set<String>, here: String, active: Bool) -> [String: String] {
             let mine = m.filter { $0.value.token == token }
-            for d in mine.keys { m[d] = nil }
+            for k in mine.keys { m[k] = nil }
             guard active else { return [:] }
-            return mine.filter { live.contains($0.key) && $0.key != here }.mapValues(\.body)
+            var out: [String: String] = [:]
+            for (k, v) in mine where live.contains(k.dev) && k.dev != here { out[k.dev] = v.body }
+            return out
         }
-        mutating func clear() { m = [:] }
+        /// Anrufende: alles verwerfen (die Markenfolge laeuft weiter, alte Wecker treffen nichts Neues)
+        mutating func clear() { m = [:]; last = [:] }
     }
 }

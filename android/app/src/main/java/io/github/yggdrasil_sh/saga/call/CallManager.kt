@@ -4972,7 +4972,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
     }
 
     /** Bodies je Zielgeraet versiegeln (nur Geraete mit gueltigem Geraete-Zertifikat), EIN POST /signal */
-    private suspend fun hornSend(r: Call, bodies: Map<String, String>, rateTry: Int = 0) {
+    private suspend fun hornSend(r: Call, bodies: Map<String, String>, rateTry: Int = 0, rateSince: Long = 0L) {
         val id = r.id ?: return
         if (bodies.isEmpty() || r.ending || !live(r)) return
         val sig = LinkedHashMap<String, JsonPrimitive>()
@@ -4990,7 +4990,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             }
         }
         if (sig.isEmpty() || !live(r)) return
-        if (rateTry == 0) r.rs.rateQ.supersede(sig.keys)       // 2437: frische Sendung ersetzt wartende aeltere
+        val since = if (rateTry == 0) r.rs.rateQ.supersede(bodies.filterKeys { it in sig }) else rateSince   // 2437: frische Sendung ersetzt wartende aeltere
         try {
             val res = api.post("api/calls/$id/signal", buildJsonObject {
                 put("device", myDevId())
@@ -5006,7 +5006,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             throw e
         } catch (e: ApiException) {
             log("horn signal: ${e.message}")
-            if (e.code == 429) hornRateRetry(r, bodies.filterKeys { it in sig }, e.body, rateTry)
+            if (e.code == 429) hornRateRetry(r, bodies.filterKeys { it in sig }, e.body, rateTry, since)
             // 2.5 (9.11.): aelterer Server lehnt das ganze Buendel ab, wenn ein Ziel schon gegangen ist - fkey/state nach der
             // naechsten Liste erneut (vorher bekam das Gegenueber nach einer Uebergabe keinen Schluessel: kein Bild, kein Ton)
             if (e.code == 400) {
@@ -5026,7 +5026,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
      * 2437: 429 auf /signal - fkey/state nach kurzer Wartezeit (retry_after bzw. 1/2/4 s, 0,5-10 s, mit Streuung) erneut,
      * hoechstens [SignalBundle.RATE_MAX] mal; andere Signalarten nicht (Angebote/Antworten verhandelt die Gegenseite neu)
      */
-    private fun hornRateRetry(r: Call, sent: Map<String, String>, body: String, tried: Int) {
+    private fun hornRateRetry(r: Call, sent: Map<String, String>, body: String, tried: Int, since: Long) {
         val x = SignalBundle.resendable(sent)
         if (x.isEmpty()) return
         val ms = SignalBundle.rateDelayMs(SignalBundle.retryAfter(body), tried, kotlin.random.Random.nextDouble())
@@ -5034,12 +5034,12 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             log("horn signal 429: nicht erneut (Grenze)")
             return
         }
-        val tok = r.rs.rateQ.park(x)
+        val tok = r.rs.rateQ.park(x, since)
         log("horn signal 429: ${x.size} Ziele in ${ms} ms erneut")
         scope.launch {
             delay(ms)
             val b = r.rs.rateQ.due(tok, r.rs.roster.legs.map { it.device }.toSet(), myDevId(), !r.done && !r.ending && live(r))
-            if (b.isNotEmpty()) hornSend(r, b, tried + 1)
+            if (b.isNotEmpty()) hornSend(r, b, tried + 1, since)
         }
     }
 

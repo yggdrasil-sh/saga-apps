@@ -1360,7 +1360,7 @@ extension CallManager {
         return L
     }
     /// Ein POST /signal an mehrere Geraete (nur an Geraete in der signierten Liste ihrer Person)
-    func hornSend(_ bodies: [String: String], rateTry: Int = 0) async {
+    func hornSend(_ bodies: [String: String], rateTry: Int = 0, rateSince: Int = 0) async {
         guard let store, let id, let dev = myDevice, !ending, !bodies.isEmpty else { return }
         var sig: [String: String] = [:]
         for (d, body) in bodies {
@@ -1368,7 +1368,7 @@ extension CallManager {
             if let s = seal(L, d, body) { sig[d] = s }
         }
         guard !sig.isEmpty, !ending else { return }
-        if rateTry == 0 { rateQ.supersede(sig.keys) }                       // 2437: frische Sendung ersetzt wartende aeltere
+        let since = rateTry == 0 ? rateQ.supersede(bodies.filter { sig[$0.key] != nil }) : rateSince   // 2437: frische Sendung ersetzt wartende aeltere
         let r = try? await store.apiResponse("api/calls/\(id)/signal", method: "POST", body: ["device": dev, "signals": sig])
         switch CallRoom.signalReply(code: r?.1, body: r.flatMap { ShareJSON.obj($0.0) }) {
         case .gone: remoteEnded(reason: "gone")
@@ -1380,25 +1380,25 @@ extension CallManager {
             if !x.isEmpty, sigRounds < CallRoom.retryMax {
                 sigRounds += 1; sigRetry.merge(x) { _, new in new }; horn?.trace("signal 400: \(x.count) erneut nach der Liste"); rosterPull()
             } else if !x.isEmpty { horn?.trace("signal 400: nicht erneut (Grenze)") }
-        case .rateLimited(let after): hornRateRetry(bodies.filter { sig[$0.key] != nil }, after: after, tried: rateTry)
+        case .rateLimited(let after): hornRateRetry(bodies.filter { sig[$0.key] != nil }, after: after, tried: rateTry, since: since)
         case .other: break
         }
     }
     /// 2437: 429 auf /signal - fkey/state nach kurzer Wartezeit (retry_after bzw. 1/2/4 s, 0,5-10 s, mit Streuung) erneut, hoechstens
     /// CallRoom.rateMax mal; andere Signalarten nicht (Angebote/Antworten verhandelt die Gegenseite neu)
-    private func hornRateRetry(_ sent: [String: String], after: Double?, tried: Int) {
+    private func hornRateRetry(_ sent: [String: String], after: Double?, tried: Int, since: Int) {
         let x = CallRoom.resendable(sent)
         guard !x.isEmpty else { return }
         guard let s = CallRoom.rateDelay(retryAfter: after, attempt: tried, jitter: Double.random(in: 0...1)) else {
             horn?.trace("signal 429: nicht erneut (Grenze)"); return
         }
-        let tok = rateQ.park(x)
+        let tok = rateQ.park(x, since: since), cid = id
         horn?.trace("signal 429: \(x.count) Ziele in \(Int(s * 1000)) ms erneut")
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(s * 1000)))
             guard let self, !Task.isCancelled else { return }
-            let b = self.rateQ.due(token: tok, live: Set(self.roster.legs.map(\.device)), here: self.myDevice ?? "", active: !self.ending && self.id != nil)
-            if !b.isEmpty { await self.hornSend(b, rateTry: tried + 1) }
+            let b = self.rateQ.due(token: tok, live: Set(self.roster.legs.map(\.device)), here: self.myDevice ?? "", active: !self.ending && self.id != nil && self.id == cid)
+            if !b.isEmpty { await self.hornSend(b, rateTry: tried + 1, rateSince: since) }
         }
     }
     func hornAck(to: String, n: Int, s: String, ok: Bool) {

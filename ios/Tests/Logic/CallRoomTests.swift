@@ -277,19 +277,32 @@ private func rateRetryTests() {
     check(CallRoom.rateMax == 3 && CallRoom.rateDelay(retryAfter: 1, attempt: 2, jitter: 0) != nil, "dritte Wiederholung erlaubt")
     check(CallRoom.rateDelay(retryAfter: 1, attempt: 3, jitter: 0) == nil && CallRoom.rateDelay(retryAfter: nil, attempt: 3, jitter: 0) == nil, "Obergrenze der Versuche")
     var q = CallRoom.RateQueue()
-    let t1 = q.park(["a": #"{"t":"fkey","n":1}"#, "b": #"{"t":"state"}"#])
-    let t2 = q.park(["a": #"{"t":"fkey","n":2}"#])
+    let k1 = ["a": #"{"t":"fkey","n":1}"#, "b": #"{"t":"state"}"#]
+    let t1 = q.park(k1, since: q.supersede(k1))
+    let k2 = ["a": #"{"t":"fkey","n":2}"#]
+    let t2 = q.park(k2, since: q.supersede(k2))
     let live: Set<String> = ["a", "b"]
     check(q.due(token: t1, live: live, here: "me", active: true) == ["b": #"{"t":"state"}"#], "neuer Schluessel ersetzt wartenden (alter nicht gesendet)")
     check(q.due(token: t2, live: live, here: "me", active: true) == ["a": #"{"t":"fkey","n":2}"#], "neuerer wird gesendet")
     check(q.due(token: t2, live: live, here: "me", active: true).isEmpty, "nur einmal")
-    let t3 = q.park(["a": "x", "b": "y"]); q.supersede(["a"])
+    let st = ["a": #"{"t":"state"}"#, "b": #"{"t":"state"}"#]
+    let t3 = q.park(st, since: q.supersede(st)); _ = q.supersede(["a": #"{"t":"state","mic":false}"#])
     check(Set(q.due(token: t3, live: live, here: "me", active: true).keys) == ["b"], "frische Sendung verdraengt wartenden")
-    let t4 = q.park(["a": "x", "gone": "y", "me": "z"])
+    let k3 = ["a": #"{"t":"fkey","n":3}"#]
+    let t3b = q.park(k3, since: q.supersede(k3))
+    _ = q.supersede(["a": #"{"t":"fkey-ack","n":1,"s":"x","ok":true}"#]); _ = q.supersede(["a": #"{"t":"state"}"#])
+    check(q.due(token: t3b, live: live, here: "me", active: true) == k3, "ack/state verdraengen wartenden Schluessel nicht")
+    let old = ["a": #"{"t":"fkey","n":1}"#, "b": #"{"t":"fkey","n":1}"#]
+    let s1 = q.supersede(old); _ = q.supersede(["a": #"{"t":"fkey","n":2}"#])
+    let t3c = q.park(old, since: s1)
+    check(Set(q.due(token: t3c, live: live, here: "me", active: true).keys) == ["b"], "spaete 429 ueberschreibt neueren Schluessel nicht")
+    let k4 = ["a": #"{"t":"fkey"}"#, "gone": #"{"t":"fkey"}"#, "me": #"{"t":"fkey"}"#]
+    let t4 = q.park(k4, since: q.supersede(k4))
     check(Set(q.due(token: t4, live: ["a", "me"], here: "me", active: true).keys) == ["a"], "gegangenes Ziel und eigenes Geraet fallen weg")
-    let t5 = q.park(["a": "x"])
+    let k5 = ["a": #"{"t":"fkey"}"#]
+    let t5 = q.park(k5, since: q.supersede(k5))
     check(q.due(token: t5, live: live, here: "me", active: false).isEmpty, "Anruf zu Ende: nichts senden")
-    let t6 = q.park(["a": "x"]); q.clear()
+    let t6 = q.park(k5, since: q.supersede(k5)); q.clear()
     check(q.due(token: t6, live: live, here: "me", active: true).isEmpty, "clear")
     check(CallRoom.resendable(["a": #"{"t":"fkey"}"#, "b": #"{"t":"offer"}"#, "c": #"{"t":"ice"}"#, "d": #"{"t":"state"}"#]).count == 2, "nur fkey/state wiederholbar")
 }

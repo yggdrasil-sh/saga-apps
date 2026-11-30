@@ -1902,7 +1902,7 @@ final class CallManager: NSObject, ObservableObject {
         invites = Invites.List(); invNote = nil; invTask?.cancel(); invTask = nil
         addCaps = CallAdd.Caps(); addOpen = false; addNote = nil; addAsk = nil; addBusy = nil; addFocusBack = false; callNote = nil; movedTo = 0
         roster.reset(); ho = CallRoom.Handover(); hoTask?.cancel(); hoTask = nil; joinRole = ""; title = ""
-        sigPull = CallRoom.Pull(); sigRetry = [:]; stateRetry = false; sigRounds = 0
+        sigPull = CallRoom.Pull(); sigRetry = [:]; stateRetry = false; sigRounds = 0; rateQ.clear()   // 2437: keine 429-Wiederholung in den naechsten Anruf
         diagTask?.cancel(); diagTask = nil; diag = nil                       // Diagnose je Anruf neu (Wiedereintritt nach Uebergabe)
         pend = [:]; admitting = []; badDevs = []; keysBy = [:]; speakerState = CallRoom.Speaker()
     }

@@ -80,40 +80,55 @@ object SignalBundle {
     }
 
     /**
-     * Wartende (wegen 429 zurueckgestellte) fkey/state je Zielgeraet. Ein neuerer Schluessel/Zustand fuer dasselbe Ziel
-     * ersetzt den wartenden (supersede/park); beim Ablauf kommt nur noch, was nicht ersetzt wurde, der Anruf noch laeuft
-     * und das Ziel noch in der Liste steht.
+     * Wartende (wegen 429 zurueckgestellte) fkey/state je Zielgeraet UND Art. Eine neuere Sendung derselben Art an
+     * dasselbe Ziel ersetzt die wartende (ein fkey-ack oder state verdraengt also kein wartendes fkey); beim Ablauf kommt
+     * nur, was nicht ersetzt wurde, der Anruf noch laeuft und das Ziel noch in der Liste steht. Marke [supersede] je
+     * frischer Sendung: eine spaeter fuer eine aeltere Sendung eintreffende 429 stellt nichts zurueck, was inzwischen
+     * frischer unterwegs ist (sonst ueberschriebe der alte Schluessel den neueren).
      */
     class RateQueue {
         private class E(val body: String, val token: Long)
 
-        private val m = HashMap<String, E>()
+        private val m = HashMap<Pair<String, String>, E>()
+        /** letzte frische Sendung je (Ziel, Art) */
+        private val last = HashMap<Pair<String, String>, Long>()
         private var n = 0L
 
-        /** Buendel zurueckstellen (ersetzt je Ziel einen wartenden); Rueckgabe = Marke fuer [due] */
+        private fun keys(bodies: Map<String, String>): List<Pair<Pair<String, String>, String>> =
+            bodies.mapNotNull { (d, b) -> type(b)?.takeIf { it == "fkey" || it == "state" }?.let { (d to it) to b } }
+
+        /** Buendel einer Sendung mit Marke since zurueckstellen (ersetzt je Ziel/Art einen wartenden); Rueckgabe = Marke fuer [due] */
         @Synchronized
-        fun park(bodies: Map<String, String>): Long {
+        fun park(bodies: Map<String, String>, since: Long): Long {
             val t = ++n
-            for ((d, b) in bodies) m[d] = E(b, t)
+            for ((k, b) in keys(bodies)) if ((last[k] ?: 0L) <= since) m[k] = E(b, t)
             return t
         }
 
-        /** Eine frische Sendung an diese Ziele: wartende aeltere verfallen */
+        /** Frische Sendung an diese Ziele: wartende aeltere derselben Art verfallen; Rueckgabe = Marke der Sendung */
         @Synchronized
-        fun supersede(devs: Collection<String>) {
-            for (d in devs) m.remove(d)
+        fun supersede(bodies: Map<String, String>): Long {
+            val t = ++n
+            for ((k, _) in keys(bodies)) {
+                m.remove(k)
+                last[k] = t
+            }
+            return t
         }
 
         /** Nach der Wartezeit: noch gueltige Eintraege dieser Marke (werden entnommen); leer, wenn der Anruf nicht mehr laeuft */
         @Synchronized
         fun due(token: Long, live: Set<String>, here: String, active: Boolean): Map<String, String> {
             val mine = m.filterValues { it.token == token }
-            for (d in mine.keys) m.remove(d)
+            for (k in mine.keys) m.remove(k)
             if (!active) return emptyMap()
-            return mine.filterKeys { it in live && it != here }.mapValues { it.value.body }
+            return mine.filterKeys { it.first in live && it.first != here }.entries.associate { it.key.first to it.value.body }
         }
 
         @Synchronized
-        fun clear() = m.clear()
+        fun clear() {
+            m.clear()
+            last.clear()
+        }
     }
 }

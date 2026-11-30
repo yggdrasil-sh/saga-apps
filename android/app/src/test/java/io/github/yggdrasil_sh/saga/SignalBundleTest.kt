@@ -72,8 +72,10 @@ class SignalBundleTest {
     @Test
     fun neuererSchluesselErsetztWartenden() {
         val q = SignalBundle.RateQueue()
-        val t1 = q.park(mapOf("a" to """{"t":"fkey","n":1}""", "b" to """{"t":"state"}"""))
-        val t2 = q.park(mapOf("a" to """{"t":"fkey","n":2}"""))                      // neuer Schluessel fuer a
+        val s1 = q.supersede(mapOf("a" to """{"t":"fkey","n":1}""", "b" to """{"t":"state"}"""))
+        val t1 = q.park(mapOf("a" to """{"t":"fkey","n":1}""", "b" to """{"t":"state"}"""), s1)
+        val s2 = q.supersede(mapOf("a" to """{"t":"fkey","n":2}"""))                 // neuer Schluessel fuer a
+        val t2 = q.park(mapOf("a" to """{"t":"fkey","n":2}"""), s2)
         val live = setOf("a", "b")
         assertEquals(mapOf("b" to """{"t":"state"}"""), q.due(t1, live, "me", true))  // der alte fkey fuer a wird nicht gesendet
         assertEquals(mapOf("a" to """{"t":"fkey","n":2}"""), q.due(t2, live, "me", true))
@@ -83,19 +85,42 @@ class SignalBundleTest {
     @Test
     fun frischeSendungVerdraengtWartenden() {
         val q = SignalBundle.RateQueue()
-        val t = q.park(mapOf("a" to """{"t":"state"}""", "b" to """{"t":"state"}"""))
-        q.supersede(listOf("a"))
+        val b = mapOf("a" to """{"t":"state"}""", "b" to """{"t":"state"}""")
+        val t = q.park(b, q.supersede(b))
+        q.supersede(mapOf("a" to """{"t":"state","mic":false}"""))
         assertEquals(setOf("b"), q.due(t, setOf("a", "b"), "me", true).keys)
+    }
+
+    @Test
+    fun andereArtVerdraengtSchluesselNicht() {
+        val q = SignalBundle.RateQueue()
+        val k = mapOf("a" to """{"t":"fkey","n":3}""")
+        val t = q.park(k, q.supersede(k))
+        q.supersede(mapOf("a" to """{"t":"fkey-ack","n":1,"s":"x","ok":true}"""))      // ack/state an a: der fkey wartet weiter
+        q.supersede(mapOf("a" to """{"t":"state"}"""))
+        assertEquals(k, q.due(t, setOf("a"), "me", true))
+    }
+
+    @Test
+    fun spaete429UeberschreibtNeuerenNicht() {
+        val q = SignalBundle.RateQueue()
+        val old = mapOf("a" to """{"t":"fkey","n":1}""", "b" to """{"t":"fkey","n":1}""")
+        val s1 = q.supersede(old)                                                    // Sendung 1 unterwegs
+        q.supersede(mapOf("a" to """{"t":"fkey","n":2}"""))                          // Sendung 2 an a, kommt an
+        val t = q.park(old, s1)                                                      // erst jetzt 429 fuer Sendung 1
+        assertEquals(setOf("b"), q.due(t, setOf("a", "b"), "me", true).keys)        // a bekommt n=1 nicht nachgeschickt
     }
 
     @Test
     fun abbruchBeiAnrufendeUndGegangenemZiel() {
         val q = SignalBundle.RateQueue()
-        val t = q.park(mapOf("a" to """{"t":"fkey"}""", "gone" to """{"t":"fkey"}""", "me" to """{"t":"fkey"}"""))
+        val x = mapOf("a" to """{"t":"fkey"}""", "gone" to """{"t":"fkey"}""", "me" to """{"t":"fkey"}""")
+        val t = q.park(x, q.supersede(x))
         assertEquals(setOf("a"), q.due(t, setOf("a", "me"), "me", true).keys)        // gegangen/selbst fallen weg
-        val t2 = q.park(mapOf("a" to """{"t":"fkey"}"""))
+        val y = mapOf("a" to """{"t":"fkey"}""")
+        val t2 = q.park(y, q.supersede(y))
         assertTrue(q.due(t2, setOf("a"), "me", false).isEmpty())                      // Anruf zu Ende
-        val t3 = q.park(mapOf("a" to """{"t":"fkey"}"""))
+        val t3 = q.park(y, q.supersede(y))
         q.clear()
         assertTrue(q.due(t3, setOf("a"), "me", true).isEmpty())
     }
