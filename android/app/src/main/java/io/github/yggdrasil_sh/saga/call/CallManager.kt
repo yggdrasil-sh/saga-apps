@@ -302,6 +302,8 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         val pend = HashMap<String, ArrayList<CallSignalDto>>()
         val incoming = HashSet<String>()
         val bad = HashSet<String>()
+        /** 2433: geoeffnete Mesh-Signale (ice/state) eines Geraets, die auf sein Angebot warten (hoechstens [CallRoom.PRE_MAX]) */
+        val pre = HashMap<String, List<JsonObject>>()
         /** 2.5 (TT 65): warum zu einem Geraet der Liste keine Verbindung zustande kam (z. B. Sicherheitsnummer) */
         var problem: UiText? = null
         /** TT 63: Ende mit Grund bleibt stehen, bis es geschlossen wird (Beitritt gescheitert) */
@@ -382,7 +384,6 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         /** Gegenueber dieser Verbindung meldet Mikrofon an */
         var rMic = true
         /** Vorgemerkte Signale werden gerade abgearbeitet (neue so lange anhaengen - Reihenfolge) */
-        var draining = false
         /** DTLS-Zertifikat dieser Verbindung geprueft */
         var verified = false
 
@@ -1800,7 +1801,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         if (l == null && r.rs.kind == CallRoom.KIND_DM && r.caller && r.pc != null && r.peerDevice == null && !r.established) l = r
         if (l == null && !multi(r)) l = r                  // 2.3: die einzige Verbindung (wie bisher)
         if (l == null && s.fromDevice in r.rs.bad) return
-        if (l != null && !l.draining) {
+        if (l != null) {
             val x = l
             scope.launch {
                 val b = openSig(x, s)
@@ -1823,23 +1824,33 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
 
     /**
      * Signal eines Geraets ohne Verbindung: gehoert es zum Anruf (Liste des Servers) und zur Person (signierte
-     * Geraeteliste, TOFU)? Dann Verbindung ohne Klingeln anlegen; sonst ablehnen ("Unbekanntes Geraet … abgelehnt").
+     * Geraeteliste, TOFU)? Dann oeffnen. 2.6 (Bugs-DB 2433): eine Verbindung im Raum legt erst ein Angebot an - vorher
+     * eingegangene ice/state warten in `rs.pre`, dtmf/svc-join und Unbekanntes verfallen still (wie in handle()).
+     * Das Angebot beantwortet handle() -> acceptOffer(). Ablehnen: "Unbekanntes Geraet ... abgelehnt".
      */
     private fun incoming(r: Call, dev: String) {
         val rs = r.rs
         if (dev in rs.incoming || dev in rs.bad || !r.ready || r.done) return
         rs.incoming.add(dev)
+        var took = false
         scope.launch {
             try {
                 if (rs.roster.of(dev) == null) fetchRoster(r)
                 val x = rs.roster.of(dev)
-                if (x == null || !live(r) || linkOf(r, dev) != null) {
+                if (x == null || !live(r)) {
                     if (x == null) rs.pend.remove(dev)
                     return@launch
                 }
-                val l = newLink(r, dev, x, caller = false)
-                l.draining = true
-                rs.links[dev] = l
+                val have = linkOf(r, dev)
+                if (have != null) {                              // inzwischen verbunden (eigenes Angebot, frueherer Lauf)
+                    took = true
+                    for (s in rs.pend.remove(dev).orEmpty()) {
+                        val b = openSig(have, s)
+                        if (live(have)) handle(have, b)
+                    }
+                    return@launch
+                }
+                val l = newLink(r, dev, x, caller = false)       // 2433: noch NICHT in rs.links
                 var why: UiText? = null
                 try {
                     peerKeys(l)
@@ -1856,6 +1867,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
                 if (why != null) {
                     rs.bad.add(dev)
                     rs.pend.remove(dev)
+                    rs.pre.remove(dev)
                     rs.problem = why
                     log("incoming $dev abgelehnt: $why")
                     dropLink(l, why)
@@ -1864,23 +1876,33 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
                 if (l.peerDevs[dev] == null) {                 // Geister-Geraet: nicht in der signierten Liste der Person
                     rs.bad.add(dev)
                     rs.pend.remove(dev)
+                    rs.pre.remove(dev)
                     dropLink(l, UiText.Res(R.string.room_unknown_device, x.name.ifEmpty { x.who }))
                     return@launch
                 }
-                while (live(l)) {
-                    val list = rs.pend.remove(dev) ?: break
-                    for (s in list) {
-                        val b = openSig(l, s)
-                        if (live(l)) handle(l, b)
+                took = true
+                val opened = rs.pend.remove(dev).orEmpty().map { openSig(l, it) }
+                if (!live(r) || r.done) return@launch
+                when (val st = CallRoom.preStep(rs.pre[dev].orEmpty(), opened)) {
+                    is CallRoom.PreStep.Fail -> {
+                        rs.pre.remove(dev)
+                        securityFail(l)                         // nicht pruefbar: wie bisher, aber ohne Verbindung im Raum
+                    }
+                    is CallRoom.PreStep.Wait -> if (st.keep.isEmpty()) rs.pre.remove(dev) else rs.pre[dev] = st.keep
+                    is CallRoom.PreStep.Link -> {
+                        rs.pre.remove(dev)
+                        val to = linkOf(r, dev) ?: l.also { rs.links[dev] = it }
+                        for (b in st.all) if (live(to)) handle(to, b)
                     }
                 }
-                l.draining = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("incoming $dev: ${e.message}")
             } finally {
                 rs.incoming.remove(dev)
+                // waehrend des Laufs eingegangen (noch ohne Verbindung): jetzt mit pruefen
+                if (took && !rs.pend[dev].isNullOrEmpty() && live(r)) incoming(r, dev)
             }
         }
     }

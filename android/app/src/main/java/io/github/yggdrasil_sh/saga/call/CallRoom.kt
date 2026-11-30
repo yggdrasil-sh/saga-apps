@@ -216,6 +216,34 @@ object CallRoom {
     fun limit(media: String, server: Int?, horn: Boolean, cfgHorn: Int? = null): Int =
         if (horn) (server?.takeIf { it > 0 } ?: cfgHorn?.takeIf { it > 0 })?.coerceAtLeast(2) ?: limit(media, null) else limit(media, server)
 
+    /** 2433: so viele ice/state eines Geraets warten hoechstens auf sein Angebot */
+    const val PRE_MAX = 80
+
+    /** Ergebnis der Pruefung von Signalen eines Geraets ohne Verbindung */
+    sealed interface PreStep {
+        /** mindestens ein Signal nicht pruefbar (Sicherheitspruefung fehlgeschlagen) - keine Verbindung anlegen */
+        data object Fail : PreStep
+        /** noch kein Angebot: nur ice/state warten ([keep], hoechstens [PRE_MAX]); alles andere verfaellt */
+        data class Wait(val keep: List<JsonObject>) : PreStep
+        /** Angebot da: Verbindung anlegen und [all] der Reihe nach verarbeiten */
+        data class Link(val all: List<JsonObject>) : PreStep
+    }
+
+    /**
+     * 2433 (analog Web 3b54e1f0): Signale eines Geraets ohne Verbindung erst pruefen, dann entscheiden. [early] = schon
+     * wartende (ice/state), [opened] = frisch geoeffnete (null = nicht pruefbar). Nur ein Angebot legt eine Verbindung an;
+     * dtmf, svc-join und Unbekanntes verfallen.
+     */
+    fun preStep(early: List<JsonObject>, opened: List<JsonObject?>): PreStep {
+        if (opened.any { it == null }) return PreStep.Fail
+        val known = opened.filterNotNull().filter {
+            CallV3.kind((it["t"] as? JsonPrimitive)?.contentOrNull).let { k -> k == CallV3.Kind.OFFER || k == CallV3.Kind.ICE || k == CallV3.Kind.STATE }
+        }
+        val all = early + known
+        if (all.none { CallV3.kind((it["t"] as? JsonPrimitive)?.contentOrNull) == CallV3.Kind.OFFER }) return PreStep.Wait(all.takeLast(PRE_MAX))
+        return PreStep.Link(all)
+    }
+
     /**
      * 2.5 P10: Hinweis `horn_mesh` (Teilnehmerliste, Antwort auf join): Gruppenanruf ueber Servergrenzen bleibt im Mesh,
      * weil ein Server keinen Knoten nutzen kann. Text vom Server (Sprache der Anfrage); leer = kein Hinweis.
