@@ -19,6 +19,12 @@ def is_fx(p):
     return isinstance(p, dict) and p.get("type") in FX
 
 
+def has_rowdep(props):
+    """Ticket 2750: Gibt es eine Formel/ein Rollup, dessen Wert von anderen Zeilen abhaengt (Schema rowdep: true)?
+    Dann aendern sich nach einer Bearbeitung auch Werte anderer Zeilen - Ansicht neu laden."""
+    return any(is_fx(p) and p.get("rowdep") is True for p in props or [])
+
+
 def eff_type(p):
     """Typ fuer Anzeige/Filter/Sortierung: Formel/Rollup verhalten sich wie ihr rtype (list wie Mehrfachauswahl-Text)"""
     t = (p or {}).get("type")

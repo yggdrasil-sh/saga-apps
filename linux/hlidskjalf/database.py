@@ -381,6 +381,8 @@ class DBModel(GObject.Object):
                 if ppl:
                     self.people = dv.merge_people(self.people, ppl)
                 self.emit("changed")
+            if dv.has_rowdep(self.props):                      # 2750: Werte anderer Zeilen koennen sich geaendert haben
+                self.load()
             store.emit("row-changed", int(row_id))
         # Warteschlange je Eintrag: schnelles An/Aus kommt in der richtigen Reihenfolge an
         store.run("PATCH", f"api/notes/{row_id}", {"props": {pid: value}}, data_changed=False, key=("note", row_id),
@@ -403,6 +405,8 @@ class DBModel(GObject.Object):
 
         def done(ans):
             store.drop_cache(f"api/notes/{row_id}")
+            if dv.has_rowdep(self.props):                      # 2750
+                self.load()
             store.emit("row-changed", int(row_id))
         store.run("PATCH", f"api/notes/{row_id}", {"props": props}, data_changed=False, key=("note", row_id),
                   done=done, error=lambda e: (store.emit("error", str(e)), self.load()))
