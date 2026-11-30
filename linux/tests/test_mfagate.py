@@ -62,7 +62,7 @@ def test_request_sets_state_and_never_repeats(srv):
     n0 = len(srv.log)
     with pytest.raises(APIError) as ei:
         client.request("GET", "api/notes")
-    assert ei.value.code == MFA and client.gate.pending and client.gate.url == SERVER + "/security"
+    assert ei.value.code == MFA and client.gate.pending and client.gate.url == SERVER + "/security?user=test"
     assert len(srv.log) == n0 + 1                                # genau eine Anfrage, keine Wiederholung
     for _i in range(3):
         with pytest.raises(APIError):
@@ -90,6 +90,7 @@ def test_401_then_resume_403_no_login_no_delete(srv):
     from hlidskjalf.api import MFA, APIError, client
     _login(srv)
     asked = []
+    old_cb = client.on_need_login
     client.on_need_login = lambda: asked.append(1)
     srv.sessions[SERVER] = "anderes-cookie"                      # Cookie passt nicht mehr -> 401
     real = srv.handle
@@ -104,7 +105,7 @@ def test_401_then_resume_403_no_login_no_delete(srv):
             client.request("GET", "api/notes")
     finally:
         srv.handle = real
-        client.on_need_login = None
+        client.on_need_login = old_cb
     assert ei.value.code == MFA and not asked
     assert config.get_device_token(SERVER) == "hkd_mfa"
 
@@ -133,6 +134,8 @@ def test_store_signals_and_recheck(srv):
     from hlidskjalf.api import APIError, client
     from hlidskjalf.store import store
     _login(srv)
+    from gi.repository import GLib
+    client.on_mfa_setup = lambda: GLib.idle_add(store._mfa_setup)     # test_delta legt einen zweiten Store an (nimmt den Rueckruf)
     seen = []
     h1 = store.connect("mfa-setup", lambda *_: seen.append("setup"))
     h2 = store.connect("mfa-cleared", lambda *_: seen.append("cleared"))
