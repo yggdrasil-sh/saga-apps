@@ -14,6 +14,7 @@ func callRoomTests() {
     roomBarTests()
     roomGroupTests()
     roomBodyTests()
+    rateRetryTests()
 }
 
 private func leg(_ who: String, _ dev: String, role: String = "member", name: String? = nil, devName: String = "", caps: [String] = ["reneg", "want", "bye", "screen2", "multi"]) -> [String: Any] {
@@ -257,4 +258,38 @@ private func roomBodyTests() {
     check(CallV3.meta(#"{"t":"bye","reason":"weg"}"#).reason == nil, "unbekannter Grund faellt weg")
     let o = CallV3.offerBody(sdp: "v=0", media: "video", pc: "5cbb:a130", n: 1, caps: ["reneg", "want", "bye", "screen2", "multi"])
     check(CallV3.meta(o).caps?.contains("multi") == true && CallV3.meta(o).n == 1, "Angebot beim Beitreten: n 1, caps mit multi")
+}
+
+// 2437: 429 auf /signal
+private func rateRetryTests() {
+    check(CallRoom.signalReply(code: 429, body: ["error": "Zu viele Signale"]) == .rateLimited(after: nil), "429 ohne retry_after")
+    check(CallRoom.signalReply(code: 429, body: ["retry_after": 3]) == .rateLimited(after: 3), "429 mit retry_after")
+    check(CallRoom.signalReply(code: 429, body: nil) == .rateLimited(after: nil), "429 ohne Body")
+    check(CallRoom.signalReply(code: 500, body: nil) == .other, "500 bleibt other")
+    check(CallRoom.retryAfter(["retry_after": 1.5]) == 1.5 && CallRoom.retryAfter(["retry_after": "abc"]) == nil
+          && CallRoom.retryAfter(["retry_after": 0]) == nil && CallRoom.retryAfter(["retry_after": true]) == nil && CallRoom.retryAfter(nil) == nil, "retry_after lesen")
+    check(CallRoom.rateDelay(retryAfter: 2, attempt: 0, jitter: 0) == 2, "Wartezeit aus retry_after")
+    check(CallRoom.rateDelay(retryAfter: 0.1, attempt: 0, jitter: 0) == 0.5, "Untergrenze 0,5 s")
+    check(CallRoom.rateDelay(retryAfter: 60, attempt: 0, jitter: 0) == 10, "Obergrenze 10 s")
+    check(CallRoom.rateDelay(retryAfter: nil, attempt: 0, jitter: 0) == 1 && CallRoom.rateDelay(retryAfter: nil, attempt: 1, jitter: 0) == 2
+          && CallRoom.rateDelay(retryAfter: nil, attempt: 2, jitter: 0) == 4, "ohne retry_after: 1/2/4 s")
+    check(CallRoom.rateDelay(retryAfter: 2, attempt: 0, jitter: 1) == 2.5 && CallRoom.rateDelay(retryAfter: 2, attempt: 0, jitter: -5) == 2, "Streuung bis +25 %")
+    check(CallRoom.rateMax == 3 && CallRoom.rateDelay(retryAfter: 1, attempt: 2, jitter: 0) != nil, "dritte Wiederholung erlaubt")
+    check(CallRoom.rateDelay(retryAfter: 1, attempt: 3, jitter: 0) == nil && CallRoom.rateDelay(retryAfter: nil, attempt: 3, jitter: 0) == nil, "Obergrenze der Versuche")
+    var q = CallRoom.RateQueue()
+    let t1 = q.park(["a": #"{"t":"fkey","n":1}"#, "b": #"{"t":"state"}"#])
+    let t2 = q.park(["a": #"{"t":"fkey","n":2}"#])
+    let live: Set<String> = ["a", "b"]
+    check(q.due(token: t1, live: live, here: "me", active: true) == ["b": #"{"t":"state"}"#], "neuer Schluessel ersetzt wartenden (alter nicht gesendet)")
+    check(q.due(token: t2, live: live, here: "me", active: true) == ["a": #"{"t":"fkey","n":2}"#], "neuerer wird gesendet")
+    check(q.due(token: t2, live: live, here: "me", active: true).isEmpty, "nur einmal")
+    let t3 = q.park(["a": "x", "b": "y"]); q.supersede(["a"])
+    check(Set(q.due(token: t3, live: live, here: "me", active: true).keys) == ["b"], "frische Sendung verdraengt wartenden")
+    let t4 = q.park(["a": "x", "gone": "y", "me": "z"])
+    check(Set(q.due(token: t4, live: ["a", "me"], here: "me", active: true).keys) == ["a"], "gegangenes Ziel und eigenes Geraet fallen weg")
+    let t5 = q.park(["a": "x"])
+    check(q.due(token: t5, live: live, here: "me", active: false).isEmpty, "Anruf zu Ende: nichts senden")
+    let t6 = q.park(["a": "x"]); q.clear()
+    check(q.due(token: t6, live: live, here: "me", active: true).isEmpty, "clear")
+    check(CallRoom.resendable(["a": #"{"t":"fkey"}"#, "b": #"{"t":"offer"}"#, "c": #"{"t":"ice"}"#, "d": #"{"t":"state"}"#]).count == 2, "nur fkey/state wiederholbar")
 }

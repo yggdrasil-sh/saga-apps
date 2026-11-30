@@ -496,7 +496,7 @@ enum CallRoom {
 // einzeln ({ok, n, dropped}) - dann Teilnehmerliste neu holen (hoechstens alle 2 s); aeltere lehnen das ganze Buendel mit
 // 400 ab - fkey/state dann nach der naechsten Liste an die verbliebenen Ziele erneut senden (APP-API "Uebergabe")
 extension CallRoom {
-    enum SignalReply: Equatable { case ok(dropped: [String]), rejected, gone, other }
+    enum SignalReply: Equatable { case ok(dropped: [String]), rejected, gone, rateLimited(after: Double?), other }
     /// Nachsende-Runden nach 400 je Aenderung der Liste (lehnt der Server ein Ziel der Liste dauerhaft ab: Abbruch)
     static let retryMax = 3
     static func signalReply(code: Int?, body: [String: Any]?) -> SignalReply {
@@ -504,6 +504,7 @@ extension CallRoom {
         if (200..<300).contains(code) { return .ok(dropped: (body?["dropped"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }) }
         if code == 400 { return .rejected }
         if code == 409 { return .gone }
+        if code == 429 { return .rateLimited(after: retryAfter(body)) }
         return .other
     }
     /// Art eines Signal-Klartexts ("t"); nil = kein JSON
@@ -527,5 +528,47 @@ extension CallRoom {
             if let l = last, now - l < every { return false }
             last = now; return true
         }
+    }
+}
+
+// 2437: 429 (Ratenbegrenzung) auf /signal - fkey/state spaeter erneut senden, statt still zu verlieren (wie Android SignalBundle)
+extension CallRoom {
+    /// Wiederholungen nach 429 je Sendung (danach aufgeben: der Schluessel kommt ueber Nachforderung/Rekey)
+    static let rateMax = 3
+    static let rateMinS = 0.5, rateMaxS = 10.0
+    /// retry_after (Sekunden) aus dem 429-Body; nil = fehlt/ungueltig (/signal liefert es derzeit nicht, /horn schon)
+    static func retryAfter(_ body: [String: Any]?) -> Double? {
+        guard let n = body?["retry_after"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let v = n.doubleValue
+        return v.isFinite && v > 0 ? v : nil
+    }
+    /// Wartezeit (s) vor der naechsten Wiederholung; nil = keine mehr. attempt = bisherige Wiederholungen (0 = erste).
+    /// Mit retry_after: dieser Wert, sonst 1/2/4 s; begrenzt auf 0,5 ... 10 s, dazu bis 25 % Streuung (jitter 0...1).
+    static func rateDelay(retryAfter: Double?, attempt: Int, jitter: Double) -> Double? {
+        guard attempt >= 0, attempt < rateMax else { return nil }
+        let base = min(max(retryAfter ?? Double(1 << attempt), rateMinS), rateMaxS)
+        return base * (1 + 0.25 * min(max(jitter, 0), 1))
+    }
+    /// Wartende (wegen 429 zurueckgestellte) fkey/state je Zielgeraet. Ein neuerer Schluessel/Zustand fuer dasselbe Ziel
+    /// ersetzt den wartenden; beim Ablauf kommt nur, was nicht ersetzt wurde, der Anruf noch laeuft und das Ziel noch in der Liste steht.
+    struct RateQueue {
+        private var m: [String: (body: String, token: Int)] = [:]
+        private var n = 0
+        /// Buendel zurueckstellen (ersetzt je Ziel einen wartenden); Rueckgabe = Marke fuer due
+        mutating func park(_ bodies: [String: String]) -> Int {
+            n += 1
+            for (d, b) in bodies { m[d] = (b, n) }
+            return n
+        }
+        /// Eine frische Sendung an diese Ziele: wartende aeltere verfallen
+        mutating func supersede(_ devs: some Sequence<String>) { for d in devs { m[d] = nil } }
+        /// Nach der Wartezeit: noch gueltige Eintraege dieser Marke (werden entnommen); leer, wenn der Anruf nicht mehr laeuft
+        mutating func due(token: Int, live: Set<String>, here: String, active: Bool) -> [String: String] {
+            let mine = m.filter { $0.value.token == token }
+            for d in mine.keys { m[d] = nil }
+            guard active else { return [:] }
+            return mine.filter { live.contains($0.key) && $0.key != here }.mapValues(\.body)
+        }
+        mutating func clear() { m = [:] }
     }
 }

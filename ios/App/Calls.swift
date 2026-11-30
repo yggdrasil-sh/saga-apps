@@ -240,6 +240,8 @@ final class CallManager: NSObject, ObservableObject {
     /// Knoten fkey/state je Geraet, Mesh nur der eigene Zustand
     var sigPull = CallRoom.Pull()
     var sigRetry: [String: String] = [:]
+    /// 2437: wegen 429 zurueckgestellte fkey/state
+    var rateQ = CallRoom.RateQueue()
     var stateRetry = false
     /// Nachsende-Runden nach 400 seit der letzten Aenderung der Liste (hoechstens CallRoom.retryMax, sonst Schleife alle 2 s,
     /// wenn der Server ein Ziel der Liste dauerhaft ablehnt)
@@ -455,7 +457,7 @@ final class CallManager: NSObject, ObservableObject {
             if roomMode, sigRounds < CallRoom.retryMax, L.targets.contains(where: { CallRoom.signalType(make($0)) == "state" }) {
                 sigRounds += 1; stateRetry = true; rosterPull()
             }
-        case .other: break
+        case .rateLimited, .other: break                                // 429: nur im Knoten-Anruf (hornSend) wiederholt
         }
     }
     /// 2.5 (9.11.): Teilnehmerliste neu holen (GET /api/calls/{id}), hoechstens alle 2 s
