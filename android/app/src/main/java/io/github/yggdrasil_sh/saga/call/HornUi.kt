@@ -1,6 +1,5 @@
 package io.github.yggdrasil_sh.saga.call
 
-import io.github.yggdrasil_sh.saga.ui.theme.SagaOutlinedButton
 import io.github.yggdrasil_sh.saga.ui.theme.SagaTextButton
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -30,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -429,27 +429,29 @@ fun HornPeopleList(
                         stringResource(R.string.horn_host).takeIf { p.host },
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (sure == p.dev) Text(stringResource(R.string.horn_remove_sure), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
                     if (p.unverified) Text(stringResource(R.string.horn_unverified), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 }
                 if (!p.mic) Icon(painterResource(SagaIcons.micOff), stringResource(R.string.room_muted), Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (p.moderate) {
+                    // 2419: Symbol-Knoepfe (wie die uebrigen Anrufleisten) - Textknoepfe ("Stummschalten"/"Entfernen") druecken
+                    // die Namensspalte auf Handybreite auf null. Beschriftung bleibt als Inhaltsbeschreibung (TalkBack).
                     val muteCd = stringResource(R.string.horn_mute_cd, p.name)
                     val rmCd = stringResource(R.string.horn_remove_cd, p.name)
-                    if (p.mic) SagaTextButton(onClick = { onMute(p.dev) }, modifier = Modifier.semantics { contentDescription = muteCd }) {
-                        Text(stringResource(R.string.horn_mute))
+                    if (p.mic) IconButton(onClick = { onMute(p.dev) }, modifier = Modifier.semantics { contentDescription = muteCd }) {
+                        Icon(painterResource(SagaIcons.micOff), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                     val isSure = sure == p.dev
-                    SagaOutlinedButton(modifier = Modifier.semantics { contentDescription = if (isSure) rmCd + "?" else rmCd }, onClick = {
+                    IconButton(modifier = Modifier.semantics { contentDescription = if (isSure) rmCd + "?" else rmCd }, onClick = {
                         if (isSure) {
                             sure = null
                             onRemove(p.dev)
                         } else sure = p.dev
                     }) {
-                        Text(
-                            stringResource(if (isSure) R.string.horn_remove_sure else R.string.horn_remove),
-                            color = if (isSure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(painterResource(SagaIcons.x), null, Modifier.size(22.dp),
+                            tint = if (isSure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                     }
                 }
             }
