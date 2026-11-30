@@ -39,6 +39,8 @@ class AuthSession(
     private val clearLocal: suspend (oldServer: String) -> Unit,
     /** Pruefer R5: offene Antworten aus Mitteilungen des alten Kontos abbrechen (WorkManager-Auftraege) */
     private val cancelReplies: () -> Unit = {},
+    /** 2768: weitere lokale Eintraege (Push-Einstellungen) von "<server>|<alt>" auf "<server>|<neu>" umschluesseln */
+    private val rekeyExtra: (oldScope: String, newScope: String) -> Unit = { _, _ -> },
 ) {
     /** Angemeldet = Geraete-Schluessel fuer den eingestellten Server vorhanden */
     val signedIn: Boolean get() = secure.deviceTokenFor(settings.server.value) != null
@@ -74,9 +76,23 @@ class AuthSession(
         // A10: erneut mit demselben Konto am selben Server gekoppelt -> Chat-Schluessel behalten (kein Abmelden)
         val newKey = if (user != null) AccountKey.uid(user) else AccountKey.name(r.name.orEmpty())
         // Review: nur sicher anderes Konto loescht (Kennung kurz unbekannt -> name:, alte Kennung legacy:/name: -> behalten)
-        val same = SignOutChat.keepOnRepair(secure.tokenServer.orEmpty(), settings.accountKey.value, server, newKey)
+        val oldServer = secure.tokenServer.orEmpty()
+        val oldKey = settings.accountKey.value
+        val oldName = settings.account.value
+        val same = SignOutChat.keepOnRepair(oldServer, oldKey, server, newKey)
+        // 2768: gleiches Konto, aber andere Kennung (legacy:/name:/leer -> uid:): Chat-Stand und Push-Abo mitnehmen
+        val rekey = same && SignOutChat.rekeyOnRepair(oldKey, oldName, newKey, r.name.orEmpty())
         signOutLocal(forgetRemote = true, keepChat = same)
-        withContext(io) { secure.setCredentials(server, token, r.appKey?.takeIf { it.startsWith("hk_") }) }
+        withContext(io) {
+            secure.setCredentials(server, token, r.appKey?.takeIf { it.startsWith("hk_") })
+            if (rekey) {
+                try {
+                    secure.rekeyScope("$server|$oldKey", "$server|$newKey")
+                    rekeyExtra("$server|$oldKey", "$server|$newKey")
+                } catch (_: Exception) {                // Umschluesseln darf die Anmeldung nicht kippen; alte Eintraege bleiben
+                }
+            }
+        }
         settings.setServer(server)
         settings.setAccount(r.name.orEmpty())
         settings.setAccountKey(newKey)
@@ -133,4 +149,25 @@ object SignOutChat {
      */
     fun keepOnRepair(oldServer: String, oldKey: String, newServer: String, newKey: String): Boolean =
         oldServer.isNotEmpty() && oldServer == newServer && !AccountKey.switched(oldKey, newKey)
+
+    /**
+     * 2768: beim erneuten Koppeln desselben Kontos die Kennung wechseln und den Chat-Stand mitnehmen? Nur wenn die
+     * alte Kennung nicht stabil ist (leer/legacy:/name:) und der Kontoname gleich geblieben ist - ein anderes Konto
+     * mit anderem Namen bekommt fremde Eintraege nie. (uid: -> andere uid: ist ein Kontowechsel, uid: -> name: braucht
+     * kein Umziehen: die Eintraege liegen schon unter der stabilen Kennung.)
+     */
+    fun rekeyOnRepair(oldKey: String, oldName: String, newKey: String, newName: String): Boolean =
+        !AccountKey.isStable(oldKey) && oldKey != newKey && newKey.isNotEmpty() &&
+            oldName.isNotBlank() && oldName == newName
+
+    /**
+     * 2768: Rueckholung fuer schon Betroffene: Namen, unter denen Chat-Stand eines frueheren legacy:/name:-Schluessels
+     * dieses Kontos liegen kann. Nur der eindeutige Fall: Benutzername (uid:<name>) bzw. gemeldeter Kontoname.
+     */
+    fun recoveryScopes(server: String, accountKey: String, accountName: String): List<String> {
+        if (server.isEmpty() || !AccountKey.isStable(accountKey)) return emptyList()
+        val user = accountKey.removePrefix("uid:")
+        val names = listOf(user, accountName).filter { it.isNotBlank() }.distinct()
+        return names.flatMap { listOf("$server|${AccountKey.legacy(it)}", "$server|${AccountKey.name(it)}") }
+    }
 }

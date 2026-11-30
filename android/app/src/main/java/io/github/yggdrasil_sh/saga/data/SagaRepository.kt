@@ -201,6 +201,9 @@ class SagaRepository(
     val auth = AuthSession(
         settings, secure, authApi, deviceName, BuildConfig.DEBUG, clearLocal = { clearLocalData() },
         cancelReplies = { appContext?.let { io.github.yggdrasil_sh.saga.push.NotifyReplyWorker.cancelAll(it) } },
+        rekeyExtra = { old, new ->
+            appContext?.getSharedPreferences("saga_ui", android.content.Context.MODE_PRIVATE)?.let { AccountRekey.rekeyPrefs(it, old, new) }
+        },
     )
 
     /** 2.6: Lebensdauer der App (Arbeit, die das Verlassen eines Bildschirms ueberdauert) */
@@ -275,6 +278,7 @@ class SagaRepository(
                 rekeyLocal(settings.server.value, "", legacy)        // 2560: Push-Abo/Chat-Stand unter dem alten Schluessel mitnehmen
                 settings.setAccountKey(legacy)
             }
+            if (auth.signedIn) recoverOrphanChat()                 // 2768: Chat-Stand unter altem legacy:/name:-Schluessel zurueckholen
             needsLogin.value = !auth.signedIn
             if (auth.signedIn) restoreTreeCache()            // Seitenbaum aus dem Zwischenspeicher (gleicher Server/Konto)
             if (auth.signedIn) checkLocalNetwork()           // Android 17: Server im Heimnetz -> vorher fragen
@@ -1372,6 +1376,26 @@ class SagaRepository(
      * 2560: lokale Eintraege, deren Schluessel die Konto-Kennung enthaelt (Push-Abo, Chat-Stand im SecureStore,
      * Push-Einstellungen in saga_ui), vor dem Wechsel der Kennung auf den neuen Schluessel umkopieren.
      */
+    /** 2768: einmalig beim Start (idempotent): Kennung uid:<name>, aber Chat-Stand liegt noch unter legacy:/name:<name> */
+    private suspend fun recoverOrphanChat() {
+        val server = settings.server.value
+        val key = settings.accountKey.value
+        val olds = SignOutChat.recoveryScopes(server, key, settings.account.value)
+        if (olds.isEmpty()) return
+        try {
+            withContext(Dispatchers.IO) {
+                val target = "$server|$key"
+                if (secure.recoverChat(target, olds) > 0) {
+                    appContext?.getSharedPreferences("saga_ui", android.content.Context.MODE_PRIVATE)
+                        ?.let { p -> olds.forEach { AccountRekey.rekeyPrefs(p, it, target) } }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     private suspend fun rekeyLocal(server: String, oldKey: String, newKey: String) {
         if (server.isEmpty()) return
         try {

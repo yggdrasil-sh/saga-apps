@@ -154,6 +154,23 @@ class SecureStore(private val store: SecretStore) {
         return n
     }
 
+    /** 2768: liegt unter diesem Bereich ("<server>|<konto>") irgendein Chat-Eintrag? */
+    fun hasChat(scope: String): Boolean = scope.isNotEmpty() && store.names().any {
+        it.endsWith(":$scope") && it.removeSuffix(":$scope").let { head -> head.startsWith("chat_") && ':' !in head }
+    }
+
+    /**
+     * 2768: Rueckholung - Chat-Stand unter alten Bereichen (legacy:/name:) auf den stabilen Bereich umschluesseln, wenn
+     * dort noch kein Chat-Eintrag liegt. Idempotent; Regeln von rekeyScope (nie ueberschreiben, alten nur bei gleichem
+     * Wert entfernen). -> Anzahl umgeschluesselter Eintraege
+     */
+    fun recoverChat(newScope: String, oldScopes: List<String>): Int {
+        if (hasChat(newScope)) return 0
+        var n = 0
+        for (old in oldScopes) n += rekeyScope(old, newScope)
+        return n
+    }
+
     /** alle Eintraege mit diesem Anfang loeschen (z. B. offene Antworten aus Mitteilungen "notify_reply:") -> Anzahl */
     fun clearPrefix(prefix: String): Int {
         if (prefix.isEmpty()) return 0
