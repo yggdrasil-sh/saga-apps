@@ -270,7 +270,11 @@ class SagaRepository(
             }
             // Umstieg auf Entwuerfe je Konto-Kennung: bisherigen Ordner (Kontoname) einfrieren, bevor eine
             // Erneuerung den Namen aendert; ensureAccountKey() holt die Kennung und verschiebt die Entwuerfe
-            if (auth.signedIn && settings.accountKey.value.isEmpty()) settings.setAccountKey(AccountKey.legacy(settings.account.value))
+            if (auth.signedIn && settings.accountKey.value.isEmpty()) {
+                val legacy = AccountKey.legacy(settings.account.value)
+                rekeyLocal(settings.server.value, "", legacy)        // 2560: Push-Abo/Chat-Stand unter dem alten Schluessel mitnehmen
+                settings.setAccountKey(legacy)
+            }
             needsLogin.value = !auth.signedIn
             if (auth.signedIn) restoreTreeCache()            // Seitenbaum aus dem Zwischenspeicher (gleicher Server/Konto)
             if (auth.signedIn) checkLocalNetwork()           // Android 17: Server im Heimnetz -> vorher fragen
@@ -1328,7 +1332,9 @@ class SagaRepository(
     suspend fun ensureAccountKey() {
         if (needsLogin.value) return
         val server = settings.server.value
-        val key = settings.accountKey.value.ifEmpty { AccountKey.legacy(settings.account.value).also { settings.setAccountKey(it) } }
+        val key = settings.accountKey.value.ifEmpty {
+            AccountKey.legacy(settings.account.value).also { rekeyLocal(server, "", it); settings.setAccountKey(it) }
+        }
         if (AccountKey.isStable(key) || accountKeyTried == "$server|$key") return
         val info = try {
             decode<AccountInfo>(api.get("api/account"))
@@ -1358,7 +1364,26 @@ class SagaRepository(
         } catch (_: Exception) {
             return                                                  // Platte voll o. ae.: beim naechsten Abgleich erneut
         }
+        rekeyLocal(server, key, target)
         settings.setAccountKey(target)
+    }
+
+    /**
+     * 2560: lokale Eintraege, deren Schluessel die Konto-Kennung enthaelt (Push-Abo, Chat-Stand im SecureStore,
+     * Push-Einstellungen in saga_ui), vor dem Wechsel der Kennung auf den neuen Schluessel umkopieren.
+     */
+    private suspend fun rekeyLocal(server: String, oldKey: String, newKey: String) {
+        if (server.isEmpty()) return
+        try {
+            withContext(Dispatchers.IO) {
+                secure.rekeyScope("$server|$oldKey", "$server|$newKey")
+                appContext?.getSharedPreferences("saga_ui", android.content.Context.MODE_PRIVATE)
+                    ?.let { AccountRekey.rekeyPrefs(it, "$server|$oldKey", "$server|$newKey") }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     /** Nach einer Anmeldung mit bekannter Kennung: Entwuerfe aus dem alten Ordner (Kontoname) dieses Kontos uebernehmen */

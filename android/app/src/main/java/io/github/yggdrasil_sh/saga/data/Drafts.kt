@@ -205,3 +205,26 @@ class AccountDrafts(dir: File) : Drafts {
         return n
     }
 }
+
+/** 2560: Boolesche Push-Einstellungen je Konto (saga_ui) beim Wechsel der Konto-Kennung mitnehmen */
+object AccountRekey {
+    private val HEADS = listOf("push_names", "push_user_off")
+
+    /** Umzuschluesselnde (alt -> neu) Namen unter allen vorhandenen; Ziele, die schon existieren, fehlen (nicht ueberschreiben) */
+    fun plan(existing: Set<String>, oldScope: String, newScope: String): List<Pair<String, String>> {
+        if (oldScope == newScope || oldScope.isEmpty() || newScope.isEmpty()) return emptyList()
+        return HEADS.map { "$it:$oldScope" to "$it:$newScope" }.filter { (from, to) -> from in existing && to !in existing }
+    }
+
+    fun rekeyPrefs(prefs: android.content.SharedPreferences, oldScope: String, newScope: String) {
+        val all = prefs.all
+        val moves = plan(all.keys, oldScope, newScope)
+        if (moves.isEmpty()) return
+        val e = prefs.edit()
+        for ((from, to) in moves) (all[from] as? Boolean)?.let { e.putBoolean(to, it) }
+        if (!e.commit()) return
+        val r = prefs.edit()
+        for ((from, _) in moves) r.remove(from)
+        r.commit()
+    }
+}
