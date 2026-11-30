@@ -93,3 +93,20 @@ def test_banner_after_gate_fetches_version(srv, win, st):
         assert all(b.get_revealed() for b in win._old_banners)   # Hauptfenster und Sperrseite
     finally:
         st.mfa_pending = False
+
+
+def test_activated_retries_version_while_gated(srv, win, st):
+    """Fenster wird aktiv, Sperre gilt noch: /api/version wird (gedrosselt) erneut versucht"""
+    srv.min_app_strict = "99.0.0"
+    st.min_app_strict = None
+    st.mfa_pending = True
+    try:
+        st._version_at = None                                    # erster Abruf galt als gescheitert/lange her
+        win._activated()
+        assert pump(lambda: st.min_app_strict == "99.0.0")
+        n = len([e for e in srv.log if e[1].endswith("api/version")])
+        win._activated()                                         # innerhalb einer Minute: kein weiterer Abruf
+        pump(None, 0.3)
+        assert len([e for e in srv.log if e[1].endswith("api/version")]) == n
+    finally:
+        st.mfa_pending = False

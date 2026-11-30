@@ -657,6 +657,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _activated(self):
         if store.mfa_pending:                              # 2786: aus dem Browser zurueck - /app/resume erneut versuchen
             store.mfa_recheck()
+            store.check_version_throttled()                # 2882: zweiter Versuch, falls der Abruf beim Eintritt scheiterte
             return
         if not store.needs_login:
             store.refresh_if_stale(20)                     # Fokuswechsel: nicht jedes Mal alles neu laden
