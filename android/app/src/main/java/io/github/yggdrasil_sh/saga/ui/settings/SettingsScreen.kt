@@ -575,6 +575,7 @@ private fun GroupHeading(text: String, modifier: Modifier) {
 fun SettingsInfoScreen(repo: SagaRepository, nav: AppNavigator, chrome: Chrome) {
     val serverVersion by repo.serverVersion.collectAsState()
     val minApp by repo.minApp.collectAsState()
+    val minAppStrict by repo.minAppStrict.collectAsState()
     val label = UpdateHintModel.label
     LaunchedEffect(Unit) {
         if (repo.serverVersion.value == null) repo.checkVersion()
@@ -605,10 +606,11 @@ fun SettingsInfoScreen(repo: SagaRepository, nav: AppNavigator, chrome: Chrome) 
                     colors = SEG, modifier = w.sagaSegment(2, 3),
                 )
             }
-            if (minApp != null && repo.appTooOld) {
+            val needed = repo.tooOldNeeded(minApp, minAppStrict)
+            if (needed != null) {
                 item(key = "too-old") {
                     Text(
-                        stringResource(R.string.settings_app_too_old, minApp ?: ""),
+                        stringResource(R.string.settings_app_too_old, needed),
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = w.padding(horizontal = 20.dp, vertical = 6.dp),
                     )
                 }

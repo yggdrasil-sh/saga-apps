@@ -124,9 +124,9 @@ class ApiClient(
     /** 2786: 403 mfa_setup_required vom eigenen Server melden (auch bei /app/resume und beim WebSocket-Aufbau); Antwort bleibt lesbar */
     private val mfaWatch = Interceptor { chain ->
         val resp = chain.proceed(chain.request())
-        if (resp.code == 403 && isOwn(chain.request().url)) {
+        if ((resp.code == 403 || resp.code == 503) && isOwn(chain.request().url)) {
             val t = try { resp.peekBody(16_384).string() } catch (_: Exception) { "" }
-            if (Mfa.isRequired(403, t)) {
+            if (Mfa.isRequired(resp.code, t)) {
                 try { onMfa(Mfa.parse(t)) } catch (_: Throwable) {}
             }
         }
@@ -213,7 +213,7 @@ class ApiClient(
             .post(body.toString().toRequestBody(jsonType)).build()
         return try {
             authClient.newCall(req).execute().use { r ->
-                val t = if (r.code == 403) runCatching { r.body.string() }.getOrDefault("") else ""
+                val t = if (r.code == 403 || r.code == 503) runCatching { r.body.string() }.getOrDefault("") else ""
                 when {
                     // 2786: Geraete-Schluessel bleibt gueltig, nichts loeschen, nichts abmelden
                     Mfa.isRequired(r.code, t) -> {

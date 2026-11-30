@@ -35,7 +35,8 @@
     <string name="favorite_add">เพิ่มในรายการโปรด</string>
     <string name="favorite_remove">นำออกจากรายการโปรด</string>
     <string name="new_subpage">หน้าย่อยใหม่</string>
-    <string name="app_too_old_banner">แอปนี้เก่าเกินไปสำหรับเซิร์ฟเวอร์ (ต้องใช้เวอร์ชัน %1$s ขึ้นไป) โปรดอัปเดต</string>
+    <string name="app_too_old_banner">แอปนี้เก่าเกินไปสำหรับเซิร์ฟเวอร์ (ต้องใช้เวอร์ชัน %1$s) โปรดอัปเดตตอนนี้</string>
+    <string name="app_too_old_button">อัปเดตตอนนี้</string>
     <string name="login_subtitle">เข้าสู่ระบบผ่านเบราว์เซอร์ ด้วยวิธีที่เซิร์ฟเวอร์ของคุณรองรับ (รหัสผ่าน, SSO …)</string>
     <string name="login_server_label">เซิร์ฟเวอร์</string>
     <string name="login_button">เข้าสู่ระบบ</string>

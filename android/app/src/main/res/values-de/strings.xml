@@ -37,7 +37,8 @@
     <string name="favorite_add">Zu Favoriten</string>
     <string name="favorite_remove">Aus Favoriten entfernen</string>
     <string name="new_subpage">Neue Unterseite</string>
-    <string name="app_too_old_banner">Diese App ist zu alt für den Server (ab %1$s) – bitte aktualisieren.</string>
+    <string name="app_too_old_banner">Diese App ist zu alt für den Server (nötig: %1$s). Bitte jetzt aktualisieren.</string>
+    <string name="app_too_old_button">Jetzt aktualisieren</string>
 
     <!-- Anmeldung -->
     <string name="login_subtitle">Anmelden im Browser – so, wie es dein Server anbietet (Passwort, SSO …)</string>

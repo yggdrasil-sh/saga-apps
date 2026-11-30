@@ -142,9 +142,17 @@ class SagaRepository(
      */
     fun onMfaRequired(info: MfaInfo) {
         if (needsLogin.value) return
+        refreshVersionOnMfa()                                // 2882: ist die App zu alt? Dann zeigt die Oberflaeche den Hinweis
         if (!mfa.trip(info)) return
         scope.launch { live.restart() }                      // stoppt wegen mfa.active
         appContext?.let { io.github.yggdrasil_sh.saga.push.PushStreamService.stop(it) }
+    }
+
+    private val versionGate = VersionRefreshGate(60_000L)
+
+    /** 2882: /api/version neu holen (hoechstens einmal je Minute); nur Anzeige-Daten, nichts loeschen, nicht abmelden */
+    fun refreshVersionOnMfa(now: Long = System.currentTimeMillis()) {
+        if (versionGate.allow(now)) scope.launch { checkVersion() }
     }
 
     /**
@@ -177,6 +185,8 @@ class SagaRepository(
     val error = MutableStateFlow<UiText?>(null)
     val serverVersion = MutableStateFlow<String?>(null)
     val minApp = MutableStateFlow<String?>(null)
+    /** 2882: min_app_strict aus /api/version (null = keine) */
+    val minAppStrict = MutableStateFlow<String?>(null)
     /** 2.5: Faehigkeiten aus /api/version (features) - neue Funktionen nur zeigen, wenn der Server sie meldet */
     val serverFeatures = MutableStateFlow<Set<String>>(emptySet())
     fun hasFeature(f: String): Boolean = f in serverFeatures.value
@@ -212,7 +222,10 @@ class SagaRepository(
 
     val server: StateFlow<String> get() = settings.server
     val account: StateFlow<String> get() = settings.account
-    val appTooOld: Boolean get() = minApp.value?.let { Versions.isLess(appVersion, it) } ?: false
+    /** 2882: noetige Version, wenn die App zu alt ist (Maximum aus min_app und min_app_strict), sonst null */
+    fun tooOldNeeded(minApp: String? = this.minApp.value, strict: String? = this.minAppStrict.value): String? =
+        Versions.tooOldFor(appVersion, minApp, strict)
+    val appTooOld: Boolean get() = tooOldNeeded() != null
 
     private val authApi = object : AuthApi {
         override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): LoginResult =
@@ -784,13 +797,12 @@ class SagaRepository(
             val v = decode<VersionInfo>(api.request("GET", "api/version", auth = true))
             serverVersion.value = v.version
             minApp.value = v.minApp
+            minAppStrict.value = v.minAppStrict
             serverFeatures.value = v.features.toSet()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            serverVersion.value = null
-            minApp.value = null
-            serverFeatures.value = emptySet()
+            // 2882: nicht erreichbar/unlesbar -> alter Stand bleibt (kein Fehlalarm, kein Verschwinden des Hinweises)
         }
     }
 
@@ -2014,6 +2026,7 @@ class SagaRepository(
         serverFeatures.value = emptySet()
         peopleNames.value = emptyMap()
         minApp.value = null
+        minAppStrict.value = null
         mfa.clear()
         needsLogin.value = false
         loginError.value = null
@@ -2082,6 +2095,7 @@ class SagaRepository(
         serverFeatures.value = emptySet()
         peopleNames.value = emptyMap()
         minApp.value = null
+        minAppStrict.value = null
     }
 
     /** Auf diesem Geraet abmelden: Geraete-Anmeldung am Server loeschen, Sitzung + Daten lokal entfernen */

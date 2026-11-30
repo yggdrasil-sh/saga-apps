@@ -583,6 +583,7 @@ private fun WideSide(railMode: Boolean, rail: @Composable () -> Unit, sidebar: @
 @Composable
 private fun Content(repo: SagaRepository, nav: AppNavigator, chrome: Chrome, appScope: CoroutineScope, offline: io.github.yggdrasil_sh.saga.ui.common.OfflineState) {
     val minApp by repo.minApp.collectAsState()
+    val minAppStrict by repo.minAppStrict.collectAsState()
     // Laufender Anruf: Leiste "Anruf laeuft" ueber allen Bildschirmen; sie nimmt die Statusleiste ein, der Inhalt
     // darunter rechnet sie daher nicht noch einmal ein (consumeWindowInsets)
     val call by repo.calls.ui.collectAsState()
@@ -601,16 +602,8 @@ private fun Content(repo: SagaRepository, nav: AppNavigator, chrome: Chrome, app
             Modifier.fillMaxWidth().weight(1f)
                 .then(if (callBar) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
         ) {
-            val tooOld = minApp != null && repo.appTooOld
-            if (tooOld) {                                           // Server ist neuer, als diese App kann
-                Text(
-                    stringResource(R.string.app_too_old_banner, minApp ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer)
-                        .statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
+            val tooOld = repo.tooOldNeeded(minApp, minAppStrict) != null
+            if (tooOld) io.github.yggdrasil_sh.saga.ui.common.AppTooOldBanner(repo)     // 2882: Server ist neuer, als diese App kann
             // NAV-02: globale Offline-Leiste unter der Anruf-Leiste (entprellt); sie nimmt die Statusleiste ein, wenn
             // nichts darueber liegt - der Bildschirm darunter rechnet sie dann nicht noch einmal ein
             io.github.yggdrasil_sh.saga.ui.common.OfflineBar(

@@ -35,7 +35,8 @@
     <string name="favorite_add">В избранное</string>
     <string name="favorite_remove">Убрать из избранного</string>
     <string name="new_subpage">Новая подстраница</string>
-    <string name="app_too_old_banner">Это приложение слишком старое для сервера (нужна версия %1$s или новее) – обнови его.</string>
+    <string name="app_too_old_banner">Это приложение слишком старое для сервера (нужна версия %1$s). Обнови его сейчас.</string>
+    <string name="app_too_old_button">Обновить сейчас</string>
     <string name="login_subtitle">Вход через браузер – любым способом, который предлагает твой сервер (пароль, SSO …)</string>
     <string name="login_server_label">Сервер</string>
     <string name="login_button">Войти</string>

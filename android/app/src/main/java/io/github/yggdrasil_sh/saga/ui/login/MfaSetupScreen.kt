@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -56,9 +59,17 @@ fun MfaSetupScreen(repo: SagaRepository, info: MfaInfo) {
     var busy by remember { mutableStateOf(false) }
     var stillOpen by remember { mutableStateOf(false) }
     var confirmOut by remember { mutableStateOf(false) }
+    val minApp by repo.minApp.collectAsState()
+    val minAppStrict by repo.minAppStrict.collectAsState()
+    val tooOld = repo.tooOldNeeded(minApp, minAppStrict) != null
 
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // 2882: ist die App zu alt, steht das der Sperre voran (statt "Server nicht erreichbar"); Einrichtung und Abmelden bleiben darunter
+    io.github.yggdrasil_sh.saga.ui.common.AppTooOldBanner(repo)
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()
+        Modifier.fillMaxWidth().weight(1f)
+            .then(if (tooOld) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -109,6 +120,7 @@ fun MfaSetupScreen(repo: SagaRepository, info: MfaInfo) {
                 Text(stringResource(R.string.sign_out), color = MaterialTheme.colorScheme.error)
             }
         }
+    }
     }
     if (confirmOut) SignOutConfirmDialog(repo) { confirmOut = false }
 }

@@ -29,11 +29,12 @@ object Mfa {
         null
     }
 
-    /** 403 mit code == mfa_setup_required bzw. mfa_setup: true (aeltere Server: nur Letzteres) */
+    /** 403 (2882: auch 503) mit code == mfa_setup_required bzw. mfa_setup: true (aeltere Server: nur Letzteres) */
     fun isRequired(httpCode: Int, body: String?): Boolean {
-        if (httpCode != 403) return false
+        if (httpCode != 403 && httpCode != 503) return false
         val o = obj(body) ?: return false
         val c = (o["code"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (httpCode == 503) return c == CODE                 // 2882: 503 nur mit ausdruecklichem Code
         val f = (o["mfa_setup"] as? JsonPrimitive)?.takeIf { !it.isString }?.content
         return c == CODE || f == "true"
     }
@@ -100,5 +101,18 @@ class MfaGate {
         val was = _info.value != null
         _info.value = null
         return was
+    }
+}
+
+/** 2882: Drosselung des /api/version-Abrufs bei mfa_setup_required/4430: hoechstens einmal je Zeitraum (Standard 1 min) */
+class VersionRefreshGate(private val intervalMs: Long) {
+    private var last: Long? = null
+
+    @Synchronized
+    fun allow(now: Long): Boolean {
+        val l = last
+        if (l != null && now >= l && now - l < intervalMs) return false
+        last = now
+        return true
     }
 }

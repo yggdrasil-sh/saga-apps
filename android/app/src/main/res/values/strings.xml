@@ -41,7 +41,8 @@
     <string name="favorite_add">Add to favorites</string>
     <string name="favorite_remove">Remove from favorites</string>
     <string name="new_subpage">New subpage</string>
-    <string name="app_too_old_banner">This app is too old for the server (requires %1$s or later) – please update.</string>
+    <string name="app_too_old_banner">This app is too old for the server (required: %1$s). Please update now.</string>
+    <string name="app_too_old_button">Update now</string>
 
     <!-- Anmeldung -->
     <string name="login_subtitle">Sign in via your browser – with whatever your server offers (password, SSO …)</string>
