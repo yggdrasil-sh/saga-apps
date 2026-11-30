@@ -158,3 +158,41 @@ private struct FixedRNG: RandomNumberGenerator {
     init(seed: UInt64) { s = seed }
     mutating func next() -> UInt64 { s = s &* 6364136223846793005 &+ 1442695040888963407; return s >> 11 }
 }
+
+// 2897: Haenger des Hauptthreads (Art "anr"): Schwelle, Rundung, Fehlalarme, Entprellung, Format fuer den Server
+func hangTests() {
+    typealias H = ClientLogLogic.Hang
+    check(H.thresholdMs == 2000 && H.tickMs == 1000, "Schwelle 2 s, Takt 1 s")
+    // Rundung: Sekunden, mindestens 2, hoechstens 60
+    check(H.seconds(2000) == 2 && H.seconds(2499) == 2 && H.seconds(2500) == 3 && H.seconds(3999) == 4, "gerundete Sekunden")
+    check(H.seconds(1500) == 2 && H.seconds(300_000) == 60, "Grenzen 2...60")
+    check(H.message(ms: 3400) == "ANR: main thread blocked (s3)", "Text: \(H.message(ms: 3400))")
+    // der Text ueberlebt die Bereinigung unveraendert (Zahl ohne Leerzeichen -> kein <n>), Art und Form fuer den Server
+    let it = ClientLogLogic.Item.make("anr", H.message(ms: 12_400), screen: "pages", t: 5000)
+    check(it.k == "anr" && it.msg == "ANR: main thread blocked (s12)", "Item bleibt lesbar: \(it.msg)")
+    let j = it.json
+    check(j["k"] as? String == "anr" && j["screen"] as? String == "pages" && (j["msg"] as? String ?? "").count <= 300, "JSON k/screen/msg")
+    check(j["stack"] == nil && j["src"] == nil && j["line"] == nil, "keine weiteren Inhalte")
+    // Ringpuffer: err mit kind=anr (Art des Servers fuer err-Ereignisse)
+    var ring = ClientLogLogic.Ring(); ring.err(it)
+    check(ring.events.count == 1 && ring.events[0]["k"] as? String == "err" && ring.events[0]["kind"] as? String == "anr" && ring.events[0]["screen"] as? String == "pages", "Ringpuffer err/anr")
+    let diag = ClientLogLogic.diagBody(head: ClientLogLogic.head(app: "ios", ver: "2.5.1", os: "iOS 27", dev: "phone", sid: "abcdefgh12345678"), ring: ring.events, note: "")
+    check(diag != nil, "Diagnose-Body mit anr")
+    // Schwelle: darunter nichts, ab 2 s ein Eintrag
+    var g = H.Gate()
+    check(g.accept(sent: 0, answered: 1999, active: true, debugger: false, now: 2000) == nil, "1,999 s: kein Haenger")
+    check(g.accept(sent: 0, answered: 2000, active: true, debugger: false, now: 2000) == "ANR: main thread blocked (s2)", "2 s: Haenger")
+    // nicht aktiv / Debugger: nie melden, und das Tor wird nicht verbraucht
+    var g2 = H.Gate()
+    check(g2.accept(sent: 0, answered: 9000, active: false, debugger: false, now: 9000) == nil, "Hintergrund: nichts")
+    check(g2.accept(sent: 0, answered: 9000, active: true, debugger: true, now: 9000) == nil, "Debugger: nichts")
+    check(g2.accept(sent: 0, answered: .nan, active: true, debugger: false, now: 9000) == nil, "ungueltige Zeit: nichts")
+    check(g2.accept(sent: 0, answered: 5000, active: true, debugger: false, now: 9000) != nil, "danach echter Haenger: gemeldet")
+    // Entprellung: Serie innerhalb von 5 s nur einmal, danach wieder
+    check(g2.accept(sent: 9000, answered: 11_500, active: true, debugger: false, now: 11_500) == nil, "Serie: zweiter nicht")
+    check(g2.accept(sent: 14_000, answered: 17_000, active: true, debugger: false, now: 17_000) == "ANR: main thread blocked (s3)", "nach 5 s wieder")
+    // Suspend/Schlaf: grosse Luecke zwischen Schritten ist kein Haenger
+    check(!H.isSuspendGap(1000) && !H.isSuspendGap(2500) && H.isSuspendGap(2501) && H.isSuspendGap(60_000), "Luecke = angehalten")
+    // aeltere Server ohne clientlog1: Reporter nimmt zwar auf, gesendet wird nur mit Feature (ClientLog.report: guard on)
+    check(!ClientLogLogic.Item.make("anr", H.message(ms: 4000), t: 1).msg.contains("<"), "keine Platzhalter")
+}

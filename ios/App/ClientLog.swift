@@ -164,9 +164,13 @@ final class ClientLog {
         if reporter.add(it) { schedule() }
     }
 
+    /// 2897: Haenger des Hauptthreads (Waechter App/HangWatch.swift): Ringpuffer-Ereignis (err/anr) und, mit clientlog1, ein Bericht
+    func hang(message: String) { report("anr", message) }
+
     /// angemeldet und /api/version bekannt (nach einem Abgleich): Absturz-Notiz senden bzw. ohne Feature verwerfen
     func ready() {
         guard let store, store.serverVersion != nil else { return }        // offline/unbekannt: Notiz aufheben
+        HangWatch.shared.want(on)                                          // 2897: Haenger nur beobachten, wenn der Server Berichte annimmt
         guard on else { CrashNote.consume(); return }                     // ohne Feature: nichts aufheben, was spaeter ginge
         if let n = CrashNote.previous {
             CrashNote.consume()

@@ -439,6 +439,44 @@ enum ClientLogLogic {
     }
 }
 
+// MARK: Haenger des Hauptthreads (2897, Art "anr")
+
+/// Reine Entscheidungen des Waechters (App/HangWatch.swift): Schwelle, Fehlalarme (Suspend, Debugger, Hintergrund),
+/// Entprellung und Meldetext. Gemeldet wird die Art "anr" wie bei Android: als Fehlerbericht ueber den bestehenden Weg
+/// (Drosselung, nur mit clientlog1) und als Ringpuffer-Ereignis err/kind=anr. Der Text enthaelt nur die gerundete Dauer;
+/// Zahlen wuerde die Bereinigung (Server wie App) zu <n> machen, "s4" bleibt erhalten.
+extension ClientLogLogic {
+    enum Hang {
+        /// ab dieser Wartezeit auf den Hauptthread gilt es als Haenger
+        static let thresholdMs = 2000.0
+        /// Abstand der Pruefschritte des Waechters (ein Wecken je Sekunde)
+        static let tickMs = 1000.0
+        /// laengere Luecke zwischen zwei Schritten = die App war angehalten (Suspend, Schlaf), kein Haenger
+        static let suspendGapMs = 2500.0
+        /// hoechstens ein Eintrag je Zeitfenster (Haenger-Serie nicht ueberschwemmen)
+        static let minGapMs = 5000.0
+        static let capS = 60
+
+        /// gerundete Sekunden, mindestens die Schwelle, hoechstens `capS`
+        static func seconds(_ ms: Double) -> Int { min(capS, max(Int(thresholdMs / 1000), Int((ms / 1000).rounded()))) }
+        static func message(ms: Double) -> String { "ANR: main thread blocked (s\(seconds(ms)))" }
+        static func isSuspendGap(_ gapMs: Double) -> Bool { gapMs > suspendGapMs }
+
+        /// Entprellung: ein Eintrag je Haenger, in Serie hoechstens alle `minGapMs`
+        struct Gate: Equatable {
+            private(set) var lastReport = -Double.infinity
+            /// Antwort des Hauptthreads kam `answered - sent` ms nach dem Ping. Meldetext oder nil
+            mutating func accept(sent: Double, answered: Double, active: Bool, debugger: Bool, now: Double) -> String? {
+                let wait = answered - sent
+                guard active, !debugger, wait.isFinite, wait >= thresholdMs else { return nil }
+                guard now - lastReport >= minGapMs else { return nil }
+                lastReport = now
+                return message(ms: wait)
+            }
+        }
+    }
+}
+
 /// Grober Ort fuer Fehler und Ansichtswechsel (nie Titel oder ID): Seitenleisten-Auswahl -> Bezeichnung
 enum ClientLogScreen {
     static func of(selection: Int?) -> String {

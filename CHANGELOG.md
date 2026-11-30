@@ -14,6 +14,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   „N weitere“ die volle Datenbank-Seite. Filter, Sortierung und Suche wirken vor der Grenze, die Rechenzeile rechnet über alle
   gefilterten Zeilen. Die volle Seite baut die Listenzeilen erst beim Scrollen (die waagrecht scrollende Tabelle bleibt wie sie
   war), die Tabellenbreite löst bei Änderungen unter 1 pt keinen Neuaufbau mehr aus. Übersetzt in en, es, ru, th.
+- **iOS/iPadOS: Hänger des Hauptthreads als „anr“ melden** (2897, Server mit `clientlog1`): Ein leichter Wächter (ein Wecken je
+  Sekunde, nur bei aktiver App und nur mit Server-Feature) erkennt, wenn der Hauptthread länger als 2 s nicht antwortet, und meldet
+  einen Eintrag je Hänger („ANR: main thread blocked (s3)“, gerundete Sekunden, dazu der grobe Bildschirm) als Fehlerbericht der
+  Art `anr` über den bestehenden gedrosselten Weg und als Ereignis `err`/`anr` für „Diagnose senden“. Nichts im Hintergrund oder
+  bei Suspend, nichts mit angehängtem Debugger; ältere Server ohne `clientlog1` bekommen nichts.
 - **Linux: deutlicher Update-Hinweis bei zu alter App** (2882): Die App liest `min_app_strict` aus `/api/version` und rechnet mit dem Maximum aus `min_app` und `min_app_strict`. Ist sie zu alt, zeigt das Hauptfenster (und die Seite „Zweiter Faktor nötig“) ein Banner ohne Schließen-Knopf mit Knopf „Update“ (Release-Seite). Nach `mfa_setup_required` (403/503) oder 4430 holt die App `/api/version` neu (höchstens einmal je Minute). Unlesbare Versionen und Offline lösen keinen Hinweis aus.
 - **Android: deutlicher Update-Hinweis, wenn die App zu alt für den Server ist** (2882): Die nötige Version ist das Maximum aus `min_app` und dem neuen
   `min_app_strict` von `/api/version`. Der Hinweis steht oben, ist nicht wegklickbar (Fehlerfarbe) und hat einen Knopf zum vorhandenen Update-Weg.
