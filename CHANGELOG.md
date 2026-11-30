@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **iOS/iPadOS: eingebettete Datenbanken zeigen höchstens 25 Zeilen** (2896): Eine Seite mit einer großen eingebetteten Tabelle
+  (141 Zeilen × 14 Spalten) blockierte den Hauptthread rund 11 s, weil alle Zeilen auf einmal gebaut wurden. Tabelle, Liste und
+  Galerie zeigen eingebettet nun höchstens 25 Zeilen, das Board 25 Karten je Spalte; darunter öffnet „Alle N anzeigen“ bzw.
+  „N weitere“ die volle Datenbank-Seite. Filter, Sortierung und Suche wirken vor der Grenze, die Rechenzeile rechnet über alle
+  gefilterten Zeilen. Die volle Seite baut die Listenzeilen erst beim Scrollen (die waagrecht scrollende Tabelle bleibt wie sie
+  war), die Tabellenbreite löst bei Änderungen unter 1 pt keinen Neuaufbau mehr aus. Übersetzt in en, es, ru, th.
 - **Linux: deutlicher Update-Hinweis bei zu alter App** (2882): Die App liest `min_app_strict` aus `/api/version` und rechnet mit dem Maximum aus `min_app` und `min_app_strict`. Ist sie zu alt, zeigt das Hauptfenster (und die Seite „Zweiter Faktor nötig“) ein Banner ohne Schließen-Knopf mit Knopf „Update“ (Release-Seite). Nach `mfa_setup_required` (403/503) oder 4430 holt die App `/api/version` neu (höchstens einmal je Minute). Unlesbare Versionen und Offline lösen keinen Hinweis aus.
 - **Android: deutlicher Update-Hinweis, wenn die App zu alt für den Server ist** (2882): Die nötige Version ist das Maximum aus `min_app` und dem neuen
   `min_app_strict` von `/api/version`. Der Hinweis steht oben, ist nicht wegklickbar (Fehlerfarbe) und hat einen Knopf zum vorhandenen Update-Weg.

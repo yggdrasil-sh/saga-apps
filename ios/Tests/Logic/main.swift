@@ -91,6 +91,7 @@ callDiagTests()
 handoverTests()
 geraeteTests()
 clientLogTests()
+embedLimitTests()                               // 2896
 pt2Tests()
 bigFileTests()
 mediaViewerTests()

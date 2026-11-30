@@ -264,16 +264,16 @@ struct DatabaseView: View {
             else if m.noAccess { Text(verbatim: "🗃️ " + String(localized: "Seite ohne Zugriff")).foregroundStyle(.secondary) }
             else {
                 switch type {
-                case "board": BoardView(m: m, view: view)
-                case "gallery": GalleryView(m: m, view: view)
+                case "board": BoardView(m: m, view: view, embedded: embedded)
+                case "gallery": GalleryView(m: m, view: view, embedded: embedded)
                 case "calendar":
                     if view?["range"] as? String == "week", let dp = m.prop(view?["date_by"] as? String) ?? m.props.first(where: { $0.type == "date" }) {
                         DBWeekView(m: m, view: view, prop: dp)                // 2.5 tableopts1: Kalender-Woche
                     } else { DBCalendarView(m: m, view: view) }
-                case "list": RowList(m: m, view: view)
+                case "list": RowList(m: m, view: view, embedded: embedded)
                 case "chart" where store.features.chart: DBChartView(m: m, view: view)      // 2.5 chart1: nativ (Swift Charts)
                 case "timeline": DBTimelineView(m: m, view: view)                           // 2.5 timeline1: nur lesen
-                default: TableGrid(m: m, view: view)                 // auch iPhone: echte Spalten, waagrecht scrollbar
+                default: TableGrid(m: m, view: view, embedded: embedded)                 // auch iPhone: echte Spalten, waagrecht scrollbar
                 }
             }
             if let e = m.error { Text(e).font(.caption).foregroundStyle(.orange) }
@@ -318,11 +318,26 @@ struct DatabaseView: View {
     private func defaults() -> [String: Any] { m.defaults(for: view) }
 }
 
+/// 2896: Knopf unter einer begrenzten eingebetteten Ansicht: oeffnet die volle Datenbank-Seite
+struct EmbedMoreButton: View {
+    let dbID: Int
+    let hidden: Int, total: Int
+    var short = false                                              // Board-Spalte: "N weitere"
+    @EnvironmentObject var nav: NavModel
+    var body: some View {
+        Button { nav.push(PageRoute(id: dbID)) } label: {
+            Group { if short { Text("\(hidden) weitere") } else { Text("Alle \(total) anzeigen") } }
+                .font(.subheadline).foregroundStyle(Color.accentColor).padding(.vertical, 6).padding(.horizontal, 8)
+        }.buttonStyle(.plain)
+    }
+}
+
 // MARK: - Liste/Tabelle: Haekchen vorne, Titel, rechts farbige Chips
 
 struct RowList: View {
     @ObservedObject var m: DBModel
     let view: [String: Any]?
+    var embedded = false
     @EnvironmentObject var store: Store
     @EnvironmentObject var nav: NavModel
     #if os(iOS)
@@ -334,11 +349,12 @@ struct RowList: View {
     private var hidden: Set<String> { Set(view?["hidden"] as? [String] ?? []) }
     var body: some View {
         let rows = m.rows(for: view)
+        let cut = EmbedLimitLogic.cut(rows, embedded: embedded)                 // 2896: eingebettet hoechstens 25 Zeilen
         let check = m.props.first { $0.type == "checkbox" && !hidden.contains($0.id) }
         let status = check == nil ? m.props.first { $0.status && !hidden.contains($0.id) } : nil      // 2.5: Abhaken ueber Status-Gruppe
         let chips = m.props.filter { ["select", "multi_select", "date", "number", "calc", "formula", "rollup", "person"].contains($0.type) && !hidden.contains($0.id) && $0.id != status?.id }.prefix(3)
-        VStack(spacing: 0) {
-            ForEach(rows) { r in
+        LazyVStack(spacing: 0) {                                                    // 2896: volle Seite baut Zeilen erst beim Scrollen
+            ForEach(cut.shown) { r in
                 HStack(spacing: 10) {
                     if let check {
                         let on = (r.props[check.id]?.base as? Bool) ?? false
@@ -390,6 +406,7 @@ struct RowList: View {
                 }
                 Divider().opacity(0.5)
             }
+            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total).frame(maxWidth: .infinity, alignment: .leading) }
             if rows.isEmpty { DBEmptyHint(m: m, view: view).padding(.vertical, 2) }                 // 2031
         }
     }
@@ -426,6 +443,7 @@ struct DBEmptyHint: View {
 struct TableGrid: View {
     @ObservedObject var m: DBModel
     let view: [String: Any]?
+    var embedded = false
     @EnvironmentObject var store: Store
     @EnvironmentObject var nav: NavModel
     @State private var avail: CGFloat = 0
@@ -465,6 +483,8 @@ struct TableGrid: View {
 
     var body: some View {
         let cols = self.cols, w = widths(cols), rows = m.rows(for: view)
+        let cut = EmbedLimitLogic.cut(rows, embedded: embedded)                 // 2896: eingebettet hoechstens 25 Zeilen
+        VStack(alignment: .leading, spacing: 0) {
         ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
@@ -477,7 +497,7 @@ struct TableGrid: View {
                     if !m.locked { AddColumnMenu(m: m).padding(.horizontal, 10) }
                 }
                 Divider()
-                ForEach(rows) { r in
+                ForEach(cut.shown) { r in
                     HStack(spacing: 0) {
                         TitleCell(m: m, row: r) { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: rows.map(\.id)) }
                             .padding(.leading, CGFloat(min(r.depth, 6)) * 14)      // 2.5 Unteraufgaben
@@ -508,13 +528,15 @@ struct TableGrid: View {
             }
             .frame(minWidth: avail, alignment: .leading)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { avail = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs($0 - avail) > 1 { avail = $0 } }   // 2896: nur echte Aenderung neu bauen
         // schmale Spalte: Schattenkante zeigt, dass die Tabelle waagrecht weitergeht (links/rechts)
         .onScrollGeometryChange(for: [Bool].self) { g in
             [g.contentOffset.x > 1, g.contentSize.width - g.contentOffset.x - g.containerSize.width > 1]
         } action: { _, v in if v != more { more = v } }
         .overlay(alignment: .leading) { if more[0] { edgeShadow(toLeading: true) } }
         .overlay(alignment: .trailing) { if more[1] { edgeShadow(toLeading: false) } }
+            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total) }
+        }
     }
     @State private var more = [false, false]
     @Environment(\.colorScheme) private var scheme
@@ -794,6 +816,7 @@ func numText(_ n: Double, _ fmt: String?, _ show: String? = nil) -> String {
 struct BoardView: View {
     @ObservedObject var m: DBModel
     let view: [String: Any]?
+    var embedded = false
     @EnvironmentObject var store: Store
     @EnvironmentObject var nav: NavModel
     @State private var avail: CGFloat = 0
@@ -816,13 +839,15 @@ struct BoardView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(cols.enumerated()), id: \.offset) { _, col in
                         let items = col.ids.compactMap { byID[$0] }
+                        let cut = EmbedLimitLogic.cut(items, embedded: embedded)        // 2896: je Spalte hoechstens 25 Karten
                         let label = byStatus && col.id != nil ? (StatusLogic.symbols[col.id!] ?? "") + " " + col.label : col.label
                         VStack(alignment: .leading, spacing: 8) {
                             HStack { Chip(text: label, color: col.color); Text("\(items.count)").font(.caption).foregroundStyle(.secondary) }
-                            ForEach(items) { r in
-                                Button { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: m.rows(for: view).map(\.id)) } label: { Card(m: m, row: r, view: view, cover: false) }.buttonStyle(.plain)
+                            ForEach(cut.shown) { r in
+                                Button { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: rows.map(\.id)) } label: { Card(m: m, row: r, view: view, cover: false) }.buttonStyle(.plain)
                                     .draggable(String(r.id))
                             }
+                            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total, short: true) }
                             if m.canAdd {
                                 Button { Task { if let id = await m.add(store, props: newProps(group, col.id, byStatus: byStatus, editable: editable)) { nav.open(id, mode: view?["open"] as? String ?? "side") } } } label: {
                                     Label("Neu", systemImage: "plus").font(.caption)
@@ -848,7 +873,7 @@ struct BoardView: View {
             .overlay(alignment: .trailing) {                       // Hinweis: rechts geht es weiter
                 if !fit { LinearGradient(colors: [.clear, Color.primary.opacity(0.08)], startPoint: .leading, endPoint: .trailing).frame(width: 24).allowsHitTesting(false) }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { avail = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs($0 - avail) > 1 { avail = $0 } }   // 2896: nur echte Aenderung neu bauen
         } else { Text("Board braucht eine Auswahl-Eigenschaft").foregroundStyle(.secondary) }
     }
 }
@@ -963,11 +988,17 @@ struct FlowChips: View {
 struct GalleryView: View {
     @ObservedObject var m: DBModel
     let view: [String: Any]?
+    var embedded = false
     @EnvironmentObject var nav: NavModel
     var body: some View {
+        let rows = m.rows(for: view)
+        let cut = EmbedLimitLogic.cut(rows, embedded: embedded)                 // 2896: eingebettet hoechstens 25 Karten
         let big = (view?["card"] as? String) == "l", small = (view?["card"] as? String) == "s"
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: small ? 130 : big ? 240 : 170), spacing: 12)], spacing: 12) {
-            ForEach(m.rows(for: view)) { r in Button { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: m.rows(for: view).map(\.id)) } label: { Card(m: m, row: r, view: view) }.buttonStyle(.plain) }
+        VStack(alignment: .leading, spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: small ? 130 : big ? 240 : 170), spacing: 12)], spacing: 12) {
+                ForEach(cut.shown) { r in Button { nav.open(r.id, mode: view?["open"] as? String ?? "side", list: rows.map(\.id)) } label: { Card(m: m, row: r, view: view) }.buttonStyle(.plain) }
+            }
+            if cut.isCut { EmbedMoreButton(dbID: m.dbID, hidden: cut.hidden, total: cut.total) }
         }
     }
 }
