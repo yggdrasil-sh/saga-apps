@@ -418,9 +418,10 @@ final class ShellModel: NSObject, ObservableObject {
         defer { mfaChecking = false }
         await resumeAndLoad(pendingPath ?? "/")
     }
-    /// Einrichtung im Standardbrowser (url des Servers, ?user=<Anmeldename>)
+    /// Einrichtung im Standardbrowser (url des Servers). Ohne ?user=: accountName kommt aus /app/resume "name" und ist der
+    /// Anzeigename, nicht der Anmeldename - /security wuerde sonst "ein anderes Konto ist angemeldet" melden.
     func openMfaSetup() {
-        guard let u = MfaGate.setupURL(mfaGate, server: AppConfig.hasServer ? server : nil, user: accountName) else { return }
+        guard let u = MfaGate.setupURL(mfaGate, server: AppConfig.hasServer ? server : nil, user: nil) else { return }
         NSWorkspace.shared.open(u)
     }
 
