@@ -167,6 +167,15 @@ Kopplung/Serverwechsel, Tastatur-Bedienung, den Teil-Neuaufbau des Editors, das 
 Teilen und Kommentare (`test_sharing.py`, `test_comments.py`). Bildschirmfotos (`shots.py`, `dialoge.py`, `pubshots.py`,
 `shareshots.py`) landen in `build/shots/`.
 
+### pytest-Gesamtlauf mit einem Befehl
+
+`tools/linux-pytest.sh` kopiert alle versionierten Dateien auf den Testrechner (`HK_TEST_HOST` aus der Umgebung oder
+`tools/local.env`), startet dort den seriellen pytest-Gesamtlauf unter Xvfb mit eigenem D-Bus und gibt den pytest-Exit-Code
+zurück (ca. 10 Minuten). Weitere Argumente gehen an pytest (`tools/linux-pytest.sh tests/test_live.py -k bell`);
+`tools/linux-pytest.sh --inside` läuft direkt auf einem Fedora-Rechner mit den Paketen aus `tests/run-container.sh`.
+**Der Xvfb-Bildschirm muss mindestens 1400x900 groß sein** (das Skript setzt `-screen 0 1400x900x24`). Mit dem Standard von
+`xvfb-run` (640x480x8) schlagen rund 15 Tests scheinbar grundlos fehl (Seitenleiste, Tabs, Galerie-Spalten, Glocke).
+
 ### Auf dem Testrechner
 
 `tools/linux-test.sh linux/tests/<test>.py` kopiert den Stand per SSH auf einen Testrechner und startet die App dort

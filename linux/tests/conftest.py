@@ -74,6 +74,10 @@ def srv():
     live.reset()
     chat.clear()
     _mem.clear()
+    from hlidskjalf import chatmedia
+    chatmedia.clear()                             # 2801: Chat-Referenzen (REFS), Vorschaubilder, Platten-Zwischenspeicher je Test neu
+    from hlidskjalf.chatview import ChatList
+    ChatList.arch_open = False                    # 2801: Klassenattribut ("Archiviert" aufgeklappt) lebte ueber Tests hinweg
     notifications.reset()
     ai.status, ai.known, ai.persona_only = {}, False, None
     from hlidskjalf.clipimg import forget_immich
@@ -89,6 +93,20 @@ def srv():
     yield s
     live.reset()
     idle()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _screen_size_check():
+    """Bugs-DB 2801: unter dem xvfb-run-Standard (640x480x8) schlagen ~15 Tests scheinbar grundlos fehl (Fenster gestaucht).
+    Bildschirm mindestens 1400x900: tools/linux-pytest.sh oder xvfb-run -s "-screen 0 1400x900x24"."""
+    import warnings
+    from gi.repository import Gdk
+    d = Gdk.Display.get_default()
+    mons = d.get_monitors() if d is not None else None
+    if mons is not None and mons.get_n_items():
+        g = mons.get_item(0).get_geometry()
+        if g.width < 1400 or g.height < 900:
+            warnings.warn(f"Bildschirm nur {g.width}x{g.height}: Tests brauchen 1400x900 (tools/linux-pytest.sh, Bugs-DB 2801)")
 
 
 @pytest.fixture(scope="session")
