@@ -6,6 +6,7 @@ func check(_ c: Bool, _ msg: String, line: Int = #line) {
     if c { passed += 1 } else { failed += 1; print("FEHLER Z.\(line): \(msg)") }
 }
 v2Tests()
+mfaGateTests()                                  // 2786
 fixTests()
 bughuntTests()
 mediaTests()

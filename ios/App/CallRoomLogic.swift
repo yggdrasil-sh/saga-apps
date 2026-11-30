@@ -496,11 +496,14 @@ enum CallRoom {
 // einzeln ({ok, n, dropped}) - dann Teilnehmerliste neu holen (hoechstens alle 2 s); aeltere lehnen das ganze Buendel mit
 // 400 ab - fkey/state dann nach der naechsten Liste an die verbliebenen Ziele erneut senden (APP-API "Uebergabe")
 extension CallRoom {
-    enum SignalReply: Equatable { case ok(dropped: [String]), rejected, gone, rateLimited(after: Double?), other }
+    enum SignalReply: Equatable { case ok(dropped: [String]), rejected, gone, rateLimited(after: Double?), other
+        /// 2786: 403 mfa_setup_required - nicht wiederholen, Warteschlangen verwerfen
+        case gate }
     /// Nachsende-Runden nach 400 je Aenderung der Liste (lehnt der Server ein Ziel der Liste dauerhaft ab: Abbruch)
     static let retryMax = 3
     static func signalReply(code: Int?, body: [String: Any]?) -> SignalReply {
         guard let code else { return .other }
+        if MfaGate.info(status: code, json: body) != nil { return .gate }
         if (200..<300).contains(code) { return .ok(dropped: (body?["dropped"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }) }
         if code == 400 { return .rejected }
         if code == 409 { return .gone }

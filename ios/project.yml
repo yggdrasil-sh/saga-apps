@@ -241,6 +241,8 @@ targets:
       - Shared/TaskSourceLogic.swift
       - Shared/TodayLineLogic.swift                        # 2.6 (2271): TodayData.line (Tageszeile, Widget)
       - Shared/DateFormats.swift
+      - Shared/MfaGateView.swift
+      - Shared/MfaGateLogic.swift                          # 2786: zweiter Faktor verlangt (strenge Sperre): nichts loeschen, nicht wiederholen
       - App/UpdateLogic.swift                              # Sparkle nur, wenn das Bauskript den Appcast eintraegt
       - App/HornTunnelLogic.swift                          # 2.5 A3: Medien-Tunnel fuer Web-Anrufe (gemeinsam mit der iOS-App)
       - App/HornTunnel.swift                               #   (Shell/ShellTunnel.swift: Bruecke hkTunnel, Entitlement network.server)

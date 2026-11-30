@@ -65,6 +65,7 @@ enum LiveReconnect: Equatable {
         case "limit": return .after(300)              // andere Verbindung hat uebernommen: nicht sofort neu
         case "auth": return .resumeSession
         case "account": return .stop
+        case "mfa": return .stop                      // 2786: zweiter Faktor verlangt - nicht neu verbinden, Pruefung beim Vordergrund
         default: return .after(5)                     // shutdown, slow, closed
         }
     }

@@ -19,6 +19,7 @@ struct RootView: View {
     #endif
     @StateObject private var nav = NavModel()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     /// Vordergrund fuer den Minutentakt: als @State, damit die lang laufende .task den AKTUELLEN Stand liest
     /// (`phase` wird dort beim Start der Aufgabe eingefroren - war die App da noch nicht aktiv, fiel der Takt aus)
     @State private var foreground = false
@@ -222,8 +223,10 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p == .active || p == .background { ClientLog.shared.life(p == .active ? "visible" : "hidden") }   // 2.5 clientlog1
-            if p == .active { Task { await store.refresh(); store.live.start(); await store.calls.checkActive(); await FirstStepsModel.shared.check(store) }; store.push.languageCheck() }
-            if p == .active { Task { await store.saga.resync() } }
+            // 2786: zweiter Faktor verlangt: nur /app/resume erneut versuchen (Store.recheckMfaGate), sonst nichts anfassen
+            if p == .active, store.mfaGate != nil { Task { await store.recheckMfaGate() } }
+            else if p == .active { Task { await store.refresh(); store.live.start(); await store.calls.checkActive(); await FirstStepsModel.shared.check(store) }; store.push.languageCheck() }
+            if p == .active, store.mfaGate == nil { Task { await store.saga.resync() } }
             // 2.6 K-G (2275): Entwurf der Teilen-Erweiterung liegt bereit (Mitteilung nicht erlaubt bzw. nicht angetippt) - still,
             // wenn keiner da ist
             if p == .active, ShareDraftLogic.platformOK,
@@ -308,6 +311,15 @@ struct RootView: View {
     var body: some View {
         withEvents
         .overlay(alignment: .topLeading) { LiveLamp(live: store.live, store: store).padding(.leading, 2) }   // 3.11.: gruen live, rot gespeicherter Stand
+        .overlay {                                                       // 2786: zweiter Faktor verlangt (strenge Sperre)
+            if let g = store.mfaGate {
+                MfaGateView(message: g.message, checking: store.mfaChecking,
+                            setup: { if let u = store.mfaSetupURL { openURL(u) } },
+                            recheck: { Task { await store.recheckMfaGate(force: true) } },
+                            signOut: { Task { await store.logout() } })
+                    .background { Rectangle().fill(.background).ignoresSafeArea() }
+            }
+        }
         .sheet(isPresented: $showTrash) { TrashSheet().environmentObject(store) }
         // Kopplungslink: Rueckfrage hier - oder im Anmeldebildschirm, solange der vorne liegt
         // (nur hier zuruecksetzen, solange die Rueckfrage hier liegt: sonst loescht das Ausblenden beim Wechsel zum

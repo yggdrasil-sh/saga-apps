@@ -28,7 +28,7 @@ final class LiveHub: ObservableObject {
 
     /// Verbinden (App im Vordergrund, angemeldet). Mehrfach aufrufbar.
     func start() {
-        guard task == nil, let store, AppConfig.hasServer, !store.needsLogin else { return }
+        guard task == nil, let store, AppConfig.hasServer, !store.needsLogin, store.mfaGate == nil else { return }   // 2786: bei verlangtem zweitem Faktor nicht verbinden
         task = Task { [weak self] in await self?.run() }
     }
     /// Trennen (Hintergrund, Abmelden)
@@ -40,11 +40,12 @@ final class LiveHub: ObservableObject {
         while !Task.isCancelled {
             let wait = await connectOnce()
             if Task.isCancelled { break }
+            if store?.mfaGate != nil { task = nil; connected = false; return }      // 2786: Sperre - nicht neu verbinden
             switch wait {
             case .stop: task = nil; connected = false; return
             case .now: continue
             case .resumeSession:
-                if await store?.resumeSession() != .ok { try? await Task.sleep(for: .seconds(30)) }
+                if await store?.resumeSession() != .ok, store?.mfaGate == nil { try? await Task.sleep(for: .seconds(30)) }
             case .after(let s): try? await Task.sleep(for: .seconds(s))
             }
         }
@@ -58,6 +59,7 @@ final class LiveHub: ObservableObject {
         do {
             let (bytes, code, _) = try await store.openStream(path, headers: lastID.map { ["Last-Event-ID": $0] } ?? [:], session: session)
             if code == 401 { return .resumeSession }
+            if code == 403, store.mfaGate != nil { return .stop }                   // 2786: zweiter Faktor verlangt (Store hat es vermerkt)
             if code == 404 || code == 405 { return .stop }                     // aelterer Server ohne Live-Kanal
             guard code == 200 else { fails += 1; return .after(LiveReconnect.backoff(fails)) }
             lastLine = Date()
@@ -111,7 +113,10 @@ final class LiveHub: ObservableObject {
             Task { await store?.ustatus.load() }                          // 2.6: eigener Status (Ablauf/Ruhezeit verpasst)
             Task { await store?.saga.resync() }                           // 2515: Auftraege (ai.job.changed verpasst)
             Task { await store?.todayLine.resync() }                      // 2.6 (2271): ai.today.changed verpasst
-        case "bye": return LiveReconnect.after(bye: d["reason"] as? String ?? "closed")
+        case "bye":
+            let why = d["reason"] as? String ?? "closed"
+            if MfaGate.isGateBye(why) { store?.mfaGateFromLive() }                  // 2786: bye {reason: "mfa"}: nicht neu verbinden
+            return LiveReconnect.after(bye: why)
         case "reset":
             lastID = nil
             store?.forgetNoteCursor()                                     // Server-Vorgabe: nach reset den ganzen Baum laden

@@ -457,7 +457,7 @@ final class CallManager: NSObject, ObservableObject {
             if roomMode, sigRounds < CallRoom.retryMax, L.targets.contains(where: { CallRoom.signalType(make($0)) == "state" }) {
                 sigRounds += 1; stateRetry = true; rosterPull()
             }
-        case .rateLimited, .other: break                                // 429: nur im Knoten-Anruf (hornSend) wiederholt
+        case .rateLimited, .other, .gate: break                         // 429: nur im Knoten-Anruf (hornSend) wiederholt; 2786: Sperre nie
         }
     }
     /// 2.5 (9.11.): Teilnehmerliste neu holen (GET /api/calls/{id}), hoechstens alle 2 s

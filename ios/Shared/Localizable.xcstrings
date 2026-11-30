@@ -93707,6 +93707,176 @@
           }
         }
       }
+    },
+    "Zweiter Faktor nötig" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zweiter Faktor nötig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Second factor required"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se requiere un segundo factor"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Требуется второй фактор"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ต้องใช้การยืนยันตัวตนขั้นที่สอง"
+          }
+        }
+      }
+    },
+    "Dein Konto verlangt einen zweiten Faktor (Passkey oder Authenticator-App). Richte ihn im Browser ein, danach geht es hier weiter." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Konto verlangt einen zweiten Faktor (Passkey oder Authenticator-App). Richte ihn im Browser ein, danach geht es hier weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account requires a second factor (passkey or authenticator app). Set it up in the browser, then you can continue here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu cuenta exige un segundo factor (passkey o app de autenticación). Configúralo en el navegador y después podrás seguir aquí."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для вашей учётной записи требуется второй фактор (passkey или приложение-аутентификатор). Настройте его в браузере, после этого можно продолжить здесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บัญชีของคุณต้องใช้การยืนยันตัวตนขั้นที่สอง (passkey หรือแอปยืนยันตัวตน) โปรดตั้งค่าในเบราว์เซอร์ แล้วกลับมาใช้งานต่อที่นี่"
+          }
+        }
+      }
+    },
+    "Im Browser einrichten" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Browser einrichten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set up in browser"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurar en el navegador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настроить в браузере"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตั้งค่าในเบราว์เซอร์"
+          }
+        }
+      }
+    },
+    "Erneut prüfen" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut prüfen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobar de nuevo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверить снова"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตรวจสอบอีกครั้ง"
+          }
+        }
+      }
+    },
+    "Nicht gespeichert – lokal gesichert. Zweiter Faktor nötig: Richte ihn ein, danach wird gespeichert." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht gespeichert – lokal gesichert. Zweiter Faktor nötig: Richte ihn ein, danach wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved – backed up locally. Second factor required: set it up, then your changes will be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No guardado – copia local hecha. Se requiere un segundo factor: configúralo y después se guardará."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не сохранено – копия сохранена на устройстве. Требуется второй фактор: настройте его, после этого изменения сохранятся."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยังไม่ได้บันทึก – สำรองไว้ในเครื่องแล้ว ต้องใช้การยืนยันตัวตนขั้นที่สอง ตั้งค่าก่อน แล้วระบบจะบันทึกให้"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -15,12 +15,15 @@ struct AppPage: Codable, Hashable {
 
 enum APIError: LocalizedError {
     case noToken, http(Int, String), other(String)
+    /// 2786: 403 mfa_setup_required (zweiter Faktor verlangt) - kein Rechte-/Anmeldefehler, nichts loeschen, nicht wiederholen
+    case mfaSetup(String)
     var errorDescription: String? {
         switch self {
         case .noToken: return String(localized: "Kein App-Schlüssel – in der App unter Einstellungen eintragen.")
         case .http(401, let m): return m.isEmpty ? String(localized: "Schlüssel ungültig oder widerrufen.") : m
         case .http(let c, let m): return m.isEmpty ? String(localized: "Server-Fehler \(c)") : m
         case .other(let m): return m
+        case .mfaSetup(let m): return m.isEmpty ? String(localized: "Zweiter Faktor nötig") : m
         }
     }
 }

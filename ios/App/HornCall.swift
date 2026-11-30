@@ -1362,6 +1362,7 @@ extension CallManager {
     /// Ein POST /signal an mehrere Geraete (nur an Geraete in der signierten Liste ihrer Person)
     func hornSend(_ bodies: [String: String], rateTry: Int = 0, rateSince: Int = 0) async {
         guard let store, let id, let dev = myDevice, !ending, !bodies.isEmpty else { return }
+        if store.mfaGate != nil { rateQ.clear(); sigRetry = [:]; return }   // 2786: zweiter Faktor verlangt - nichts senden, nichts wiederholen
         var sig: [String: String] = [:]
         for (d, body) in bodies {
             guard let L = await hornLink(d) else { continue }
@@ -1370,7 +1371,9 @@ extension CallManager {
         guard !sig.isEmpty, !ending else { return }
         let since = rateTry == 0 ? rateQ.supersede(bodies.filter { sig[$0.key] != nil }) : rateSince   // 2437: frische Sendung ersetzt wartende aeltere
         let r = try? await store.apiResponse("api/calls/\(id)/signal", method: "POST", body: ["device": dev, "signals": sig])
+        if store.mfaGate != nil { rateQ.clear(); sigRetry = [:]; return }   // 2786: Sperre (Anfrage warf mfaSetup): Warteschlangen verwerfen
         switch CallRoom.signalReply(code: r?.1, body: r.flatMap { ShareJSON.obj($0.0) }) {
+        case .gate: rateQ.clear(); sigRetry = [:]                          // 2786: 403 mfa_setup_required: nie wiederholen
         case .gone: remoteEnded(reason: "gone")
         case .ok(let dropped):
             for d in sig.keys where !dropped.contains(d) { sigRetry[d] = nil }   // angekommen: nichts Aelteres nachsenden

@@ -13,11 +13,15 @@ import WidgetKit
 /// Menueleisten-Erfassung, Spotlight, Sparkle (ShellExtras), QR-Kopplung und `saga://new` nativ.
 @MainActor
 final class ShellModel: NSObject, ObservableObject {
-    enum Phase: Equatable { case starting, signIn, web }
+    enum Phase: Equatable { case starting, signIn, web, mfa }   // mfa (2786): zweiter Faktor verlangt, nichts geloescht
 
     static let shared = ShellModel()
 
     @Published var phase: Phase = .starting
+    /// 2786: Server verlangt einen zweiten Faktor (403 mfa_setup_required): Geraete-Schluessel bleibt, Seite wird nicht geladen
+    @Published var mfaGate: MfaGateInfo?
+    @Published var mfaChecking = false
+    private var mfaState = MfaGate.State()
     @Published var loading = true                     // Ladeanzeige ueber der Web-Ansicht (bis `ready`/erstes Laden)
     @Published var offline = false                    // lokale Offline-Seite wird gezeigt
     @Published var busy = false
@@ -81,7 +85,7 @@ final class ShellModel: NSObject, ObservableObject {
         }
         let nc = NotificationCenter.default
         nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.send(["type": "active", "active": true]) }
+            Task { @MainActor in self?.send(["type": "active", "active": true]); await self?.recheckMfaGate() }   // 2786
         }
         nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.send(["type": "active", "active": false]); self?.reloadWidgets(force: true) }
@@ -109,7 +113,9 @@ final class ShellModel: NSObject, ObservableObject {
 
     /// Sitzung mit dem Geraete-Schluessel erneuern und eine eigene Adresse laden
     func resumeAndLoad(_ path: String) async {
-        phase = .web; loading = true
+        let wasGate = phase == .mfa                          // 2786: bei Pruefung im Sperr-Zustand nicht zur leeren Web-Ansicht wechseln
+        if !wasGate { phase = .web }
+        loading = !wasGate
         lastResume = Date()
         resuming = true
         let r = await resume()
@@ -118,7 +124,12 @@ final class ShellModel: NSObject, ObservableObject {
         let target = pendingPath ?? path
         pendingPath = nil
         switch r {
-        case .ok: load(target); signedIn()
+        case .gate(let g):                                  // 2786: nichts loeschen, nichts laden, Zustand zeigen
+            mfaState.enter(g); mfaGate = g; mfaChecking = false
+            loading = false; phase = .mfa
+            pendingPath = target == "/" ? nil : target
+        case .ok: mfaState.leave(); mfaGate = nil; load(target); signedIn()
+        case .offline where wasGate: pendingPath = target == "/" ? nil : target; loading = false   // kein Netz: Sperre bleibt sichtbar
         case .offline: load(target)                        // offline: Seite trotzdem laden (Cookie/Service Worker), sonst Offline-Seite
         case .rejected:
             await clearLocal()
@@ -127,15 +138,19 @@ final class ShellModel: NSObject, ObservableObject {
         }
     }
 
-    enum ResumeResult { case ok, rejected, offline }
+    enum ResumeResult: Equatable { case ok, rejected, offline, gate(MfaGateInfo) }
 
     private func resume() async -> ResumeResult {
         guard AppConfig.isAllowedServer(server), let tok = ShellKeys.deviceToken() else { return .rejected }
         var body: [String: Any] = ["device_token": tok]
         if AppConfig.hasToken { body["app_key"] = AppConfig.token }      // Widget-Schluessel diesem Geraet zuordnen
         guard let (d, http) = await post("app/resume", body) else { return .offline }
-        if http.statusCode == 401 || http.statusCode == 403 { return .rejected }
-        guard http.statusCode == 200 else { return .offline }
+        switch MfaGate.resumeVerdict(status: http.statusCode, body: d) {
+        case .gate(let g): return .gate(g)                  // 2786: Schluessel behalten
+        case .rejected: return .rejected
+        case .offline: return .offline
+        case .ok: break
+        }
         await adoptCookies(http)
         if let n = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["name"] as? String { setAccount(n) }
         return .ok
@@ -369,12 +384,14 @@ final class ShellModel: NSObject, ObservableObject {
 
     /// Abmelden: Geraete-Anmeldung beim Server loeschen, Schluessel und alle Website-Daten weg (docs 7.3)
     func signOut() async {
+        mfaState.leave(); mfaGate = nil; mfaChecking = false
         if let tok = ShellKeys.deviceToken() { _ = await post("app/forget", ["device_token": tok]) }
         await clearLocal()
         phase = .signIn
     }
 
     private func clearLocal() async {
+        mfaState.leave(); mfaGate = nil; mfaChecking = false
         ShellKeys.setDeviceToken(nil)
         AppConfig.token = ""
         setAccount("")
@@ -390,6 +407,21 @@ final class ShellModel: NSObject, ObservableObject {
         tunnel.closeAll()
         dictation.cancelAll()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    // MARK: Zweiter Faktor verlangt (2786)
+
+    /// Zurueck im Vordergrund bzw. "Erneut pruefen": /app/resume erneut; 200 = eingerichtet -> normal weiter
+    func recheckMfaGate(force: Bool = false) async {
+        guard phase == .mfa, !mfaChecking, mfaState.shouldRecheck(now: Date(), every: force ? 0 : 3) else { return }
+        mfaChecking = true
+        defer { mfaChecking = false }
+        await resumeAndLoad(pendingPath ?? "/")
+    }
+    /// Einrichtung im Standardbrowser (url des Servers, ?user=<Anmeldename>)
+    func openMfaSetup() {
+        guard let u = MfaGate.setupURL(mfaGate, server: AppConfig.hasServer ? server : nil, user: accountName) else { return }
+        NSWorkspace.shared.open(u)
     }
 
     // MARK: Bruecke Web -> Huelle (docs Abschnitt 3)

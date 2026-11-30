@@ -648,6 +648,11 @@ final class PageDoc: ObservableObject {
             if access.updatedBy != nil && access.updatedBy?.me != true { access.updatedBy = SharePerson(name: "", me: true) }   // "zuletzt geaendert von" bin jetzt ich
             if parentSchema != nil { store.dataChanged() }          // Eintrag einer Datenbank: Titel in den Ansichten aktualisieren
         } catch {
+            if case APIError.mfaSetup = error {                      // 2786: zweiter Faktor verlangt - Entwurf bleibt, kein Wiederholen (Store sendet nach der Einrichtung nach)
+                self.error = String(localized: "Nicht gespeichert – lokal gesichert. Zweiter Faktor nötig: Richte ihn ein, danach wird gespeichert.")
+                retry?.cancel(); retry = nil
+                return
+            }
             ClientLog.shared.save((error as? URLError).map { [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost].contains($0.code) } == true ? "offline" : "error")
             self.error = String(localized: "Nicht gespeichert – lokal gesichert, neuer Versuch folgt (\(error.localizedDescription)).")
             scheduleRetry(store)

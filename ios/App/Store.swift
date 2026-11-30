@@ -35,6 +35,12 @@ final class Store: ObservableObject {
     @Published var reachable = true
     /// Anmeldebildschirm abgebrochen (Server bekannt): Zwischenspeicher zeigen, Anmelden ueber den Hinweis oben
     @Published var loginPostponed = false
+    /// 2786: Server verlangt einen zweiten Faktor (strenge Sperre, 403 mfa_setup_required): nichts loeschen, nichts wiederholen,
+    /// Abgleich ruht, die App zeigt "Zweiter Faktor noetig" (MfaGateView). nil = keine Sperre.
+    @Published private(set) var mfaGate: MfaGateInfo?
+    @Published var mfaChecking = false
+    private var gateState = MfaGate.State()
+    private var mfaProbe = false
     @Published var pendingPair: PairRequest?               // Kopplungslink wartet auf Bestaetigung
     @Published var serverVersion: String?                // aus /api/version
     /// 2.5: Faehigkeiten des Servers (/api/version "features"); aeltere Server: leer -> alles wie bisher
@@ -154,6 +160,7 @@ final class Store: ObservableObject {
         guard AppConfig.hasServer, let url = URL(string: AppConfig.server.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + path)
         else { throw APIError.other(String(localized: "Ungültige Adresse")) }
         for attempt in 0..<2 {
+            guard gateState.allowsRequest(probe: mfaProbe) else { throw APIError.mfaSetup(gateState.info?.message ?? "") }   // 2786
             var req = URLRequest(url: url, timeoutInterval: 90)
             req.httpMethod = method; req.httpShouldHandleCookies = false
             req.setValue("1", forHTTPHeaderField: "X-Hlidskjalf"); req.setValue("1", forHTTPHeaderField: "X-Saga")
@@ -172,6 +179,7 @@ final class Store: ObservableObject {
             guard (200..<300).contains(code) else {
                 var d = Data()
                 for try await b in bytes { d.append(b); if d.count > 65_536 { break } }
+                if let g = MfaGate.info(status: code, body: d) { enterMfaGate(g) }      // 2786: Live-Kanal/Assistent stehen still
                 return (bytes, code, d)
             }
             return (bytes, code, nil)
@@ -270,6 +278,8 @@ final class Store: ObservableObject {
     private func send(_ base: URLRequest, stale: (@MainActor () -> Bool)? = nil,
                       _ run: (URLRequest) async throws -> (Data, URLResponse)) async throws -> (Data, Int) {
         for attempt in 0..<2 {
+            // 2786: bei verlangtem zweitem Faktor geht nichts mehr raus (ausser der Pruefung beim Vordergrund)
+            guard gateState.allowsRequest(probe: mfaProbe) else { throw APIError.mfaSetup(gateState.info?.message ?? "") }
             var req = base
             if let url = req.url { for (k, v) in await cookies(for: url) { req.setValue(v, forHTTPHeaderField: k) } }
             req.setValue(AppConfig.appLanguage, forHTTPHeaderField: "Accept-Language")   // Fehlertexte des Servers in der App-Sprache
@@ -287,6 +297,7 @@ final class Store: ObservableObject {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code > 0, !reachable { reachable = true }                 // jede Antwort (auch 4xx/5xx): Server erreichbar
             ClientLog.shared.net(url: req.url, method: req.httpMethod ?? "GET", status: code, ms: Date().timeIntervalSince(t0) * 1000)   // 2.5 clientlog1: Ringpuffer, 5xx als Fehler
+            if let g = MfaGate.info(status: code, body: data) { enterMfaGate(g); throw APIError.mfaSetup(g.message) }   // 2786: kein Rechtefehler
             guard code == 401 else { return (data, code) }
             cookieHeader = nil
             guard attempt == 0 else { break }
@@ -294,6 +305,7 @@ final class Store: ObservableObject {
             let r = await resumeSession()
             if r == .offline { throw APIError.other(String(localized: "Server nicht erreichbar")) }
             if r == .rejected { break }
+            if r == .gate { throw APIError.mfaSetup(gateState.info?.message ?? "") }
             // inzwischen neu angemeldet (evtl. anderes Konto): nicht mit dem alten Stand wiederholen
             if Task.isCancelled || stale?() == true { throw CancellationError() }
         }
@@ -306,11 +318,12 @@ final class Store: ObservableObject {
     /// ... ueber eine eigene Sitzung (2274 Diktat: ohne Cache)
     func sendQuiet(_ req: URLRequest, session: URLSession) async throws -> (Data, Int) { try await send(req) { try await session.data(for: $0) } }
 
-    enum ResumeResult { case ok, rejected, offline }
+    enum ResumeResult { case ok, rejected, offline, gate }
     private var resuming: Task<ResumeResult, Never>?
 
     /// Sitzung mit dem Geraete-Schluessel erneuern (gleichzeitige Anfragen teilen sich einen Versuch)
     func resumeSession() async -> ResumeResult {
+        guard gateState.allowsRequest(probe: mfaProbe) else { return .gate }      // 2786: Sperre aktiv, nur die Pruefung darf
         if let t = resuming { return await t.value }
         let t = Task { await doResume() }
         resuming = t
@@ -330,8 +343,12 @@ final class Store: ObservableObject {
         if AppConfig.hasToken { body["app_key"] = AppConfig.token }      // Widget-Schluessel diesem Geraet zuordnen (Einstellungen: eine Liste)
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let r = try? await URLSession.shared.data(for: req), let http = r.1 as? HTTPURLResponse else { return .offline }
-        if http.statusCode == 401 || http.statusCode == 403 { DeviceKey.set(nil); return .rejected }   // abgemeldet/gesperrt (gilt nur fuer diesen Server)
-        guard http.statusCode == 200 else { return .offline }
+        switch MfaGate.resumeVerdict(status: http.statusCode, body: r.0) {
+        case .gate(let g): enterMfaGate(g); return .gate                    // 2786: zweiter Faktor verlangt - Schluessel BEHALTEN
+        case .rejected: DeviceKey.set(nil); return .rejected                 // abgemeldet/gesperrt (gilt nur fuer diesen Server)
+        case .offline: return .offline
+        case .ok: break
+        }
         await storeCookies(http, url)
         return .ok
     }
@@ -530,7 +547,7 @@ final class Store: ObservableObject {
         if RefreshPolicy.due(last: lastRefresh, now: now, liveConnected: live.connected, treeEvents: live.treeEvents) { await refresh(quiet: true); return }
         // Live-Kanal verbunden, Seitenbaum noch nicht wieder dran: alles andere (klein) weiter jede Minute wie bisher -
         // Mit mir geteilt, andere Server, Glocke, Chats, KI, Heute (Aufgaben/Termine), liegengebliebene Entwuerfe
-        guard RefreshPolicy.due(last: max(lastRefresh, lastLight), now: now, liveConnected: false), !needsLogin else { return }
+        guard RefreshPolicy.due(last: max(lastRefresh, lastLight), now: now, liveConnected: false), !needsLogin, mfaGate == nil else { return }
         lastLight = now
         await loadShared()
         Task { await loadFedShared() }
@@ -1247,8 +1264,43 @@ final class Store: ObservableObject {
         ChatVideoUploads.shared.cancelAll()                             // 2.4: laufende Video-Uploads verwerfen
         await clearAccountData(keepWebCookies: false)
         if switchingServer { serverVersion = nil; minApp = nil }
+        leaveMfaGate()                                                   // 2786: nach dem Abmelden gibt es nichts mehr zu sperren
         needsLogin = true
     }
+
+    // MARK: Zweiter Faktor verlangt (2786)
+
+    /// Sperre merken: Live-Kanal aus, Anfragen stehen still, Oberflaeche zeigt "Zweiter Faktor noetig". Loescht NICHTS.
+    func enterMfaGate(_ i: MfaGateInfo) {
+        guard gateState.info != i else { return }
+        gateState.enter(i); mfaGate = i; mfaChecking = false
+        live.stop()
+    }
+    private func leaveMfaGate() { gateState.leave(); mfaGate = nil; mfaChecking = false }
+    /// Live-Kanal meldet bye {reason: "mfa"} (ohne Text/Adresse)
+    func mfaGateFromLive() { enterMfaGate(gateState.info ?? MfaGateInfo(message: "", url: "")) }
+    /// Zurueck im Vordergrund bzw. "Erneut pruefen": /app/resume (mit Geraete-Schluessel) bzw. eine Anfrage entscheidet;
+    /// 200 = eingerichtet -> normal weiter, wieder 403 mfa_setup_required = noch offen. Gedrosselt (force: Knopfdruck).
+    func recheckMfaGate(force: Bool = false) async {
+        guard gateState.active, !mfaChecking, gateState.shouldRecheck(now: Date(), every: force ? 0 : 3) else { return }
+        mfaChecking = true; mfaProbe = true
+        defer { mfaProbe = false; mfaChecking = false }
+        if DeviceKey.get() != nil {
+            let r = await resumeSession()
+            switch r {
+            case .gate, .offline: return                                      // noch offen bzw. kein Netz: Sperre bleibt
+            case .rejected: leaveMfaGate(); needsLogin = true; return           // Schluessel gilt nicht mehr (nur ohne Sperren-Kennung)
+            case .ok: break
+            }
+        }
+        leaveMfaGate()                                                        // ohne Schluessel entscheidet der Abgleich (setzt die Sperre ggf. neu)
+        mfaProbe = false
+        cookieHeader = nil
+        await refresh()
+        if !gateState.active && !needsLogin { live.start(); push.appStarted(); await chat.load() }
+    }
+    /// Einrichtungsseite im Browser (url des Servers, ?user=<Anmeldename>)
+    var mfaSetupURL: URL? { MfaGate.setupURL(mfaGate, server: AppConfig.hasServer ? AppConfig.server : nil, user: AppConfig.serverOrigin.flatMap { DraftOwner.app.account(origin: $0) }) }   // Anmeldename (Konto-ID der Entwuerfe)
 
     /// Alles Lokale eines Kontos verwerfen: Liste, Zwischenspeicher, Abgleich-Stand, Systemsuche, Web-Daten, Live/Glocke/
     /// Chat/Push im Speicher, Startseite. `keepWebCookies`: Kontowechsel ohne Abmelden - die Sitzung der NEUEN Anmeldung

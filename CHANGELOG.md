@@ -8,6 +8,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **iOS/iPadOS und Mac: „Zweiter Faktor nötig“ statt Abmelden** (2786, Server mit `mfagate1`, APP-API „strenge Sperre“):
+  Antwortet der Server mit `403 mfa_setup_required` (auch auf `/app/resume`) oder schließt/meldet `4430` bzw.
+  `bye {reason: "mfa"}`, bleibt alles erhalten – Geräte-Schlüssel, Zwischenspeicher, Chat. Es wird nichts wiederholt
+  (Signal-Warteschlange, Speichern, Live-Kanal ruhen), und die App zeigt „Zweiter Faktor nötig“ mit „Im Browser
+  einrichten“ (öffnet die Einrichtung mit `?user=`), „Erneut prüfen“ und „Abmelden“. Zurück im Vordergrund wird
+  `/app/resume` erneut versucht; ist die Pflicht erfüllt, geht es normal weiter. Übersetzt in en, es, ru, th.
+
 - **iOS/iPadOS und Mac: Diktat im Ort „Saga“** (2274, K-F, APP-API-KI §15, Server mit `aistt1`): Am Eingabefeld
   (Frage und „Als Auftrag“) gibt es den Knopf „Diktieren“. Gerät zuerst – SpeechAnalyzer mit SpeechTranscriber, Rückfall
   DictationTranscriber, Sprache = App-Sprache; fehlt das Sprachpaket, lädt es das System („Sprachpaket wird geladen …“).

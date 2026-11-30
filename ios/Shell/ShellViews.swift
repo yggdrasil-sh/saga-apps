@@ -14,6 +14,13 @@ struct ShellRootView: View {
                     .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
             }
             if model.phase == .signIn { ShellSignInView(model: model) }
+            if model.phase == .mfa {                                   // 2786: zweiter Faktor verlangt
+                MfaGateView(message: model.mfaGate?.message ?? "", checking: model.mfaChecking,
+                            setup: { model.openMfaSetup() },
+                            recheck: { Task { await model.recheckMfaGate(force: true) } },
+                            signOut: { Task { await model.signOut() } })
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
             if model.phase == .starting { ProgressView().controlSize(.large) }
             if let t = model.toast {
                 VStack {
