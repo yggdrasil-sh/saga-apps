@@ -14,12 +14,6 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   (Signal-Warteschlange, Speichern, Live-Kanal ruhen), und die App zeigt „Zweiter Faktor nötig“ mit „Im Browser
   einrichten“ (öffnet die Einrichtung, auf iOS mit `?user=`), „Erneut prüfen“ und „Abmelden“. Zurück im Vordergrund wird
   `/app/resume` erneut versucht; ist die Pflicht erfüllt, geht es normal weiter. Übersetzt in en, es, ru, th.
-- **Linux: Zustand „Zweiter Faktor nötig“** (2786, Server mit `mfagate1`): Antwortet der Server mit `403`
-  `mfa_setup_required` (auch auf `/app/resume`) oder schließt `/api/collab` mit 4430 bzw. der Live-Kanal mit `bye`
-  `mfa`, löscht die App nichts (Geräte-Schlüssel, Zwischenspeicher bleiben), wiederholt nichts und verbindet nicht neu;
-  der Abgleich ruht. Eine eigene Seite bietet „Im Browser einrichten“ (mit `?user=`), „Erneut prüfen“ und „Abmelden“.
-  Wird das Fenster wieder aktiv, versucht die App `/app/resume` erneut und macht nach erfüllter Pflicht normal weiter.
-
 - **iOS/iPadOS und Mac: Diktat im Ort „Saga“** (2274, K-F, APP-API-KI §15, Server mit `aistt1`): Am Eingabefeld
   (Frage und „Als Auftrag“) gibt es den Knopf „Diktieren“. Gerät zuerst – SpeechAnalyzer mit SpeechTranscriber, Rückfall
   DictationTranscriber, Sprache = App-Sprache; fehlt das Sprachpaket, lädt es das System („Sprachpaket wird geladen …“).
@@ -40,6 +34,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   höchstens 60 s; der Text landet an der Schreibmarke und wird nie von selbst gesendet. Aufträge mit diktierten Teilen
   gehen mit `input: "dictation"`, die Plan-Karte zeigt Mikrofon-Symbol + „Diktiert“ und ggf. ⚠ mit dem Warntext des Servers (du/Sie).
   Einstellungen › Saga: „Diktat nur auf dem Gerät“. Mikrofon-Recht wird erst beim Tippen erfragt.
+- **Linux: Zustand „Zweiter Faktor nötig“** (2786, Server mit `mfagate1`): Antwortet der Server mit `403`
+  `mfa_setup_required` (auch auf `/app/resume`) oder schließt `/api/collab` mit 4430 bzw. der Live-Kanal mit `bye`
+  `mfa`, löscht die App nichts (Geräte-Schlüssel, Zwischenspeicher bleiben), wiederholt nichts und verbindet nicht neu;
+  der Abgleich ruht. Eine eigene Seite bietet „Im Browser einrichten“ (mit `?user=`), „Erneut prüfen“ und „Abmelden“.
+  Wird das Fenster wieder aktiv, versucht die App `/app/resume` erneut und macht nach erfüllter Pflicht normal weiter.
 - **Android: Geteiltes an Saga als Auftrag** (2275, K-G, Server mit `aishare1`, APP-API-KI §14.1): Im Teilen-Dialog
   (Text oder Link aus einer anderen App) gibt es neben „Als Seite“/„Als Aufgabe“ die Option „{Name} soll sich kümmern …“
   – nur mit Aufträgen, Fähigkeit `ai_act` und Einwilligung. Sie führt in den Ort „Saga“: „Als Auftrag“ an, über dem Feld
