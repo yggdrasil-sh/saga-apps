@@ -14,8 +14,13 @@ import uuid
 import zlib
 from http.cookies import SimpleCookie
 
-from . import config, mfagate
+from . import VERSION, config, mfagate
 from .i18n import _, ui_language
+
+# 2881: echte App-Version im User-Agent und im Kopf X-Saga-App (<plattform>/<version>) - der Server zeigt sie dem Admin an
+# (nur Anzeige: welche Geraete noch eine alte App haben). Keine Geraete- oder Systemangaben.
+UA = "Hlidskjalf-Linux/" + VERSION
+APP_HEADER = "linux/" + VERSION
 
 # --- Bughunt D01: Personen ohne Namen nie als rohe Kennung zeigen ------------------------------------------------------
 # "~s545sgsgkkyhspqz" (bzw. "~x@host", "@~x@host") als Name -> "Unknown person (spqz)" / "Person on host (spqz)" -
@@ -281,7 +286,8 @@ class Client:
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("X-Saga", "1")                            # Schutz vor Cross-Site-Anfragen (Server ab 1.2)
         req.add_header("X-Hlidskjalf", "1")                      # ... und fuer aeltere Server
-        req.add_header("User-Agent", "Hlidskjalf-Linux/1.0")
+        req.add_header("User-Agent", UA)
+        req.add_header("X-Saga-App", APP_HEADER)
         req.add_header("Accept-Language", ACCEPT_LANGUAGE)       # Fehlermeldungen des Servers in der Sprache der App
         req.add_header("X-Saga-Chat", CHAT_V)                    # versteht Chats ueber Servergrenzen (saga-chat/v2, Server 2.3)
         req.add_header("Accept-Encoding", "gzip")                # grosse JSON-Listen komprimiert (falls der Server es kann)
@@ -535,7 +541,8 @@ class Client:
             req = urllib.request.Request(url, method="GET")
             req.add_header("X-Saga", "1")
             req.add_header("X-Hlidskjalf", "1")
-            req.add_header("User-Agent", "Hlidskjalf-Linux/1.0")
+            req.add_header("User-Agent", UA)
+            req.add_header("X-Saga-App", APP_HEADER)
             req.add_header("Accept-Language", ACCEPT_LANGUAGE)
             req.add_header("X-Saga-Chat", CHAT_V)
             ch = self.cookie_header_for(url)
@@ -623,7 +630,7 @@ class Client:
         Aufrufer ein neues; ohne token gilt die Sitzung (401: einmal still erneuern)."""
         for attempt in range(2):
             url = self.url(path)
-            hd = {"X-Saga": "1", "X-Hlidskjalf": "1", "User-Agent": "Hlidskjalf-Linux/1.0", "Accept-Language": ACCEPT_LANGUAGE,
+            hd = {"X-Saga": "1", "X-Hlidskjalf": "1", "User-Agent": UA, "X-Saga-App": APP_HEADER, "Accept-Language": ACCEPT_LANGUAGE,
                   "X-Saga-Chat": CHAT_V}
             hd.update(headers or {})
             if token:
@@ -665,7 +672,7 @@ class Client:
             if self.gate.blocks(path):
                 raise self.mfa_error()
             url = self.url(path)
-            hd = {"X-Saga": "1", "X-Hlidskjalf": "1", "User-Agent": "Hlidskjalf-Linux/1.0", "Accept-Language": ACCEPT_LANGUAGE,
+            hd = {"X-Saga": "1", "X-Hlidskjalf": "1", "User-Agent": UA, "X-Saga-App": APP_HEADER, "Accept-Language": ACCEPT_LANGUAGE,
                   "X-Saga-Chat": CHAT_V, "Accept": "text/event-stream", "Cache-Control": "no-cache"}
             if data is not None:
                 hd["Content-Type"] = "application/json"

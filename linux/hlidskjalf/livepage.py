@@ -29,8 +29,8 @@ def _ws_url():
 
 def _ws_headers():
     """Anmeldung wie der Live-Kanal (SSE): Geraete-Schluessel hkd_ als Bearer (ohne Origin), sonst die Sitzung (Cookie)"""
-    from .api import ACCEPT_LANGUAGE
-    h = {"User-Agent": "Hlidskjalf-Linux/1.0", "X-Saga": "1", "Accept-Language": ACCEPT_LANGUAGE}
+    from .api import ACCEPT_LANGUAGE, APP_HEADER, UA
+    h = {"User-Agent": UA, "X-Saga-App": APP_HEADER, "X-Saga": "1", "Accept-Language": ACCEPT_LANGUAGE}
     tok = config.get_device_token(config.settings.server)
     if tok and tok.startswith("hkd_"):
         h["Authorization"] = "Bearer " + tok

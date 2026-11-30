@@ -8,6 +8,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Linux: echte App-Version an den Server (2881):** Die Linux-App meldete fest „Hlidskjalf-Linux/1.0“. Jetzt trägt der
+  User-Agent die Version der App, dazu sendet sie den Kopf `X-Saga-App: linux/<version>`. Der Server zeigt sie nur dem Admin
+  („Geräte & Apps“), damit vor der strengen 2FA-Sperre sichtbar ist, welche Geräte noch alt sind. Nur Plattform und Version,
+  kein Gerätemodell, keine Systemangaben.
 - **iOS/iPadOS: eingebettete Datenbanken zeigen höchstens 25 Zeilen** (2896): Eine Seite mit einer großen eingebetteten Tabelle
   (141 Zeilen × 14 Spalten) blockierte den Hauptthread rund 11 s, weil alle Zeilen auf einmal gebaut wurden. Tabelle, Liste und
   Galerie zeigen eingebettet nun höchstens 25 Zeilen, das Board 25 Karten je Spalte; darunter öffnet „Alle N anzeigen“ bzw.
