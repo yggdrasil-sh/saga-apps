@@ -52,7 +52,18 @@ final class Store: ObservableObject {
     @Published var coverGallery: CoverGalleryLogic.Listing?
     var coverGalleryOrigin: String?                      // Server, fuer den coverGallery gilt
     @Published var minApp: String?                       // aelteste App-Version, die der Server voll unterstuetzt
-    var appTooOld: Bool { minApp.map { Store.versionLess(Store.appVersion, $0) } ?? false }
+    @Published var minAppStrict: String?                 // 2882: ab dieser Version verlangt der Server den zweiten Faktor (min_app_strict)
+    /// 2882: noetige Version (Maximum aus min_app und min_app_strict), wenn diese App aelter ist; sonst nil.
+    /// Vergleich ueber die numerische appVersion (nie die Build-Nummer); unlesbare Angaben loesen keinen Hinweis aus.
+    var requiredApp: String? { MinApp.required(own: Store.appVersion, minApp: minApp, strict: minAppStrict) }
+    var appTooOld: Bool { requiredApp != nil }
+    private var versionThrottle = MinApp.Throttle()
+    /// 2882: Sperre "zweiter Faktor" (403/503 mfa_setup_required, Live-Kanal 4430/bye): /api/version hoechstens einmal je Minute
+    /// neu holen, damit der Hinweis "App zu alt" erscheint. Nur Anzeige: loescht nichts, meldet nicht ab.
+    func versionOnGateSignal() {
+        guard versionThrottle.due(now: Date()) else { return }
+        Task { await checkVersion() }
+    }
     nonisolated static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
     /// Angezeigte Version: "2.2.0" im offiziellen Release, sonst "2.2.0-rc.N" (Info.plist SagaVersionLabel, tools/version-label.sh).
     /// Vergleiche (minApp) laufen weiter ueber die numerische appVersion.
@@ -63,14 +74,18 @@ final class Store: ObservableObject {
     nonisolated static var appBuild: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
     /// "1.2.0" < "1.10.0" (SemVer, Zusaetze wie -beta werden ignoriert)
     nonisolated static func versionLess(_ a: String, _ b: String) -> Bool { ShareLogic.versionLess(a, b) }
-    /// Server-Version abfragen (oeffentlich, keine Anmeldung noetig); aeltere Server ohne /api/version: nichts anzeigen
+    /// Server-Version abfragen (oeffentlich, keine Anmeldung noetig); aeltere Server ohne /api/version (404): nichts anzeigen.
+    /// Kein Netz, Zeitfehler, unbrauchbare Antwort: der alte Stand bleibt (2882: kein Hinweis geht dadurch verloren oder entsteht).
     func checkVersion() async {
-        guard AppConfig.hasServer, let url = URL(string: AppConfig.server.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/version"),
-              let res = try? await URLSession.shared.data(from: url), (res.1 as? HTTPURLResponse)?.statusCode == 200,
-              let j = (try? JSONSerialization.jsonObject(with: res.0)) as? [String: Any] else { serverVersion = nil; minApp = nil; features = ServerFeatures(); return }
-        serverVersion = j["version"] as? String; minApp = j["min_app"] as? String
-        let f = ServerFeatures.parse(j); if f != features { features = f }
-        AppConfig.store.set(f.has(CaptureTargetLogic.feature), forKey: CaptureTargetLogic.featureKey)   // Kurzbefehl offline
+        guard AppConfig.hasServer, let url = URL(string: AppConfig.server.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/version") else { return }
+        let res = try? await URLSession.shared.data(from: url)
+        guard let f = MinApp.fetch(status: (res?.1 as? HTTPURLResponse)?.statusCode, body: res?.0) else { return }
+        guard case .info(let m, let st) = f, let d = res?.0, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else {
+            serverVersion = nil; minApp = nil; minAppStrict = nil; features = ServerFeatures(); return
+        }
+        serverVersion = j["version"] as? String; minApp = m; minAppStrict = st
+        let f2 = ServerFeatures.parse(j); if f2 != features { features = f2 }
+        AppConfig.store.set(f2.has(CaptureTargetLogic.feature), forKey: CaptureTargetLogic.featureKey)   // Kurzbefehl offline
         syncShareJobs()                                                  // 2.6 K-G (2275): Teilen-Option der Erweiterung
     }
     @Published var loading = false
@@ -180,6 +195,7 @@ final class Store: ObservableObject {
                 var d = Data()
                 for try await b in bytes { d.append(b); if d.count > 65_536 { break } }
                 if let g = MfaGate.info(status: code, body: d) { enterMfaGate(g) }      // 2786: Live-Kanal/Assistent stehen still
+                else if MinApp.isGateSignal(status: code, body: d) { versionOnGateSignal() }   // 2882: 503 mfa_setup_required
                 return (bytes, code, d)
             }
             return (bytes, code, nil)
@@ -298,6 +314,7 @@ final class Store: ObservableObject {
             if code > 0, !reachable { reachable = true }                 // jede Antwort (auch 4xx/5xx): Server erreichbar
             ClientLog.shared.net(url: req.url, method: req.httpMethod ?? "GET", status: code, ms: Date().timeIntervalSince(t0) * 1000)   // 2.5 clientlog1: Ringpuffer, 5xx als Fehler
             if let g = MfaGate.info(status: code, body: data) { enterMfaGate(g); throw APIError.mfaSetup(g.message) }   // 2786: kein Rechtefehler
+            if MinApp.isGateSignal(status: code, body: data) { versionOnGateSignal() }   // 2882: 503 mfa_setup_required: Version neu holen
             guard code == 401 else { return (data, code) }
             cookieHeader = nil
             guard attempt == 0 else { break }
@@ -1099,7 +1116,7 @@ final class Store: ObservableObject {
             await logout(switchingServer: true, forgetChat: false)        // alter Server/altes Konto: Schluessel, Cookies, Zwischenspeicher weg
             forgetNoteCursor()                                            // neue Anmeldung: Baum ganz laden
         }
-        AppConfig.server = server; cookieHeader = nil; serverVersion = nil; minApp = nil
+        AppConfig.server = server; cookieHeader = nil; serverVersion = nil; minApp = nil; minAppStrict = nil
         await storeCookies(http, url)
         let keys = adoptKeys(d, takeAppKey: loggedOut); deviceKeyTried = true
         var me = await identifyAccount()                                  // Entwuerfe gehoeren zu Server + Konto
@@ -1220,12 +1237,12 @@ final class Store: ObservableObject {
         }
         if AppConfig.hasServer && (DeviceKey.stored() != nil || !pages.isEmpty) { await logout(switchingServer: true) }
         forgetNoteCursor()                                                // Stand gilt nur fuer den alten Server
-        AppConfig.server = server; cookieHeader = nil; serverVersion = nil; minApp = nil
+        AppConfig.server = server; cookieHeader = nil; serverVersion = nil; minApp = nil; minAppStrict = nil
         needsLogin = true
     }
 
     /// Server-Adresse geaendert (gleicher Server): neu verbinden
-    func serverChanged() async { cookieHeader = nil; serverVersion = nil; minApp = nil; await refresh() }
+    func serverChanged() async { cookieHeader = nil; serverVersion = nil; minApp = nil; minAppStrict = nil; await refresh() }
 
     /// Kopplungs-Link aus dem QR-Code: https://server/app/pair?c=CODE oder <app>://pair?u=https://server&c=CODE
     nonisolated static func parsePairLink(_ s: String) -> (URL, String)? {
@@ -1263,7 +1280,7 @@ final class Store: ObservableObject {
         ustatus.clear()                                                  // 2.6: eigener Status gehoert zum Konto
         ChatVideoUploads.shared.cancelAll()                             // 2.4: laufende Video-Uploads verwerfen
         await clearAccountData(keepWebCookies: false)
-        if switchingServer { serverVersion = nil; minApp = nil }
+        if switchingServer { serverVersion = nil; minApp = nil; minAppStrict = nil }
         leaveMfaGate()                                                   // 2786: nach dem Abmelden gibt es nichts mehr zu sperren
         needsLogin = true
     }
@@ -1272,6 +1289,7 @@ final class Store: ObservableObject {
 
     /// Sperre merken: Live-Kanal aus, Anfragen stehen still, Oberflaeche zeigt "Zweiter Faktor noetig". Loescht NICHTS.
     func enterMfaGate(_ i: MfaGateInfo) {
+        versionOnGateSignal()                                              // 2882: ist die App zu alt? (gedrosselt, nur Anzeige)
         guard gateState.info != i else { return }
         gateState.enter(i); mfaGate = i; mfaChecking = false
         live.stop()

@@ -7,6 +7,7 @@ func check(_ c: Bool, _ msg: String, line: Int = #line) {
 }
 v2Tests()
 mfaGateTests()                                  // 2786
+minAppTests()                                   // 2882
 fixTests()
 bughuntTests()
 mediaTests()

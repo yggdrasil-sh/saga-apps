@@ -2854,6 +2854,76 @@
           }
         }
       }
+    },
+    "Diese App ist zu alt für den Server (nötig: %@). Bitte jetzt aktualisieren.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese App ist zu alt für den Server (nötig: %@). Bitte jetzt aktualisieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app is too old for the server (required: %@). Please update now."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta app es demasiado antigua para el servidor (necesaria: %@). Actualízala ahora."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это приложение слишком старое для сервера (нужна версия: %@). Пожалуйста, обновите его сейчас."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แอปนี้เก่าเกินไปสำหรับเซิร์ฟเวอร์ (ต้องใช้เวอร์ชัน: %@) โปรดอัปเดตตอนนี้"
+          }
+        }
+      }
+    },
+    "Bitte über die Geräteverwaltung bzw. den App Store aktualisieren.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitte über die Geräteverwaltung bzw. den App Store aktualisieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please update via device management or the App Store."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza desde la gestión de dispositivos o la App Store."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите через управление устройствами или App Store."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โปรดอัปเดตผ่านการจัดการอุปกรณ์หรือ App Store"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

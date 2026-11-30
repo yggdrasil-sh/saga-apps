@@ -242,6 +242,8 @@ targets:
       - Shared/TodayLineLogic.swift                        # 2.6 (2271): TodayData.line (Tageszeile, Widget)
       - Shared/DateFormats.swift
       - Shared/MfaGateView.swift
+      - Shared/MinAppLogic.swift                           # 2882: App zu alt fuer den Server (min_app/min_app_strict)
+      - Shared/MinAppView.swift
       - Shared/MfaGateLogic.swift                          # 2786: zweiter Faktor verlangt (strenge Sperre): nichts loeschen, nicht wiederholen
       - App/UpdateLogic.swift                              # Sparkle nur, wenn das Bauskript den Appcast eintraegt
       - App/HornTunnelLogic.swift                          # 2.5 A3: Medien-Tunnel fuer Web-Anrufe (gemeinsam mit der iOS-App)

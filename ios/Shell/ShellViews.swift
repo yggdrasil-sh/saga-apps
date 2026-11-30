@@ -18,7 +18,7 @@ struct ShellRootView: View {
                 MfaGateView(message: model.mfaGate?.message ?? "", checking: model.mfaChecking,
                             setup: { model.openMfaSetup() },
                             recheck: { Task { await model.recheckMfaGate(force: true) } },
-                            signOut: { Task { await model.signOut() } })
+                            signOut: { Task { await model.signOut() } }, tooOld: model.requiredApp)
                     .background(Color(nsColor: .windowBackgroundColor))
             }
             if model.phase == .starting { ProgressView().controlSize(.large) }

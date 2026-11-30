@@ -20,6 +20,8 @@ final class ShellModel: NSObject, ObservableObject {
     @Published var phase: Phase = .starting
     /// 2786: Server verlangt einen zweiten Faktor (403 mfa_setup_required): Geraete-Schluessel bleibt, Seite wird nicht geladen
     @Published var mfaGate: MfaGateInfo?
+    @Published var requiredApp: String?                    // 2882: noetige Version, wenn diese App zu alt ist
+    private var versionThrottle = MinApp.Throttle()
     @Published var mfaChecking = false
     private var mfaState = MfaGate.State()
     @Published var loading = true                     // Ladeanzeige ueber der Web-Ansicht (bis `ready`/erstes Laden)
@@ -127,6 +129,7 @@ final class ShellModel: NSObject, ObservableObject {
         case .gate(let g):                                  // 2786: nichts loeschen, nichts laden, Zustand zeigen
             mfaState.enter(g); mfaGate = g; mfaChecking = false
             loading = false; phase = .mfa
+            Task { await refreshRequiredApp() }                // 2882: ist diese App zu alt? (gedrosselt, nur Anzeige)
             pendingPath = target == "/" ? nil : target
         case .ok: mfaState.leave(); mfaGate = nil; load(target); signedIn()
         case .offline where wasGate: pendingPath = target == "/" ? nil : target; loading = false   // kein Netz: Sperre bleibt sichtbar
@@ -135,6 +138,19 @@ final class ShellModel: NSObject, ObservableObject {
             await clearLocal()
             error = String(localized: "Diese Anmeldung gilt nicht mehr. Bitte neu anmelden.")
             phase = .signIn
+        }
+    }
+
+    /// 2882: /api/version neu holen (hoechstens einmal je Minute); Netzfehler: alter Stand bleibt, kein Hinweis aus Unsicherheit
+    func refreshRequiredApp() async {
+        guard versionThrottle.due(now: Date()), AppConfig.hasServer else { return }
+        var req = URLRequest(url: server.appendingPathComponent("api/version"), timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
+        let r = try? await URLSession.shared.data(for: req)
+        switch MinApp.fetch(status: (r?.1 as? HTTPURLResponse)?.statusCode, body: r?.0) {
+        case .info(let m, let st)?: requiredApp = MinApp.required(own: Self.bundleVersion, minApp: m, strict: st)
+        case .gone?: requiredApp = nil
+        case nil: break
         }
     }
 

@@ -8,8 +8,17 @@ struct MfaGateView: View {
     let setup: () -> Void
     let recheck: () -> Void
     let signOut: () -> Void
+    /// 2882: noetige App-Version, wenn diese App zu alt ist (Hinweis oben; die Sperre deckt sonst das ganze Fenster)
+    var tooOld: String? = nil
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let t = tooOld { MinAppBanner(needed: t) }
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 18) {
             Image(systemName: "lock.shield").font(.system(size: 48)).foregroundStyle(.tint)
             Text("Zweiter Faktor nötig").font(.title2.weight(.semibold)).multilineTextAlignment(.center)

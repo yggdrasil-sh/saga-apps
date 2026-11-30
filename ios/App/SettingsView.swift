@@ -373,7 +373,7 @@ struct InfoSettings: View {
                     default: Text("Eigener Build")
                     }
                 }
-                if store.appTooOld, let m = store.minApp {
+                if let m = store.requiredApp {
                     Text("Diese App ist älter als der Server erwartet (ab \(m)). Bitte die App aktualisieren.").font(.footnote).foregroundStyle(.orange)
                 }
             }

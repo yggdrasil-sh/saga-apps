@@ -280,10 +280,7 @@ struct RootView: View {
         .task { await startup() }                                        // Start: laden, Live/Push/Chat, Testparameter
         .sheet(isPresented: $showPalette) { CommandPalette(actions: paletteActions) { id in nav.peek = nil; nav.path = []; selection = id }.environmentObject(store) }
         .safeAreaInset(edge: .top, spacing: 0) {                         // Server ist neuer, als diese App kann
-            if store.appTooOld, let m = store.minApp {
-                Label("Diese App ist zu alt für den Server (ab \(m)) – bitte aktualisieren.", systemImage: "arrow.down.app")
-                    .font(.footnote).padding(.vertical, 6).frame(maxWidth: .infinity).background(.orange.opacity(0.25))
-            }
+            if let m = store.requiredApp { MinAppBanner(needed: m) }        // 2882: auffaellig, nicht wegklickbar
             if store.loginPostponed && !store.needsLogin {              // Anmeldung abgebrochen: Zwischenspeicher, Anmelden jederzeit
                 HStack {
                     Label("Nicht angemeldet", systemImage: "person.crop.circle.badge.exclamationmark")
@@ -316,7 +313,7 @@ struct RootView: View {
                 MfaGateView(message: g.message, checking: store.mfaChecking,
                             setup: { if let u = store.mfaSetupURL { openURL(u) } },
                             recheck: { Task { await store.recheckMfaGate(force: true) } },
-                            signOut: { Task { await store.logout() } })
+                            signOut: { Task { await store.logout() } }, tooOld: store.requiredApp)
                     .background { Rectangle().fill(.background).ignoresSafeArea() }
             }
         }
