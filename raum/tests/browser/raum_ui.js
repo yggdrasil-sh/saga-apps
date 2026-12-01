@@ -107,7 +107,8 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     getestet.add('feld-passwort');
     ok('Passwort nie im Klartext eingeblendet', !einmalSichtbar);
     ok('Passwort im Feld genau richtig', (await feldWert('feld-passwort')) === PW, await feldWert('feld-passwort'));
-    const n = [...new Intl.Segmenter('de', { granularity: 'grapheme' }).segment(PW)].length;
+    // Grapheme im Browser zaehlen (Intl.Segmenter des System-node stuerzt auf dem Testrechner ab)
+    const n = await page.evaluate((p) => [...new Intl.Segmenter('de', { granularity: 'grapheme' }).segment(p)].length, PW);
     ok('verborgen: nur Punkte im DOM', (await feldText('feld-passwort')) === '•'.repeat(n));
     ok('Passwort nicht im DOM', !(await page.evaluate((p) => document.documentElement.outerHTML.includes(p) || document.body.textContent.includes(p), PW)));
     await steuer('auge');
