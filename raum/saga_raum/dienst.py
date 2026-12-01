@@ -212,7 +212,7 @@ class Dienst:
                     await self._adresse_da.wait()
                     continue
                 try:
-                    token = self._token()
+                    token = await asyncio.to_thread(self._token)
                 except geheim.Unlesbar:
                     # nicht neu koppeln - das wuerde das vorhandene Token ersetzen; spaeter erneut lesen
                     self.log(f"saga-raum: Token gerade nicht lesbar - neuer Versuch in {UNLESBAR_S} s")
@@ -298,11 +298,11 @@ class Dienst:
         self.kopplung = {"status": "starte"}
         self.qr_svg = ""
         self.melden()
-        key = self._schluessel()
+        key = await asyncio.to_thread(self._schluessel)
         pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         off, sperre = self._backoff(self.offline), self._backoff(self.sperre_zeiten)
         neustarts = 0
-        while self._token() is None:
+        while await asyncio.to_thread(self._token) is None:
             api = self._client()
             try:
                 r = await api.koppeln_start(_b64(pub))
@@ -402,7 +402,7 @@ class Dienst:
             token = s.get("token")
             if not isinstance(token, str) or not TOKEN_RX.fullmatch(token):
                 continue
-            self._token_speichern(token)                      # zuerst sichern, dann melden
+            await asyncio.to_thread(self._token_speichern, token)                      # zuerst sichern, dann melden
             self.konto = {"besitzer_name": _s(s.get("besitzer_name"), 80), "name": _s(s.get("name"), 60),
                           "raum": _s(s.get("raum"), 60)}
             self._kopplung_setzen(status="abschluss")
@@ -411,7 +411,7 @@ class Dienst:
             # gerade gespeicherte Token beim ersten hallo ab (z. B. am Handy sofort entfernt), wird NICHT erneut status
             # gefragt - das koennte ein eben entferntes Geraet zurueckholen -, sondern neu gekoppelt (neuer Code).
             if await self._erstes_hallo(token) == "entkoppelt":
-                self._token_weg()
+                await asyncio.to_thread(self._token_weg)
                 self.konto = None
                 self.hinweis = "Saga hat die Kopplung nicht angenommen. Bitte neu koppeln."
                 return "neu"
@@ -468,7 +468,7 @@ class Dienst:
                 z = await api.zustand(token)
             except Entkoppelt:
                 self.log("saga-raum: Display entkoppelt - Token geloescht")
-                self._token_loeschen()
+                await asyncio.to_thread(self._token_loeschen)
                 self.hinweis = "Dieses Display ist nicht mehr gekoppelt."
                 return
             except (Gesperrt, NichtAngemeldet) as ex:
@@ -504,7 +504,7 @@ class Dienst:
     async def einrichten(self, adresse):
         if self.k.saga_adresse:
             return 409, {"fehler": "Die Saga-Adresse ist fest eingestellt."}
-        if self._token() is not None:
+        if await asyncio.to_thread(self._token) is not None:
             return 409, {"fehler": "Erst trennen, dann eine andere Adresse einstellen."}
         try:
             a = adresse_pruefen(adresse)
@@ -520,7 +520,7 @@ class Dienst:
 
     async def adresse_aendern(self):
         """Zurueck zum Assistenten (nur ohne Kopplung und ohne feste Adresse)."""
-        if self.k.saga_adresse or self._token() is not None:
+        if self.k.saga_adresse or await asyncio.to_thread(self._token) is not None:
             return 409, {"fehler": "Nicht möglich, solange das Display gekoppelt ist."}
         async with self._aktion_lock:
             await self.anhalten()
@@ -549,7 +549,7 @@ class Dienst:
         async with self._aktion_lock:
             await self.anhalten()
             try:
-                token = self._token()
+                token = await asyncio.to_thread(self._token)
             except geheim.Unlesbar:
                 self.starten()
                 return 503, {"fehler": "Das Token ist gerade nicht lesbar. Bitte gleich noch einmal versuchen."}
@@ -557,26 +557,26 @@ class Dienst:
             if token is not None:
                 try:
                     await self._client().entkoppeln(token)
-                except (Entkoppelt, NichtAngemeldet):
+                except Entkoppelt:
                     pass
-                except SagaFehler as ex:
+                except SagaFehler as ex:                      # auch 401 raum_anmeldung_fehlt (Proxy): am Server unbestaetigt
                     am_server = False
                     self.log(f"saga-raum: entkoppeln am Server nicht moeglich ({type(ex).__name__})")
-            self._token_loeschen()
+            await asyncio.to_thread(self._token_loeschen)
             self.hinweis = "" if am_server else ("Getrennt. Saga war nicht erreichbar – das Display steht dort evtl. noch "
                                                  "unter Meine Raumdisplays und kann dort entfernt werden.")
             self.starten()
         return 200, {"ok": True, "am_server": am_server}
 
     async def _mit_token(self, fn):
-        token = self._token()
+        token = await asyncio.to_thread(self._token)
         if token is None or self.phase != "betrieb":
             return 409, {"fehler": "Nicht gekoppelt."}
         try:
             return 200, await fn(self._client(), token)
         except Entkoppelt:
             await self.anhalten()
-            self._token_loeschen()
+            await asyncio.to_thread(self._token_loeschen)
             self.starten()
             return 409, {"fehler": "Dieses Display ist nicht mehr gekoppelt."}
         except (Gesperrt, NichtAngemeldet):

@@ -42,6 +42,16 @@ def _schreiben_0600(pfad, daten):
             pass
         raise
     os.replace(tmp, pfad)
+    _ordner_sichern(os.path.dirname(pfad) or ".")
+
+
+def _ordner_sichern(ordner):
+    """Verzeichniseintrag auf den Datentraeger bringen (Strom weg direkt nach dem Speichern darf das Token nicht verlieren)."""
+    fd = os.open(ordner, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _weg(pfad):

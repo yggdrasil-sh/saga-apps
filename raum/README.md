@@ -48,6 +48,13 @@ Der Kiosk-Browser öffnet `http://127.0.0.1:8790/`. Die lokale Schnittstelle nim
 `127.0.0.1:<port>` bzw. `localhost:<port>` an, POST und WebSocket nur mit passendem `Origin` (Schutz gegen fremde
 Webseiten und DNS-Rebinding). CORS gibt es nicht.
 
+### Grenzen der lokalen Schnittstelle
+
+Host- und Origin-Prüfung schützen vor Webseiten im Browser. Lokale Prozesse und Benutzer auf dem Gerät können die
+Schnittstelle trotzdem ansprechen und Aktionen auslösen (Liste abhaken, trennen). Das Kiosk-Gerät sollte daher ohne
+weitere Benutzerkonten betrieben werden. Der QR-Link kommt aus der Server-Einstellung `BASE_URL` und wird nur angezeigt,
+nicht aufgerufen.
+
 ## Bauen
 
 ```

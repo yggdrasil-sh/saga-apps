@@ -559,6 +559,21 @@ def test_trennen_offline_loescht_trotzdem():
     run(t())
 
 
+def test_trennen_anmeldung_fehlt_ist_nicht_am_server_getrennt():
+    """401 raum_anmeldung_fehlt (z. B. Proxy entfernt den Authorization-Kopf) bestaetigt nichts am Server."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/entkoppeln", 401, {"code": "raum_anmeldung_fehlt"})
+            st, r = await d.trennen()
+            assert st == 200 and r["am_server"] is False
+            assert sp.lesen(geheim.TOKEN) is None
+            assert "Meine Raumdisplays" in d.hinweis
+    run(t())
+
+
 # --- Aktionen ------------------------------------------------------------------------------------------------------
 def test_aktion_fragt_zustand_sofort_und_rueckgaengig():
     async def t():
@@ -745,6 +760,68 @@ def test_absturz_des_ablaufs_beendet_den_dienst():
             rc = await asyncio.wait_for(hauptprogramm.betreiben(k, ssl_kontext=att.client_ssl(), bereit=bereit), 10)
             assert rc == 1
         finally:
+            await att.stoppen()
+            shutil.rmtree(tmp, ignore_errors=True)
+    run(t())
+
+
+def test_geheimnis_schreiben_sichert_das_verzeichnis(monkeypatch):
+    tmp = tempfile.mkdtemp(prefix="raum-fsync-")
+    try:
+        gesichert = []
+        echt_fsync = os.fsync
+        dirfds = []
+        echt_open = os.open
+
+        def open_(pfad, flags, *a, **kw):
+            fd = echt_open(pfad, flags, *a, **kw)
+            if os.path.isdir(pfad):
+                dirfds.append(fd)
+            return fd
+
+        def fsync_(fd):
+            if fd in dirfds:
+                gesichert.append(fd)
+            return echt_fsync(fd)
+        monkeypatch.setattr(os, "open", open_)
+        monkeypatch.setattr(os, "fsync", fsync_)
+        sp = geheim.Speicher(os.path.join(tmp, "z"), "datei", log=lambda m: None)
+        sp.schreiben(geheim.TOKEN, "sgr_" + "e" * 43)
+        assert gesichert, "Verzeichnis wurde nicht mit fsync gesichert"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_langsames_systemd_creds_blockiert_die_event_loop_nicht():
+    async def t():
+        tmp = tempfile.mkdtemp(prefix="raum-langsam-")
+        fake = os.path.join(tmp, "systemd-creds")
+        with open(fake, "w") as f:
+            f.write(FAKE_CREDS.replace("  decrypt) ", "  decrypt) sleep 1; ", 1))
+        os.chmod(fake, 0o755)
+        att = await Attrappe(P_ATT).starten()
+        d = None
+        try:
+            ordner = os.path.join(tmp, "zustand")
+            sp = geheim.Speicher(ordner, "systemd-creds", creds_bin=fake, log=lambda m: None)
+            vorkoppeln(att, sp)
+            k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=ordner)
+            d = Dienst(k, sp, Einstellungen(ordner), "raum/9.9.9-test", ssl_kontext=att.client_ssl(), log=lambda m: None,
+                       rng=random.Random(1))
+            d.zustand_s = 0.2
+            d.starten()
+            loop = asyncio.get_running_loop()
+            groesste, letzte = 0.0, loop.time()
+            ende = letzte + 1.2
+            while loop.time() < ende:
+                await asyncio.sleep(0.02)
+                jetzt = loop.time()
+                groesste, letzte = max(groesste, jetzt - letzte), jetzt
+            assert groesste < 0.5, f"Event-Loop stand {groesste:.2f} s"
+            await warte_bis(lambda: d.ansicht() == "ruhe", was="ruhe nach langsamem Entschluesseln")
+        finally:
+            if d is not None:
+                await d.beenden()
             await att.stoppen()
             shutil.rmtree(tmp, ignore_errors=True)
     run(t())
