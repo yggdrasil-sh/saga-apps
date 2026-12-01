@@ -123,14 +123,20 @@ class SagaClient:
         s = await self._sitzung()
         try:
             async with s.request(methode, url, **kw) as r:
-                roh = await r.content.read(ANTWORT_MAX + 1)
+                # read(n) liefert nur, was gerade gepuffert ist: bis zum Ende (oder ueber die Grenze) weiterlesen
+                roh = bytearray()
+                while len(roh) <= ANTWORT_MAX:
+                    teil = await r.content.read(ANTWORT_MAX + 1 - len(roh))
+                    if not teil:
+                        break
+                    roh += teil
                 status, retry = r.status, r.headers.get("Retry-After")
         except (aiohttp.ClientError, asyncio.TimeoutError, ssl.SSLError, OSError) as ex:
             raise Offline(0, type(ex).__name__) from None
         if len(roh) > ANTWORT_MAX:
             raise Offline(status, "zu_gross")
         try:
-            d = json.loads(roh.decode("utf-8")) if roh else {}
+            d = json.loads(bytes(roh).decode("utf-8")) if roh else {}
         except (UnicodeDecodeError, ValueError):
             d = None
         if 200 <= status < 300 and not isinstance(d, dict):

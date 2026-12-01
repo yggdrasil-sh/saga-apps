@@ -44,6 +44,7 @@ TEXT_MAX = 200
 UNDO_MAX = 50
 WLAN_TIMEOUT_S = 90
 SSID_MAX, PASSWORT_MAX = 32, 128
+UNLESBAR_S = 30                 # Token vorhanden, aber nicht lesbar: so lange warten, dann erneut lesen
 
 TEXTE_SPERRE = {
     "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Meine Raumdisplays.",
@@ -130,6 +131,7 @@ class Dienst:
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
         self._tok = None              # Token im Arbeitsspeicher: None = noch nicht gelesen, "" = keins
+        self.bei_abbruch = None       # wird aufgerufen, wenn der Ablauf unerwartet abbricht (__main__: Dienst beenden)
 
     # --- Adresse ------------------------------------------------------------------------------------------------
     @property
@@ -209,7 +211,15 @@ class Dienst:
                     self._adresse_da.clear()
                     await self._adresse_da.wait()
                     continue
-                token = self._token()
+                try:
+                    token = self._token()
+                except geheim.Unlesbar:
+                    # nicht neu koppeln - das wuerde das vorhandene Token ersetzen; spaeter erneut lesen
+                    self.log(f"saga-raum: Token gerade nicht lesbar - neuer Versuch in {UNLESBAR_S} s")
+                    self.phase = "start"
+                    self.melden()
+                    await self._warten(UNLESBAR_S)
+                    continue
                 if token is None:
                     await self._koppeln()
                 else:
@@ -218,6 +228,8 @@ class Dienst:
             raise
         except Exception as ex:  # noqa: BLE001 - systemd startet neu
             self.log(f"saga-raum: Ablauf abgebrochen ({type(ex).__name__})")
+            if self.bei_abbruch is not None:
+                self.bei_abbruch()
             raise
 
     async def _warten(self, s, ereignis=None):
@@ -233,6 +245,8 @@ class Dienst:
         """Token aus dem Speicher (einmal gelesen, danach aus dem Arbeitsspeicher - Entschluesseln per TPM ist langsam)."""
         if self._tok is None:
             raw = self.speicher.lesen(geheim.TOKEN)
+            if raw is None and self.speicher.vorhanden(geheim.TOKEN):
+                raise geheim.Unlesbar("token")                # nicht als "keins" merken
             try:
                 t = raw.decode("ascii").strip() if raw is not None else ""
             except UnicodeDecodeError:
@@ -534,7 +548,11 @@ class Dienst:
         auch dann geloescht, wenn Saga nicht erreichbar ist (der Hinweis nennt das)."""
         async with self._aktion_lock:
             await self.anhalten()
-            token = self._token()
+            try:
+                token = self._token()
+            except geheim.Unlesbar:
+                self.starten()
+                return 503, {"fehler": "Das Token ist gerade nicht lesbar. Bitte gleich noch einmal versuchen."}
             am_server = True
             if token is not None:
                 try:

@@ -28,8 +28,14 @@ async def betreiben(k, ssl_kontext=None, stop=None, bereit=None):
     await runner.setup()
     await web.TCPSite(runner, HOST, k.port).start()
     log(f"saga-raum {version_label()}: Oberflaeche auf http://{HOST}:{k.port}")
-    dienst.starten()
     stop = stop or asyncio.Event()
+    abbruch = []
+
+    def abgebrochen():                    # Ablauf unerwartet beendet: Dienst mit Fehler beenden, systemd startet neu
+        abbruch.append(True)
+        stop.set()
+    dienst.bei_abbruch = abgebrochen
+    dienst.starten()
     if bereit is not None:
         bereit(dienst)
     try:
@@ -37,6 +43,7 @@ async def betreiben(k, ssl_kontext=None, stop=None, bereit=None):
     finally:
         await dienst.beenden()
         await runner.cleanup()
+    return 1 if abbruch else 0
 
 
 def main(argv=None):
@@ -58,9 +65,8 @@ def main(argv=None):
         loop = asyncio.get_running_loop()
         for s in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(s, stop.set)
-        await betreiben(k, stop=stop)
-    asyncio.run(lauf())
-    return 0
+        return await betreiben(k, stop=stop)
+    return asyncio.run(lauf())
 
 
 if __name__ == "__main__":

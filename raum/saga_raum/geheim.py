@@ -18,6 +18,10 @@ _NAMEN = (TOKEN, SCHLUESSEL)
 TIMEOUT_S = 20
 
 
+class Unlesbar(OSError):
+    """Ein Geheimnis liegt vor, ist aber gerade nicht lesbar (z. B. systemd-creds/TPM beim Start noch nicht bereit)."""
+
+
 def _schreiben_0600(pfad, daten):
     tmp = pfad + ".neu"
     try:
