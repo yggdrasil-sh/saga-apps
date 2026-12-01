@@ -127,6 +127,7 @@ class Dienst:
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
+        self._tok = None              # Token im Arbeitsspeicher: None = noch nicht gelesen, "" = keins
 
     # --- Adresse ------------------------------------------------------------------------------------------------
     @property
@@ -227,14 +228,23 @@ class Dienst:
 
     # --- Geheimnisse ---------------------------------------------------------------------------------------------
     def _token(self):
-        raw = self.speicher.lesen(geheim.TOKEN)
-        if raw is None:
-            return None
-        try:
-            t = raw.decode("ascii").strip()
-        except UnicodeDecodeError:
-            return None
-        return t if TOKEN_RX.fullmatch(t) else None
+        """Token aus dem Speicher (einmal gelesen, danach aus dem Arbeitsspeicher - Entschluesseln per TPM ist langsam)."""
+        if self._tok is None:
+            raw = self.speicher.lesen(geheim.TOKEN)
+            try:
+                t = raw.decode("ascii").strip() if raw is not None else ""
+            except UnicodeDecodeError:
+                t = ""
+            self._tok = t if TOKEN_RX.fullmatch(t) else ""
+        return self._tok or None
+
+    def _token_speichern(self, t):
+        self.speicher.schreiben(geheim.TOKEN, t)
+        self._tok = t
+
+    def _token_weg(self):
+        self.speicher.loeschen(geheim.TOKEN)
+        self._tok = ""
 
     def _schluessel(self):
         raw = self.speicher.lesen(geheim.SCHLUESSEL)
@@ -246,7 +256,7 @@ class Dienst:
         return k
 
     def _token_loeschen(self):
-        self.speicher.loeschen(geheim.TOKEN)
+        self._token_weg()
         self.konto = None
         self.zustand = None
         self.sperre = None
@@ -264,7 +274,7 @@ class Dienst:
         return eigen
 
     def _kopplung_setzen(self, **kw):
-        self.kopplung = dict(self.kopplung or {}, **kw)
+        self.kopplung = dict(kw)
         self.melden()
 
     async def _koppeln(self):
@@ -372,13 +382,13 @@ class Dienst:
             token = s.get("token")
             if not isinstance(token, str) or not TOKEN_RX.fullmatch(token):
                 continue
-            self.speicher.schreiben(geheim.TOKEN, token)       # zuerst sichern, dann melden
+            self._token_speichern(token)                      # zuerst sichern, dann melden
             self.konto = {"besitzer_name": _s(s.get("besitzer_name"), 80), "name": _s(s.get("name"), 60),
                           "raum": _s(s.get("raum"), 60)}
             self._kopplung_setzen(status="abschluss")
             ergebnis = await self._erstes_hallo(token)
             if ergebnis == "entkoppelt":                      # Token schon ersetzt: status liefert ein neues
-                self.speicher.loeschen(geheim.TOKEN)
+                self._token_weg()
                 sofort = True
                 continue
             return "fertig"
