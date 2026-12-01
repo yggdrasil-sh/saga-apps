@@ -354,6 +354,10 @@ class Dienst:
             try:
                 s = await self._client().koppeln_status(pid, geheimnis, challenge, _b64(sig))
             except (Offline, ZuViele) as ex:
+                # Antwort verloren (auch die Wiederholung nach einer Ablehnung): die Ablehnungen zaehlen nur direkt
+                # hintereinander - sonst wuerde eine verlorene "gekoppelt"-Antwort zwischen zwei Ablehnungen die Sitzung
+                # verwerfen, obwohl status beim naechsten Mal das (neue) Token liefert
+                ablehnungen = 0
                 if isinstance(ex, ZuViele):
                     await self._warten(ex.retry_s, self._weiter_koppeln)
                 continue
