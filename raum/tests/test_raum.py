@@ -165,6 +165,7 @@ def test_zweimal_abgelehnt_startet_neu():
 
 
 def test_verlorene_abhol_antwort_neues_token():
+    """Verworfene "gekoppelt"-Antwort: zweite Abfrage -> neues Token -> uebernommen -> sofort hallo, danach kein status."""
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
             d.starten()
@@ -179,19 +180,62 @@ def test_verlorene_abhol_antwort_neues_token():
             assert t1 not in att.geraete and t2 in att.geraete    # das alte gilt nicht mehr
             assert att.geraete[t2]["hallo"] == 1
             assert att.zahl("koppeln/start") == 1
+            # Reihenfolge: das zweite (erfolgreiche) status ist die letzte Status-Abfrage, direkt danach hallo mit t2
+            pfade = [a[1] for a in att.aufrufe]
+            letzte_status = max(i for i, p in enumerate(pfade) if p.endswith("koppeln/status"))
+            assert pfade[letzte_status + 1].endswith("/hallo") and att.aufrufe[letzte_status + 1][2] == "Bearer " + t2
+            n = att.zahl("koppeln/status")
+            await asyncio.sleep(0.3)                               # weit mehr als poll_s (0.05 s)
+            assert att.zahl("koppeln/status") == n                 # nach gespeichertem Token keine Abfrage mehr
     run(t())
 
 
-def test_erstes_hallo_entkoppelt_holt_neues_token():
+def test_jedes_gekoppelt_ersetzt_token_und_abfragen_seriell():
+    """Zwei verworfene Antworten nacheinander: jedes gelieferte Token ersetzt das vorige; nie zwei status gleichzeitig."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            gleichzeitig = {"jetzt": 0, "max": 0}
+            alt = att.h_status
+
+            async def gezaehlt(request):
+                gleichzeitig["jetzt"] += 1
+                gleichzeitig["max"] = max(gleichzeitig["max"], gleichzeitig["jetzt"])
+                try:
+                    await asyncio.sleep(0.02)
+                    return await alt(request)
+                finally:
+                    gleichzeitig["jetzt"] -= 1
+            att.h_status = gezaehlt
+            await att.stoppen()
+            await att.starten()
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.verlieren.add("koppeln/status")
+            att.einloesen()
+            await warte_bis(lambda: len(att.ausgegeben) == 1)
+            att.verlieren.add("koppeln/status")                    # auch die zweite "gekoppelt"-Antwort geht verloren
+            await warte_bis(lambda: d.ansicht() == "gekoppelt", was="gekoppelt")
+            assert len(att.ausgegeben) == 3
+            assert sp.lesen(geheim.TOKEN).decode() == att.ausgegeben[2]
+            assert list(att.geraete) == [att.ausgegeben[2]] and att.geraete[att.ausgegeben[2]]["hallo"] == 1
+            assert gleichzeitig["max"] == 1
+    run(t())
+
+
+def test_erstes_hallo_entkoppelt_koppelt_neu_ohne_status():
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
             d.starten()
             await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
             att.erzwingen("/hallo", 401, {"code": "raum_entkoppelt"})
             att.einloesen()
-            await warte_bis(lambda: d.ansicht() == "gekoppelt")
-            assert len(att.ausgegeben) == 2
-            assert sp.lesen(geheim.TOKEN).decode() == att.ausgegeben[1]
+            await warte_bis(lambda: att.zahl("koppeln/start") == 2, was="neue Kopplung")
+            alte_pid = list(att.koppl)[0]
+            assert len(att.ausgegeben) == 1                        # kein weiteres status der alten Sitzung
+            assert all(a[3].get("pid") != alte_pid for a in att.aufrufe
+                       if a[1].endswith("koppeln/status") and a[4] > [x for x in att.aufrufe if x[1].endswith("/hallo")][0][4])
+            assert sp.lesen(geheim.TOKEN) is None
+            assert "neu koppeln" in d.hinweis
     run(t())
 
 

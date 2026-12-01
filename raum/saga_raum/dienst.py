@@ -7,9 +7,11 @@ Kopplung (Spezifikation v1, Server saga/raum_koppeln.py):
   mit der neuen challenge wiederholen, erneut abgelehnt -> neu starten.
   "gekoppelt" bringt das Token: sofort speichern, dann hallo. Token-Rotation (Vertrag Server): ging die Antwort mit dem
   Token verloren, liefert das naechste status (solange sich das Geraet nie mit hallo/zustand gemeldet hat) wieder
-  "gekoppelt" mit einem NEUEN Token - der Client uebernimmt jedes neu gelieferte Token. Erst nach dem ersten
-  erfolgreichen hallo ist die Kopplung abgeschlossen; bis dahin bleibt die Sitzung (pid, Geheimnis, challenge) im
-  Speicher, sodass ein 401 raum_entkoppelt beim ersten hallo zurueck zu status fuehrt (neues Token).
+  "gekoppelt" mit einem NEUEN Token - der Client uebernimmt jedes gelieferte Token (auch ein zweites). status-Abfragen
+  laufen strikt seriell (eine Schleife, nie zwei gleichzeitig); sobald ein Token gespeichert ist, gibt es fuer diese
+  Sitzung keine weitere (auch nicht die Wiederholung nach raum_koppeln_abgelehnt), sondern sofort hallo. Erst nach dem
+  ersten erfolgreichen hallo ist die Kopplung abgeschlossen. 401 raum_entkoppelt beim ersten hallo: Token loeschen und
+  neu koppeln (kein weiteres status - das koennte ein gerade entferntes Geraet zurueckholen).
 
 Betrieb: hallo mit App-Version beim Start, /zustand alle zustand_s Sekunden und sofort nach jeder eigenen Aktion.
 Nur 401 raum_entkoppelt loescht das Token (-> neue Kopplung). raum_gesperrt/raum_konto_gesperrt/raum_nicht_erlaubt,
@@ -386,11 +388,15 @@ class Dienst:
             self.konto = {"besitzer_name": _s(s.get("besitzer_name"), 80), "name": _s(s.get("name"), 60),
                           "raum": _s(s.get("raum"), 60)}
             self._kopplung_setzen(status="abschluss")
-            ergebnis = await self._erstes_hallo(token)
-            if ergebnis == "entkoppelt":                      # Token schon ersetzt: status liefert ein neues
+            # Ab hier nie wieder status fuer diese Sitzung (Pruefer-Auflage zur Token-Rotation): Abfragen laufen strikt
+            # seriell in dieser Schleife, eine spaete Antwort kann also kein neueres Token ueberschreiben. Lehnt Saga das
+            # gerade gespeicherte Token beim ersten hallo ab (z. B. am Handy sofort entfernt), wird NICHT erneut status
+            # gefragt - das koennte ein eben entferntes Geraet zurueckholen -, sondern neu gekoppelt (neuer Code).
+            if await self._erstes_hallo(token) == "entkoppelt":
                 self._token_weg()
-                sofort = True
-                continue
+                self.konto = None
+                self.hinweis = "Saga hat die Kopplung nicht angenommen. Bitte neu koppeln."
+                return "neu"
             return "fertig"
 
     async def _erstes_hallo(self, token):
