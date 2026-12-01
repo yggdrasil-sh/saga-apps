@@ -664,3 +664,87 @@ def test_beispielkonfiguration_ohne_echte_adressen():
     ips = [m.group(0) for m in re.finditer(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)]
     assert all(ip.startswith("127.") for ip in ips) and "example" in text      # nur Loopback, keine echten Adressen
     laden(p)
+
+
+# --- Pruefung (rev10): grosse Antworten, unlesbares Token, Absturz des Ablaufs ------------------------------------
+def test_grosse_antwort_vollstaendig_gelesen():
+    """Antworten ueber mehrere TLS-Records (z. B. /zustand mit vielen Listen) muessen ganz gelesen werden - sonst gilt
+    eine gueltige Antwort als unlesbar und das Display zeigt dauerhaft "offline"."""
+    async def t():
+        att = await Attrappe(P_ATT).starten()
+        api = SagaClient(att.adresse, "raum/9.9.9-test", ssl_kontext=att.client_ssl())
+        try:
+            tok = "sgr_" + "G" * 43
+            att.geraete[tok] = {"id": 1, "gemeldet": True, "name": "x", "raum": "", "besitzer": "Beispiel Person",
+                                "app_version": None, "hallo": 0}
+            att.listen = [{"id": i, "titel": f"Liste {i}", "icon": "", "bearbeiten": True, "mehr": False,
+                           "eintraege": [{"id": 1000 * i + j, "text": "ä" * 200} for j in range(50)]} for i in range(1, 11)]
+            for _ in range(3):
+                z = await api.zustand(tok)
+                assert sum(len(li["eintraege"]) for li in z["listen"]) == 500
+            att.listen = [{"id": 1, "titel": "gross", "eintraege": [{"id": 1, "text": "x" * (3 * 1024 * 1024)}]}]
+            with pytest.raises(Offline):
+                await api.zustand(tok)
+        finally:
+            await api.schliessen()
+            await att.stoppen()
+    run(t())
+
+
+def test_unlesbares_token_startet_keine_neue_kopplung():
+    """Liegt ein Token vor, ist aber gerade nicht entschluesselbar (TPM/systemd-creds beim Start noch nicht bereit),
+    darf das Display nicht neu koppeln (das wuerde das Token ersetzen) - es wartet und liest spaeter erneut."""
+    async def t():
+        tmp = tempfile.mkdtemp(prefix="raum-unlesbar-")
+        sperre = os.path.join(tmp, "kaputt")
+        fake = os.path.join(tmp, "systemd-creds")
+        with open(fake, "w") as f:
+            f.write(FAKE_CREDS.replace("  decrypt) ", f"  decrypt) [ -e {sperre} ] && exit 1; ", 1))
+        os.chmod(fake, 0o755)
+        att = await Attrappe(P_ATT).starten()
+        d = None
+        try:
+            ordner = os.path.join(tmp, "zustand")
+            sp = geheim.Speicher(ordner, "systemd-creds", creds_bin=fake, log=lambda m: None)
+            tok = vorkoppeln(att, sp)
+            open(sperre, "w").close()
+            k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=ordner)
+            d = Dienst(k, sp, Einstellungen(ordner), "raum/9.9.9-test", ssl_kontext=att.client_ssl(), log=lambda m: None,
+                       rng=random.Random(1))
+            d.zustand_s = 0.2
+            d.starten()
+            await asyncio.sleep(0.5)
+            assert att.zahl("koppeln/start") == 0 and d.phase != "koppeln"
+            assert sp.vorhanden(geheim.TOKEN)
+            os.unlink(sperre)
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.ansicht() == "ruhe", was="ruhe mit wieder lesbarem Token")
+            assert att.zahl("koppeln/start") == 0 and d._token() == tok
+        finally:
+            if d is not None:
+                await d.beenden()
+            await att.stoppen()
+            shutil.rmtree(tmp, ignore_errors=True)
+    run(t())
+
+
+def test_absturz_des_ablaufs_beendet_den_dienst():
+    """Bricht der Ablauf unerwartet ab (z. B. Schluessel nicht speicherbar), endet der Dienst mit Fehler, damit systemd
+    ihn neu startet - statt mit eingefrorener Oberflaeche weiterzulaufen."""
+    async def t():
+        att = await Attrappe(P_ATT).starten()
+        tmp = tempfile.mkdtemp(prefix="raum-absturz-")
+        try:
+            k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=os.path.join(tmp, "z"), geheimnisse="datei")
+
+            def kaputt(name, daten):
+                raise OSError("kein Platz")
+
+            def bereit(d):
+                d.speicher.schreiben = kaputt
+            rc = await asyncio.wait_for(hauptprogramm.betreiben(k, ssl_kontext=att.client_ssl(), bereit=bereit), 10)
+            assert rc == 1
+        finally:
+            await att.stoppen()
+            shutil.rmtree(tmp, ignore_errors=True)
+    run(t())
