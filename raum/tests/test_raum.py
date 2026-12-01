@@ -270,8 +270,8 @@ def test_sperre_abstaende_wachsen():
             await warte_bis(lambda: d.ansicht() == "ruhe")
             att.erzwingen("/zustand", 403, {"code": "raum_gesperrt"}, dauer=True)
             n0 = att.zahl("/zustand")
-            await warte_bis(lambda: att.zahl("/zustand") >= n0 + 5, timeout=15)
-            zeiten = [a[4] for a in att.aufrufe if a[1].endswith("/zustand")][n0 - 1:]
+            await warte_bis(lambda: att.zahl("/zustand") >= n0 + 6, timeout=15)
+            zeiten = [a[4] for a in att.aufrufe if a[1].endswith("/zustand")][n0:]
             abst = [b - a for a, b in zip(zeiten, zeiten[1:])]
             assert abst[3] > abst[0], abst
             assert all(x <= 0.4 + 0.15 for x in abst), abst                # Deckel (0.4 s im Test) plus Laufzeit

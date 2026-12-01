@@ -22,6 +22,7 @@ from cryptography.x509.oid import NameOID
 
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 SIG_PREFIX = "saga-raum-koppeln|v1|"
+BODY = web.RequestKey("body", dict)
 
 
 def zertifikat(ordner):
@@ -135,8 +136,8 @@ class Attrappe:
                 body = await request.json()
             except Exception:  # noqa: BLE001
                 body = None
-        request["body"] = body if isinstance(body, dict) else {}
-        self.aufrufe.append((request.method, request.path, request.headers.get("Authorization", ""), request["body"],
+        request[BODY] = body if isinstance(body, dict) else {}
+        self.aufrufe.append((request.method, request.path, request.headers.get("Authorization", ""), request[BODY],
                              time.monotonic()))
         for endung, (st, d, h) in list(self.dauerhaft.items()):
             if request.path.endswith(endung):
@@ -165,7 +166,7 @@ class Attrappe:
         return g, None
 
     async def h_start(self, request):
-        b = request["body"]
+        b = request[BODY]
         pub = b64(b.get("pubkey") or "", 32)
         if pub is None:
             return web.json_response({"error": "ungueltig", "code": "raum_anfrage_ungueltig"}, status=400)
@@ -184,7 +185,7 @@ class Attrappe:
                                   "challenge": ch or secrets.token_urlsafe(24)}, status=401)
 
     async def h_status(self, request):
-        b = request["body"]
+        b = request[BODY]
         k = self.koppl.get(b.get("pid"))
         if not k or b.get("abhol_geheimnis") != k["geheim"]:
             return self._abgelehnt()
@@ -225,7 +226,7 @@ class Attrappe:
             return err
         g["gemeldet"] = True
         g["hallo"] += 1
-        g["app_version"] = request["body"].get("app_version")
+        g["app_version"] = request[BODY].get("app_version")
         return web.json_response({"name": g["name"], "raum": g["raum"], "besitzer_name": g["besitzer"]})
 
     async def h_zustand(self, request):
@@ -253,7 +254,7 @@ class Attrappe:
         if err:
             return err
         li = self._liste(int(request.match_info["lid"]))
-        rid = request["body"].get("eintrag")
+        rid = request[BODY].get("eintrag")
         e = next((x for x in li["eintraege"] if x["id"] == rid), None) if li else None
         if e is None:
             return web.json_response({"error": "nicht gefunden", "code": "raum_nicht_gefunden"}, status=404)
@@ -267,7 +268,7 @@ class Attrappe:
         if err:
             return err
         li = self._liste(int(request.match_info["lid"]))
-        e = {"id": 200 + len(self.aufrufe), "text": request["body"].get("text")}
+        e = {"id": 200 + len(self.aufrufe), "text": request[BODY].get("text")}
         li["eintraege"].append(e)
         tok = "rg_" + secrets.token_urlsafe(18)
         self.undo[tok] = ("eintrag", li, e)
@@ -277,7 +278,7 @@ class Attrappe:
         g, err = self._geraet(request)
         if err:
             return err
-        u = self.undo.pop(request["body"].get("token"), None)
+        u = self.undo.pop(request[BODY].get("token"), None)
         if u is None:
             return web.json_response({"error": "abgelaufen", "code": "raum_rueckgaengig_abgelaufen"}, status=410)
         art, li, e = u
