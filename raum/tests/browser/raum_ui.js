@@ -170,7 +170,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Symbole geladen', await until(() => page.evaluate(() => [...document.querySelectorAll('#symbole img')].every((i) => i.naturalWidth > 0))));
     await shot('raum-koppeln.png');
 
-    await ctl('/einloesen');
+    await ctl('/einloesen', {});
     await warteAnsicht('gekoppelt');
     ok('Gekoppelt mit Name', (await page.textContent('#v-gekoppelt h1')).includes('Beispiel Person'));
     ok('Knopf "Das bin ich nicht"', await page.isVisible('#gekoppelt-trennen'));
@@ -214,14 +214,14 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await warteAnsicht('gesperrt', 15000);
     ok('Text gesperrt', (await page.textContent('#v-gesperrt')).includes('Meine Raumdisplays'));
     await shot('raum-gesperrt.png');
-    await ctl('/aufheben');
+    await ctl('/aufheben', {});
     await warteAnsicht('ruhe', 15000);
     await ctl('/erzwingen', { endung: '/zustand', status: 503, body: {}, dauer: true });
     await warteAnsicht('offline', 15000);
     ok('Offline: Uhr laeuft', /^\d\d:\d\d$/.test((await page.textContent('#v-offline .js-uhr')).trim()));
     ok('Offline-Text', (await page.textContent('#v-offline')).includes('Saga nicht erreichbar'));
     await shot('raum-offline.png');
-    await ctl('/aufheben');
+    await ctl('/aufheben', {});
     await warteAnsicht('ruhe', 15000);
 
     // --- Das bin ich nicht (Menue mit Rueckfrage) ---
