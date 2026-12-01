@@ -1,0 +1,117 @@
+"""Buehne fuer die Browser-Tests (tests/browser/raum_ui.js): Server-Attrappe (HTTPS, RAUM_ATT_PORT), saga-raum mit
+Oberflaeche (RAUM_UI_PORT) und eine kleine Steuerung fuer den Test (HTTP, RAUM_CTL_PORT) - alles nur auf 127.0.0.1.
+Die WLAN-Andockstelle ist ein Testskript, das SSID und Passwort (stdin) in Dateien schreibt."""
+import asyncio
+import base64
+import datetime
+import os
+import random
+import shutil
+import sys
+import tempfile
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HIER)))
+sys.path.insert(0, os.path.dirname(HIER))
+
+from aiohttp import web  # noqa: E402
+
+from attrappe import Attrappe  # noqa: E402
+from saga_raum.dienst import Dienst  # noqa: E402
+from saga_raum.geheim import Speicher  # noqa: E402
+from saga_raum.konfig import Einstellungen, Konfig  # noqa: E402
+from saga_raum.web import app_bauen  # noqa: E402
+
+ATT = int(os.environ.get("RAUM_ATT_PORT", "9024"))
+UI = int(os.environ.get("RAUM_UI_PORT", "9025"))
+CTL = int(os.environ.get("RAUM_CTL_PORT", "9026"))
+
+
+def termine():
+    tz = datetime.timezone(datetime.timedelta(hours=1))
+    heute = datetime.datetime.now(tz).replace(minute=0, second=0, microsecond=0)
+    t = lambda d, h: (heute + datetime.timedelta(days=d)).replace(hour=h).isoformat()  # noqa: E731
+    morgen = (heute + datetime.timedelta(days=1)).date()
+    return [{"titel": "Zahnarzt", "start": t(0, 23), "ende": t(0, 23), "ganztag": False},
+            {"titel": "Müll rausbringen", "start": morgen.isoformat(), "ende": (morgen + datetime.timedelta(days=1)).isoformat(),
+             "ganztag": True},
+            {"titel": "Elternabend", "start": t(1, 19), "ende": t(1, 21), "ganztag": False},
+            {"titel": "Geburtstag Oma", "start": t(3, 15), "ende": t(3, 18), "ganztag": False}]
+
+
+async def main():
+    att = await Attrappe(ATT, poll_s=0.5).starten()
+    att.termine = termine()
+    tmp = tempfile.mkdtemp(prefix="raum-buehne-")
+    skript = os.path.join(tmp, "wlan")
+    with open(skript, "w") as f:
+        f.write(f"#!/bin/sh\nprintf '%s' \"$1\" > {tmp}/wlan.ssid\ncat > {tmp}/wlan.pw\n")
+    os.chmod(skript, 0o755)
+    k = Konfig(saga_adresse="", port=UI, zustand_dir=os.path.join(tmp, "zustand"), wlan_befehl=skript, zustand_s=2)
+    os.makedirs(k.zustand_dir, mode=0o700)
+    d = Dienst(k, Speicher(k.zustand_dir, "datei"), Einstellungen(k.zustand_dir), "raum/9.9.9-test",
+               ssl_kontext=att.client_ssl(), rng=random.Random(3))
+    d.min_poll_s = 0.2
+    d.offline = (1, 3)
+    d.sperre_zeiten = (1, 3)
+    ui = web.AppRunner(app_bauen(d, UI), access_log=None)
+    await ui.setup()
+    await web.TCPSite(ui, "127.0.0.1", UI).start()
+    stop = asyncio.Event()
+
+    async def status(request):
+        return web.json_response({"ansicht": d.ansicht(), "phase": d.phase, "starts": att.zahl("koppeln/start"),
+                                  "entkoppeln": att.zahl("/entkoppeln"), "geraete": len(att.geraete),
+                                  "listen": att.listen})
+
+    async def einloesen(request):
+        att.einloesen()
+        return web.json_response({"ok": True})
+
+    async def erzwingen(request):
+        b = await request.json()
+        att.erzwingen(b["endung"], b["status"], b.get("body") or {}, dauer=bool(b.get("dauer")))
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
+    async def aufheben(request):
+        att.aufheben()
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
+    async def wlan(request):
+        out = {}
+        for n in ("ssid", "pw"):
+            p = os.path.join(tmp, "wlan." + n)
+            out[n] = base64.b64encode(open(p, "rb").read()).decode() if os.path.exists(p) else None
+        return web.json_response(out)
+
+    async def ende(request):
+        stop.set()
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_get("/status", status)
+    app.router.add_post("/einloesen", einloesen)
+    app.router.add_post("/erzwingen", erzwingen)
+    app.router.add_post("/aufheben", aufheben)
+    app.router.add_get("/wlan", wlan)
+    app.router.add_post("/ende", ende)
+    ctl = web.AppRunner(app, access_log=None)
+    await ctl.setup()
+    await web.TCPSite(ctl, "127.0.0.1", CTL).start()
+    d.starten()
+    print(f"buehne bereit: ui {UI}, attrappe {ATT}, steuerung {CTL}", flush=True)
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=900)
+    except asyncio.TimeoutError:
+        pass
+    await d.beenden()
+    await ui.cleanup()
+    await ctl.cleanup()
+    await att.stoppen()
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
