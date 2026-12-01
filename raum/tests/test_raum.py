@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import random
+import re
 import shutil
 import stat
 import subprocess
@@ -660,5 +661,5 @@ def test_beispielkonfiguration_ohne_echte_adressen():
     from saga_raum.konfig import laden
     with open(p) as f:
         text = f.read()
-    assert "192.168." not in text and "example" in text
+    assert re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text) is None and "example" in text      # keine echten Adressen
     laden(p)
