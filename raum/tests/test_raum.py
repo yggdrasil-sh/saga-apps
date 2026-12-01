@@ -210,10 +210,8 @@ def test_jedes_gekoppelt_ersetzt_token_und_abfragen_seriell():
             await att.starten()
             d.starten()
             await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
-            att.verlieren.add("koppeln/status")
+            att.verliere_gekoppelt = 2                            # erste UND zweite "gekoppelt"-Antwort gehen verloren
             att.einloesen()
-            await warte_bis(lambda: len(att.ausgegeben) == 1)
-            att.verlieren.add("koppeln/status")                    # auch die zweite "gekoppelt"-Antwort geht verloren
             await warte_bis(lambda: d.ansicht() == "gekoppelt", was="gekoppelt")
             assert len(att.ausgegeben) == 3
             assert sp.lesen(geheim.TOKEN).decode() == att.ausgegeben[2]

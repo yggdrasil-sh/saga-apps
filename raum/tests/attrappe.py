@@ -66,6 +66,7 @@ class Attrappe:
         self.erzwungen = {}      # pfad-endung -> [(status, json, headers)]  (pro Aufruf eins; Liste leer -> normal)
         self.dauerhaft = {}      # pfad-endung -> (status, json, headers) bis aufgehoben
         self.verlieren = set()   # pfad-endungen: Anfrage verarbeiten, Antwort verwerfen (einmal)
+        self.verliere_gekoppelt = 0   # so viele "gekoppelt"-Antworten verarbeiten, aber verwerfen
         self.lehne_ab = 0        # so viele status-Anfragen mit 401 raum_koppeln_abgelehnt beantworten
         self.listen = [{"id": 11, "titel": "Einkauf", "icon": "🛒", "bearbeiten": True, "mehr": False,
                         "eintraege": [{"id": 101, "text": "Milch"}, {"id": 102, "text": "Brot"}, {"id": 103, "text": "Äpfel"}]}]
@@ -217,6 +218,10 @@ class Attrappe:
         k["abgeholt"] = time.time()
         self.geraete[tok] = {"id": 1, "gemeldet": False, "name": k["name"], "raum": k["raum"], "besitzer": k["besitzer"],
                              "app_version": None, "hallo": 0}
+        if self.verliere_gekoppelt > 0:
+            self.verliere_gekoppelt -= 1
+            request.transport.close()
+            raise web.HTTPInternalServerError()
         return web.json_response({"status": "gekoppelt", "token": tok, "besitzer_name": k["besitzer"], "name": k["name"],
                                   "raum": k["raum"], "challenge": neu})
 
