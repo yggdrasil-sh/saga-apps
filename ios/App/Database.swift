@@ -499,7 +499,7 @@ struct TableGrid: View {
                     .frame(minWidth: avail, alignment: .leading)
                 }
                 .frame(width: max(avail, tableWidth(cols, w)), height: bodyH)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in if abs(h - contentH) > 1 { contentH = h } }
+                .onScrollGeometryChange(for: CGFloat.self) { min($0.contentSize.height, 4000) } action: { _, h in if abs(h - contentH) > 1 { contentH = h } }   // gekappt: nur ein kurzer Inhalt zaehlt, sonst baute jede Schaetzung des LazyVStack den Koerper neu
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     tableHead(cols, w)
@@ -525,9 +525,9 @@ struct TableGrid: View {
     @State private var contentH: CGFloat = 0
     @State private var pageH: CGFloat = 0
     /// Hoehe der senkrechten Tabellen-ScrollView: Inhalt, hoechstens ~ Bildschirmhoehe (Rest der Seite bleibt erreichbar)
-    private var bodyH: CGFloat { max(160, min(contentH > 0 ? contentH : .infinity, pageH > 0 ? max(320, pageH - 110) : 560)) }
+    private var bodyH: CGFloat { max(160, min(contentH > 0 ? contentH : .infinity, pageH > 0 ? max(min(320, pageH * 0.7), pageH - 110) : 560)) }   // Querformat: mind. 30 % Seite frei
     private func tableWidth(_ cols: [DBProp], _ w: [String: CGFloat]) -> CGFloat {
-        (w["title"] ?? 260) + cols.reduce(0) { $0 + (w[$1.id] ?? 170) } + (m.locked ? 0 : 60)
+        (w["title"] ?? 260) + cols.reduce(0) { $0 + (w[$1.id] ?? 170) } + (m.locked ? 0 : 40)   // wie widths(): sonst 20 pt Schein-Scrollen + Schattenkante, wenn alles passt
     }
 
     @ViewBuilder private func tableHead(_ cols: [DBProp], _ w: [String: CGFloat]) -> some View {
