@@ -108,6 +108,15 @@
         el.appendChild(s);
       });
       if (this.aktiv && this.pos >= g.length) el.appendChild(caret());
+      // langer Text: waagrecht so verschieben, dass der Cursor sichtbar bleibt
+      const c = el.querySelector(".caret");
+      if (c) {
+        const er = el.getBoundingClientRect(), cr = c.getBoundingClientRect();
+        if (cr.right > er.right - 24) el.scrollLeft += cr.right - er.right + 48;
+        else if (cr.left < er.left + 24) el.scrollLeft -= er.left + 48 - cr.left;
+      } else {
+        el.scrollLeft = 0;
+      }
     }
   }
 

@@ -44,7 +44,7 @@ WLAN_TIMEOUT_S = 90
 SSID_MAX, PASSWORT_MAX = 32, 128
 
 TEXTE_SPERRE = {
-    "raum_gesperrt": "Display gesperrt – entsperren in Saga unter Einstellungen › Meine Raumdisplays.",
+    "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Meine Raumdisplays.",
     "raum_konto_gesperrt": "Das Saga-Konto dieses Displays ist gesperrt.",
     "raum_nicht_erlaubt": "Raumdisplays sind für dieses Konto gerade nicht freigegeben.",
     "anmeldung": "Saga nimmt die Anmeldung dieses Displays gerade nicht an. Die Kopplung bleibt erhalten.",

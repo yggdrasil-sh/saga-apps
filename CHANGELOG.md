@@ -8,6 +8,17 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Grundgerüst `saga-raum` (2965):** Neuer Dienst für das Saga-Raumdisplay (Ordner `raum/`, RPM `saga-raum`
+  mit gehärteter systemd-Unit unter eigenem Benutzer). Koppelt das Display per QR-Code, Code und vier Vergleichssymbolen,
+  die das Display selbst aus seinem Schlüssel berechnet (Spezifikation v1 des Servers); übernimmt nach einer verlorenen
+  Antwort das neu gelieferte Token und meldet sich danach sofort mit `hallo`. Schlüssel und `sgr_`-Token liegen nur im
+  Dienst (`systemd-creds --user`, sonst Datei mit 0600). HTTPS nur zur eingestellten Saga-Adresse, ohne Weiterleitungen.
+  Nur `raum_entkoppelt` löscht das Token; gesperrt, fehlende Anmeldung und unbekannte 401 behalten es und prüfen mit
+  wachsendem Abstand neu. Oberfläche unter `http://127.0.0.1:<port>` (Host- und Origin-Prüfung, kein CORS, der Browser
+  hält kein Token): Einrichten, Koppeln, „Gekoppelt mit …“ mit „Das bin ich nicht – trennen“, Ruhezustand (Uhr in der
+  Zeitzone des Servers, Termine, offene Listeneinträge mit Abhaken und Rückgängig, Platz für Szenen), Gesperrt, Offline.
+  Eigene Bildschirmtastatur für alle Felder (Deutsch QWERTZ, Ziffern und alle ASCII-Sonderzeichen plus € § °, Umschalt,
+  Feststell, Cursor, Passwort verborgen mit Anzeigen-Taste, Rücktaste löscht ein Graphem, Layouts als JSON).
 - **Linux: echte App-Version an den Server (2881):** Die Linux-App meldete fest „Hlidskjalf-Linux/1.0“. Jetzt trägt der
   User-Agent die Version der App, dazu sendet sie den Kopf `X-Saga-App: linux/<version>`. Der Server zeigt sie nur dem Admin
   („Geräte & Apps“), damit vor der strengen 2FA-Sperre sichtbar ist, welche Geräte noch alt sind. Nur Plattform und Version,

@@ -30,7 +30,7 @@ header { display: flex; justify-content: space-between; align-items: center; fon
 .pille.warnung { color: var(--warn); }
 .punkt { width: 1.2vh; height: 1.2vh; border-radius: 50%; background: var(--akzent); }
 .pille.warnung .punkt { background: var(--warn); }
-.rund { min-width: 48px; min-height: 48px; border-radius: 50%; border: none; background: var(--flaeche); color: var(--leise); font-size: 2.6vh; }
+.rund { min-width: 56px; min-height: 56px; border-radius: 50%; border: none; background: var(--flaeche); color: var(--leise); font-size: 30px; line-height: 1; }
 
 .ansicht { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .ansicht.mitte { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; text-align: center; }
@@ -90,7 +90,7 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .zeilen li { padding: 1vh 0; border-bottom: 1px solid var(--linie); display: flex; align-items: center; gap: 1.6vh; }
 .zeilen li:last-child { border-bottom: none; }
 .zeilen li.tag { color: var(--leise); font-size: 1.9vh; text-transform: uppercase; letter-spacing: .2vh; border-bottom: none; padding-top: 1.6vh; }
-.termin .zeit { min-width: 12vh; color: var(--leise); font-variant-numeric: tabular-nums; }
+.termin .zeit { min-width: 15vh; color: var(--leise); font-variant-numeric: tabular-nums; }
 .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .kopfzeile { display: flex; justify-content: space-between; align-items: center; gap: 1vh; }
 .kopfzeile .titel { margin: 0; }

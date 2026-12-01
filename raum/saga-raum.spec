@@ -1,0 +1,82 @@
+Name:           saga-raum
+Version:        %{raum_version}
+Release:        %{raum_release}%{?dist}
+Summary:        Saga room display service (pairing, idle screen, local web UI)
+Summary(de):    Saga-Raumdisplay: Dienst für Kopplung, Ruhezustand und lokale Oberfläche
+License:        AGPL-3.0-only
+URL:            https://github.com/yggdrasil-sh/saga-apps
+Source0:        %{name}-%{version}.tar.gz
+BuildArch:      noarch
+BuildRequires:  python3
+BuildRequires:  systemd-rpm-macros
+Requires:       python3 >= 3.11
+# HTTPS-Client und lokale Oberflaeche (Fedora: python3-aiohttp)
+Requires:       python3dist(aiohttp)
+# Ed25519 fuer die Kopplung (Fedora: python3-cryptography)
+Requires:       python3dist(cryptography)
+# QR-Code der Kopplung als SVG, ohne Pillow (Fedora: python3-qrcode; segno ginge auch, gibt es aber nicht als RPM)
+Requires:       python3dist(qrcode)
+# Geheimnisse ueber "systemd-creds --user" (systemd >= 256); aeltere Systeme: Datei mit 0600
+Requires:       systemd
+Recommends:     systemd >= 256
+# Benutzer saga-raum kommt aus %%{_sysusersdir}/saga-raum.conf (rpm >= 4.19 legt ihn beim Installieren an)
+
+%description
+Background service of the Saga room display (kiosk tablet). It pairs the
+display with a Saga account via QR code and comparison symbols, keeps the
+device key and the access token (systemd-creds, TPM2 if available), talks
+HTTPS only to the configured Saga server and serves the display UI on
+http://127.0.0.1 with its own on-screen keyboard. The browser never holds
+a token.
+
+%description -l de
+Hintergrunddienst des Saga-Raumdisplays (Kiosk-Tablet). Er koppelt das
+Display per QR-Code und Vergleichssymbolen mit einem Saga-Konto, hält den
+Geräteschlüssel und das Zugangs-Token (systemd-creds, TPM2 wenn vorhanden),
+spricht HTTPS nur mit dem eingestellten Saga-Server und liefert die
+Oberfläche mit eigener Bildschirmtastatur unter http://127.0.0.1 aus.
+Der Browser hält nie ein Token.
+
+%prep
+%setup -q
+
+%build
+
+%install
+install -d %{buildroot}%{_datadir}/saga-raum
+cp -a saga_raum %{buildroot}%{_datadir}/saga-raum/
+install -Dm755 data/saga-raum %{buildroot}%{_libexecdir}/saga-raum/saga-raum
+install -Dm644 data/saga-raum.service %{buildroot}%{_unitdir}/saga-raum.service
+install -Dm644 data/saga-raum.sysusers %{buildroot}%{_sysusersdir}/saga-raum.conf
+install -Dm644 data/raum.toml.example %{buildroot}%{_sysconfdir}/saga-raum/raum.toml
+python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-raum
+
+%check
+test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/siegel/*.svg | wc -l)" -eq 36
+test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/index.html
+test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/tastatur/de.json
+# Symbol-Testvektor der Spezifikation v1 (braucht nur hashlib)
+PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import siegel; assert siegel.symbole(bytes.fromhex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'K7Q4MX') == ['terminal', 'krone', 'welle', 'schild']"
+
+%post
+%systemd_post saga-raum.service
+
+%preun
+%systemd_preun saga-raum.service
+
+%postun
+%systemd_postun_with_restart saga-raum.service
+
+%files
+%license LICENSE
+%doc README.md
+%{_datadir}/saga-raum
+%{_libexecdir}/saga-raum
+%{_unitdir}/saga-raum.service
+%{_sysusersdir}/saga-raum.conf
+%dir %{_sysconfdir}/saga-raum
+%config(noreplace) %{_sysconfdir}/saga-raum/raum.toml
+
+%changelog
+* Wed Dec 02 2026 Saga-Projekt <342035222+yggdrasil-sh@users.noreply.github.com> - 2.5.0-1
+- Erste Version: Kopplung per QR mit Vergleichssymbolen, Ruhezustand, Bildschirmtastatur

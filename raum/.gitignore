@@ -1,0 +1,3 @@
+# beim Paketbau erzeugt (build-rpm.sh)
+saga_raum/_buildinfo.py
+dist/
