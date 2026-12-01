@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="referrer" content="no-referrer">
+<title>Raumdisplay</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="seite" id="seite" data-ansicht="start">
+  <header>
+    <span id="ort" class="ort">Raumdisplay</span>
+    <span class="kopf-rechts">
+      <span class="pille" id="pille"><span class="punkt"></span><span id="pille-text">Startet …</span></span>
+      <button type="button" class="rund" id="menue-knopf" aria-label="Einstellungen">⚙</button>
+    </span>
+  </header>
+
+  <!-- Start: Dienst verbindet -->
+  <section class="ansicht mitte" id="v-start">
+    <div class="uhr js-uhr">--:--</div>
+    <div class="datum js-datum"></div>
+    <p class="leise" id="start-text">Raumdisplay startet …</p>
+  </section>
+
+  <!-- Einrichtungsassistent -->
+  <section class="ansicht" id="v-einrichten" hidden>
+    <div class="assistent karte">
+      <h1>Raumdisplay einrichten</h1>
+      <p class="leise">Gib die Adresse deines Saga-Servers ein. Danach zeigt das Display einen QR-Code zum Koppeln.</p>
+      <label class="feld-label" id="lbl-adresse">Saga-Adresse</label>
+      <div class="feld" id="feld-adresse" data-art="url" data-platzhalter="saga.example.org" aria-labelledby="lbl-adresse"></div>
+      <p class="fehler" id="einrichten-fehler" role="alert"></p>
+      <div class="knopfreihe">
+        <button type="button" class="knopf haupt" id="einrichten-weiter">Weiter</button>
+        <button type="button" class="knopf" id="einrichten-zurueck" hidden>Zurück</button>
+        <button type="button" class="knopf" id="einrichten-wlan" hidden>WLAN einrichten</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Koppeln -->
+  <section class="ansicht" id="v-koppeln" hidden>
+    <div class="koppeln">
+      <div class="karte qr-karte">
+        <img id="qr" class="qr" alt="QR-Code zum Koppeln" hidden>
+        <div class="code" id="code"></div>
+        <div class="leise" id="ablauf"></div>
+      </div>
+      <div class="koppeln-text">
+        <h1>Display koppeln</h1>
+        <p id="koppeln-status" class="status-text">Kopplung wird vorbereitet …</p>
+        <div class="symbole" id="symbole"></div>
+        <p class="leise" id="symbole-hinweis" hidden>Am Handy müssen genau diese vier Symbole in dieser Reihenfolge erscheinen.</p>
+        <div class="knopfreihe">
+          <button type="button" class="knopf haupt" id="koppeln-neu" hidden>Neuen Code anzeigen</button>
+          <button type="button" class="knopf" id="koppeln-adresse" hidden>Adresse ändern</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gekoppelt (Bestätigung) -->
+  <section class="ansicht mitte" id="v-gekoppelt" hidden>
+    <div class="karte bestaetigung">
+      <div class="titel">Gekoppelt</div>
+      <h1>Gekoppelt mit <span id="besitzer"></span></h1>
+      <p class="leise" id="geraet-name"></p>
+      <div class="knopfreihe">
+        <button type="button" class="knopf haupt" id="gekoppelt-weiter">Weiter</button>
+        <button type="button" class="knopf gefahr" id="gekoppelt-trennen">Das bin ich nicht – trennen</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Ruhezustand -->
+  <section class="ansicht" id="v-ruhe" hidden>
+    <div class="raster">
+      <div class="links">
+        <div>
+          <div class="uhr js-uhr">--:--</div>
+          <div class="datum js-datum"></div>
+        </div>
+        <div class="karte termine">
+          <div class="titel">Termine</div>
+          <div id="termine"></div>
+        </div>
+      </div>
+      <div class="rechts">
+        <div class="karte js-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div></div>
+        <div id="listen" class="listen"></div>
+        <div class="karte szenen" id="szenen-karte" hidden>
+          <div class="titel">Szenen</div>
+          <div class="szenen-knoepfe" id="szenen"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gesperrt -->
+  <section class="ansicht mitte" id="v-gesperrt" hidden>
+    <div class="uhr klein js-uhr">--:--</div>
+    <div class="datum js-datum"></div>
+    <div class="karte hinweis-karte">
+      <div class="schloss" aria-hidden="true">🔒</div>
+      <h1 id="sperre-titel">Display gesperrt</h1>
+      <p id="sperre-text"></p>
+      <p class="leise" id="sperre-naechste"></p>
+    </div>
+  </section>
+
+  <!-- Offline -->
+  <section class="ansicht mitte" id="v-offline" hidden>
+    <div class="uhr js-uhr">--:--</div>
+    <div class="datum js-datum"></div>
+    <div class="karte js-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div></div>
+    <div class="karte hinweis-karte">
+      <h1>Saga nicht erreichbar</h1>
+      <p class="leise" id="offline-naechste"></p>
+    </div>
+  </section>
+</div>
+
+<!-- Menü -->
+<div class="ueber" id="menue" hidden>
+  <div class="karte dialog">
+    <h1>Raumdisplay</h1>
+    <dl class="info">
+      <dt>Konto</dt><dd id="m-konto">–</dd>
+      <dt>Saga</dt><dd id="m-adresse">–</dd>
+      <dt>Version</dt><dd id="m-version">–</dd>
+    </dl>
+    <div class="knopfreihe senkrecht">
+      <button type="button" class="knopf" id="m-wlan" hidden>WLAN einrichten</button>
+      <button type="button" class="knopf gefahr" id="m-trennen" hidden>Das bin ich nicht – trennen</button>
+      <button type="button" class="knopf" id="m-schliessen">Schließen</button>
+    </div>
+    <div class="bestaetigen" id="m-trennen-frage" hidden>
+      <p>Wirklich trennen? Danach muss das Display neu gekoppelt werden.</p>
+      <div class="knopfreihe">
+        <button type="button" class="knopf gefahr" id="m-trennen-ja">Trennen</button>
+        <button type="button" class="knopf" id="m-trennen-nein">Abbrechen</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- WLAN -->
+<div class="ueber" id="wlan" hidden>
+  <div class="karte dialog">
+    <h1>WLAN einrichten</h1>
+    <label class="feld-label" id="lbl-ssid">Netzwerkname (SSID)</label>
+    <div class="feld" id="feld-ssid" data-art="text" aria-labelledby="lbl-ssid"></div>
+    <label class="feld-label" id="lbl-passwort">WLAN-Passwort</label>
+    <div class="feld" id="feld-passwort" data-art="passwort" aria-labelledby="lbl-passwort"></div>
+    <p class="fehler" id="wlan-fehler" role="alert"></p>
+    <div class="knopfreihe">
+      <button type="button" class="knopf haupt" id="wlan-verbinden">Verbinden</button>
+      <button type="button" class="knopf" id="wlan-abbrechen">Abbrechen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Eintrag hinzufügen -->
+<div class="ueber" id="eintrag" hidden>
+  <div class="karte dialog">
+    <h1 id="eintrag-titel">Neuer Eintrag</h1>
+    <label class="feld-label" id="lbl-eintrag">Text</label>
+    <div class="feld" id="feld-eintrag" data-art="text" data-max="200" aria-labelledby="lbl-eintrag"></div>
+    <p class="fehler" id="eintrag-fehler" role="alert"></p>
+    <div class="knopfreihe">
+      <button type="button" class="knopf haupt" id="eintrag-ok">Hinzufügen</button>
+      <button type="button" class="knopf" id="eintrag-abbrechen">Abbrechen</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden role="status">
+  <span id="toast-text"></span>
+  <button type="button" class="knopf" id="toast-knopf" hidden>Rückgängig</button>
+</div>
+
+<div class="tastatur" id="tastatur" hidden aria-label="Bildschirmtastatur"></div>
+
+<script src="/tastatur.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

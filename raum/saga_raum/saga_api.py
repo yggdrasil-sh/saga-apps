@@ -1,0 +1,167 @@
+"""HTTPS-Client fuer die Raum-API (/api/raum/v1/...) - nur zur konfigurierten Saga-Adresse.
+
+- System-Zertifikatsspeicher (ssl.create_default_context), keine Proxys aus der Umgebung, keine Cookies.
+- Keine Weiterleitungen: jede 3xx-Antwort ist ein Fehler (so kann auch kein anderer Host erreicht werden).
+- Antworten hoechstens ANTWORT_MAX Byte. Tokens und Inhalte erscheinen nie in Logs.
+
+Fehler (Entscheidung zu Bugs-DB 2957 / Ticket 2965):
+  Entkoppelt      401 raum_entkoppelt - der EINZIGE Fall, in dem das Display sein Token loescht
+  NichtAngemeldet 401 raum_anmeldung_fehlt oder ein 401 ohne bekannten Code (fremder Proxy) - Token bleibt
+  Gesperrt        403 raum_gesperrt / raum_konto_gesperrt / raum_nicht_erlaubt - Token bleibt
+  ZuViele         429 (Retry-After)
+  Offline         Netz, TLS, Zeitueberschreitung, 5xx, Weiterleitung, unlesbare Antwort
+  Abgelehnt       sonstige 4xx (z. B. raum_koppeln_abgelehnt bei status, raum_entzogen beim Abhaken)"""
+import asyncio
+import json
+import ssl
+
+import aiohttp
+
+ANTWORT_MAX = 2 * 1024 * 1024
+TIMEOUT_S = 15
+BASIS = "/api/raum/v1/"
+CODE_ENTKOPPELT = "raum_entkoppelt"
+CODE_ANMELDUNG_FEHLT = "raum_anmeldung_fehlt"
+CODES_GESPERRT = ("raum_gesperrt", "raum_konto_gesperrt", "raum_nicht_erlaubt")
+CODE_KOPPELN_ABGELEHNT = "raum_koppeln_abgelehnt"
+
+
+class SagaFehler(Exception):
+    def __init__(self, status=0, code="", daten=None, text=""):
+        super().__init__(f"{type(self).__name__} {status} {code}".strip())
+        self.status, self.code, self.daten, self.text = status, code, daten or {}, text
+
+
+class Offline(SagaFehler):
+    pass
+
+
+class Entkoppelt(SagaFehler):
+    pass
+
+
+class NichtAngemeldet(SagaFehler):
+    pass
+
+
+class Gesperrt(SagaFehler):
+    pass
+
+
+class ZuViele(SagaFehler):
+    def __init__(self, *a, retry_s=60, **kw):
+        super().__init__(*a, **kw)
+        self.retry_s = retry_s
+
+
+class Abgelehnt(SagaFehler):
+    pass
+
+
+def einordnen(status, d, retry_after=None):
+    """HTTP-Status + JSON -> Ausnahme (oder None bei 2xx)."""
+    if 200 <= status < 300:
+        return None
+    code = d.get("code") if isinstance(d, dict) and isinstance(d.get("code"), str) else ""
+    text = d.get("error") if isinstance(d, dict) and isinstance(d.get("error"), str) else ""
+    if status == 401:
+        if code == CODE_ENTKOPPELT:
+            return Entkoppelt(status, code, d, text)
+        if code == CODE_KOPPELN_ABGELEHNT:
+            return Abgelehnt(status, code, d, text)
+        return NichtAngemeldet(status, code, d, text)          # raum_anmeldung_fehlt und unbekannte 401
+    if status == 403 and code in CODES_GESPERRT:
+        return Gesperrt(status, code, d, text)
+    if status == 429:
+        try:
+            r = int(retry_after) if retry_after is not None else int(d.get("retry_s", 60))
+        except (TypeError, ValueError):
+            r = 60
+        return ZuViele(status, code, d, text, retry_s=max(1, min(r, 3600)))
+    if status >= 500 or 300 <= status < 400:
+        return Offline(status, code, d, text)
+    return Abgelehnt(status, code, d, text)
+
+
+class SagaClient:
+    def __init__(self, adresse, version, ssl_kontext=None, timeout_s=TIMEOUT_S):
+        if not adresse.startswith("https://"):
+            raise ValueError("nur https")
+        self.adresse = adresse.rstrip("/")
+        self.version = version
+        self._ssl = ssl_kontext or ssl.create_default_context()
+        self._timeout = aiohttp.ClientTimeout(total=timeout_s, connect=min(10, timeout_s))
+        self._session = None
+
+    async def _sitzung(self):
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(ssl=self._ssl, limit=4),
+                timeout=self._timeout, trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
+                headers={"User-Agent": f"saga-raum/{self.version}", "Accept": "application/json"})
+        return self._session
+
+    async def schliessen(self):
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+
+    def url(self, pfad):
+        if not pfad.startswith(BASIS) or ".." in pfad or "//" in pfad:
+            raise ValueError("Pfad ausserhalb der Raum-API")
+        return self.adresse + pfad
+
+    async def anfrage(self, methode, pfad, body=None, token=None):
+        """-> dict (2xx) oder SagaFehler."""
+        url = self.url(pfad)
+        headers = {}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        kw = {"headers": headers, "allow_redirects": False}
+        if body is not None:
+            kw["data"] = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        s = await self._sitzung()
+        try:
+            async with s.request(methode, url, **kw) as r:
+                roh = await r.content.read(ANTWORT_MAX + 1)
+                status, retry = r.status, r.headers.get("Retry-After")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ssl.SSLError, OSError) as ex:
+            raise Offline(0, type(ex).__name__) from None
+        if len(roh) > ANTWORT_MAX:
+            raise Offline(status, "zu_gross")
+        try:
+            d = json.loads(roh.decode("utf-8")) if roh else {}
+        except (UnicodeDecodeError, ValueError):
+            d = None
+        if 200 <= status < 300 and not isinstance(d, dict):
+            raise Offline(status, "unlesbar")
+        fehler = einordnen(status, d if isinstance(d, dict) else {}, retry)
+        if fehler is not None:
+            raise fehler
+        return d
+
+    # --- Endpunkte ------------------------------------------------------------------------------------------------
+    async def koppeln_start(self, pubkey_b64):
+        return await self.anfrage("POST", BASIS + "koppeln/start", {"pubkey": pubkey_b64, "app_version": self.version})
+
+    async def koppeln_status(self, pid, geheimnis, challenge, signatur_b64):
+        return await self.anfrage("POST", BASIS + "koppeln/status", {"pid": pid, "abhol_geheimnis": geheimnis,
+                                                                    "challenge": challenge, "signatur": signatur_b64})
+
+    async def hallo(self, token):
+        return await self.anfrage("POST", BASIS + "hallo", {"app_version": self.version}, token)
+
+    async def zustand(self, token):
+        return await self.anfrage("GET", BASIS + "zustand", None, token)
+
+    async def entkoppeln(self, token):
+        return await self.anfrage("POST", BASIS + "entkoppeln", {}, token)
+
+    async def abhaken(self, token, liste, eintrag):
+        return await self.anfrage("POST", BASIS + f"liste/{int(liste)}/abhaken", {"eintrag": int(eintrag)}, token)
+
+    async def eintrag(self, token, liste, text):
+        return await self.anfrage("POST", BASIS + f"liste/{int(liste)}/eintrag", {"text": text}, token)
+
+    async def rueckgaengig(self, token, rg):
+        return await self.anfrage("POST", BASIS + "rueckgaengig", {"token": rg}, token)

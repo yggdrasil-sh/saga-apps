@@ -1,0 +1,289 @@
+"""Server-Attrappe fuer die Tests von saga-raum: bildet die Raum-API des Saga-Servers nach (saga/raum_koppeln.py,
+saga/raum.py, saga/raum_daten.py, Spezifikation v1) - mit echter Ed25519-Pruefung, Herausforderungen und dem Vertrag der
+Token-Rotation. Steuerung fuer Tests: einloesen(), erzwingen(), verlieren, lehne_ab, aufrufe.
+
+Nur fuer Tests (HTTPS mit selbst erzeugtem Zertifikat auf 127.0.0.1)."""
+import base64
+import datetime
+import ipaddress
+import os
+import secrets
+import ssl
+import tempfile
+import time
+
+from aiohttp import web
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.x509.oid import NameOID
+
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+SIG_PREFIX = "saga-raum-koppeln|v1|"
+
+
+def zertifikat(ordner):
+    """Selbst signiertes Zertifikat fuer 127.0.0.1 -> (cert_pfad, key_pfad)."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "saga-attrappe")])
+    jetzt = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(jetzt - datetime.timedelta(minutes=5))
+            .not_valid_after(jetzt + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                                                        x509.DNSName("localhost")]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256()))
+    cp, kp = os.path.join(ordner, "cert.pem"), os.path.join(ordner, "key.pem")
+    with open(cp, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    with open(kp, "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return cp, kp
+
+
+def b64(v, n):
+    try:
+        s = v.replace("-", "+").replace("_", "/")
+        raw = base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+    except Exception:  # noqa: BLE001
+        return None
+    return raw if len(raw) == n else None
+
+
+class Attrappe:
+    def __init__(self, port, poll_s=0.05, ttl=600):
+        self.port = port
+        self.poll_s, self.ttl = poll_s, ttl
+        self.adresse = f"https://127.0.0.1:{port}"
+        self.koppl = {}          # pid -> dict
+        self.geraete = {}        # token -> dict(id, hallo, name, raum, besitzer)
+        self.aufrufe = []        # (methode, pfad, auth, body, zeit)
+        self.ausgegeben = []     # alle ausgelieferten Tokens (Reihenfolge)
+        self.erzwungen = {}      # pfad-endung -> [(status, json, headers)]  (pro Aufruf eins; Liste leer -> normal)
+        self.dauerhaft = {}      # pfad-endung -> (status, json, headers) bis aufgehoben
+        self.verlieren = set()   # pfad-endungen: Anfrage verarbeiten, Antwort verwerfen (einmal)
+        self.lehne_ab = 0        # so viele status-Anfragen mit 401 raum_koppeln_abgelehnt beantworten
+        self.listen = [{"id": 11, "titel": "Einkauf", "icon": "🛒", "bearbeiten": True, "mehr": False,
+                        "eintraege": [{"id": 101, "text": "Milch"}, {"id": 102, "text": "Brot"}, {"id": 103, "text": "Äpfel"}]}]
+        self.termine = []
+        self.undo = {}
+        self.code_fest = None
+        self._tmp = tempfile.mkdtemp(prefix="attrappe-")
+        self.cert, self.key = zertifikat(self._tmp)
+        self._runner = None
+
+    # --- Steuerung -----------------------------------------------------------------------------------------------
+    def client_ssl(self):
+        return ssl.create_default_context(cafile=self.cert)
+
+    def letzte_kopplung(self):
+        return list(self.koppl.values())[-1] if self.koppl else None
+
+    def einloesen(self, besitzer="Beispiel Person", name="Küchendisplay", raum="Küche"):
+        k = self.letzte_kopplung()
+        k.update(eingeloest=time.time(), besitzer=besitzer, name=name, raum=raum)
+        return k
+
+    def erzwingen(self, endung, status, d=None, headers=None, dauer=False):
+        if dauer:
+            self.dauerhaft[endung] = (status, d or {}, headers or {})
+        else:
+            self.erzwungen.setdefault(endung, []).append((status, d or {}, headers or {}))
+
+    def aufheben(self):
+        self.erzwungen.clear()
+        self.dauerhaft.clear()
+
+    def zahl(self, endung):
+        return sum(1 for a in self.aufrufe if a[1].endswith(endung))
+
+    def token_aktuell(self):
+        return next(iter(self.geraete), None)
+
+    # --- Server --------------------------------------------------------------------------------------------------
+    async def starten(self):
+        app = web.Application(middlewares=[self._mw])
+        r = app.router
+        r.add_post("/api/raum/v1/koppeln/start", self.h_start)
+        r.add_post("/api/raum/v1/koppeln/status", self.h_status)
+        r.add_post("/api/raum/v1/hallo", self.h_hallo)
+        r.add_get("/api/raum/v1/zustand", self.h_zustand)
+        r.add_post("/api/raum/v1/entkoppeln", self.h_entkoppeln)
+        r.add_post("/api/raum/v1/liste/{lid}/abhaken", self.h_abhaken)
+        r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
+        r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(self.cert, self.key)
+        self._runner = web.AppRunner(app, access_log=None)
+        await self._runner.setup()
+        await web.TCPSite(self._runner, "127.0.0.1", self.port, ssl_context=ctx).start()
+        return self
+
+    async def stoppen(self):
+        if self._runner:
+            await self._runner.cleanup()
+            self._runner = None
+
+    @web.middleware
+    async def _mw(self, request, handler):
+        body = None
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except Exception:  # noqa: BLE001
+                body = None
+        request["body"] = body if isinstance(body, dict) else {}
+        self.aufrufe.append((request.method, request.path, request.headers.get("Authorization", ""), request["body"],
+                             time.monotonic()))
+        for endung, (st, d, h) in list(self.dauerhaft.items()):
+            if request.path.endswith(endung):
+                return web.json_response(d, status=st, headers=h)
+        for endung, liste in self.erzwungen.items():
+            if request.path.endswith(endung) and liste:
+                st, d, h = liste.pop(0)
+                return web.json_response(d, status=st, headers=h)
+        resp = await handler(request)
+        for endung in list(self.verlieren):
+            if request.path.endswith(endung) and getattr(resp, "_verlierbar", True):
+                self.verlieren.discard(endung)
+                request.transport.close()           # verarbeitet, aber die Antwort kommt nie an
+                raise web.HTTPInternalServerError()
+        return resp
+
+    def _geraet(self, request):
+        h = request.headers.get("Authorization", "")
+        if not h.startswith("Bearer sgr_"):
+            return None, web.json_response({"error": "Anmeldung fehlt", "code": "raum_anmeldung_fehlt"}, status=401)
+        g = self.geraete.get(h[7:])
+        if g is None:
+            return None, web.json_response({"error": "nicht gekoppelt", "code": "raum_entkoppelt"}, status=401)
+        if g.get("gesperrt"):
+            return None, web.json_response({"error": "gesperrt", "code": "raum_gesperrt"}, status=403)
+        return g, None
+
+    async def h_start(self, request):
+        b = request["body"]
+        pub = b64(b.get("pubkey") or "", 32)
+        if pub is None:
+            return web.json_response({"error": "ungueltig", "code": "raum_anfrage_ungueltig"}, status=400)
+        pid, geheim, ch = secrets.token_urlsafe(18), secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+        code = self.code_fest or "".join(secrets.choice(ALPHABET) for _ in range(6))
+        self.koppl[pid] = {"pid": pid, "pub": pub, "geheim": geheim, "challenge": ch, "code": code, "eingeloest": None,
+                           "abgeholt": None, "token": None, "app_version": b.get("app_version"), "expires": time.time() + self.ttl}
+        return web.json_response({"pid": pid, "code": code, "code_anzeige": code[:3] + "-" + code[3:],
+                                  "link": f"{self.adresse}/raum/koppeln?c={code}", "abhol_geheimnis": geheim, "challenge": ch,
+                                  "expires_in": self.ttl, "expires_at": time.time() + self.ttl, "poll_s": self.poll_s,
+                                  # Koeder: start liefert keine Symbole - ein Client, der diese uebernaehme, faellt auf
+                                  "symbole": ["yggdrasil", "rabe", "horn", "rune"]})
+
+    def _abgelehnt(self, ch=None):
+        return web.json_response({"error": "abgelehnt", "code": "raum_koppeln_abgelehnt",
+                                  "challenge": ch or secrets.token_urlsafe(24)}, status=401)
+
+    async def h_status(self, request):
+        b = request["body"]
+        k = self.koppl.get(b.get("pid"))
+        if not k or b.get("abhol_geheimnis") != k["geheim"]:
+            return self._abgelehnt()
+        alt = k["challenge"]
+        good = b.get("challenge") == alt
+        if good:
+            sig = b64(b.get("signatur") or "", 64)
+            try:
+                Ed25519PublicKey.from_public_bytes(k["pub"]).verify(sig or b"", (SIG_PREFIX + k["pid"] + "|" + alt).encode())
+            except (InvalidSignature, ValueError):
+                good = False
+        else:
+            return self._abgelehnt(alt)                   # alte Herausforderung: aktuelle zurueck (wie der Server)
+        k["challenge"] = neu = secrets.token_urlsafe(24)
+        if not good or self.lehne_ab > 0:
+            self.lehne_ab = max(0, self.lehne_ab - 1)
+            return self._abgelehnt(neu)
+        if k["eingeloest"] is None:
+            return web.json_response({"status": "wartet", "challenge": neu, "expires_in": 500, "poll_s": self.poll_s})
+        alt_token = k["token"]
+        if alt_token is not None and self.geraete.get(alt_token, {}).get("gemeldet"):
+            return web.json_response({"status": "abgeholt", "challenge": neu})
+        # Token-Rotation (Vertrag): solange sich das Geraet nie gemeldet hat, liefert jedes status ein NEUES Token
+        if alt_token is not None:
+            self.geraete.pop(alt_token, None)
+        tok = "sgr_" + secrets.token_urlsafe(32)
+        k["token"] = tok
+        self.ausgegeben.append(tok)
+        k["abgeholt"] = time.time()
+        self.geraete[tok] = {"id": 1, "gemeldet": False, "name": k["name"], "raum": k["raum"], "besitzer": k["besitzer"],
+                             "app_version": None, "hallo": 0}
+        return web.json_response({"status": "gekoppelt", "token": tok, "besitzer_name": k["besitzer"], "name": k["name"],
+                                  "raum": k["raum"], "challenge": neu})
+
+    async def h_hallo(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        g["gemeldet"] = True
+        g["hallo"] += 1
+        g["app_version"] = request["body"].get("app_version")
+        return web.json_response({"name": g["name"], "raum": g["raum"], "besitzer_name": g["besitzer"]})
+
+    async def h_zustand(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        g["gemeldet"] = True
+        heute = datetime.date.today().isoformat()
+        return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
+                                  "termine_mehr": False, "kalender": [], "listen": self.listen, "ha_anzeigen": [], "aktionen": []})
+
+    async def h_entkoppeln(self, request):
+        h = request.headers.get("Authorization", "")
+        tok = h[7:] if h.startswith("Bearer ") else ""
+        if tok not in self.geraete:
+            return web.json_response({"code": "raum_entkoppelt" if tok.startswith("sgr_") else "raum_anmeldung_fehlt"}, status=401)
+        del self.geraete[tok]
+        return web.json_response({"ok": True})
+
+    def _liste(self, lid):
+        return next((x for x in self.listen if x["id"] == lid), None)
+
+    async def h_abhaken(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        li = self._liste(int(request.match_info["lid"]))
+        rid = request["body"].get("eintrag")
+        e = next((x for x in li["eintraege"] if x["id"] == rid), None) if li else None
+        if e is None:
+            return web.json_response({"error": "nicht gefunden", "code": "raum_nicht_gefunden"}, status=404)
+        li["eintraege"].remove(e)
+        tok = "rg_" + secrets.token_urlsafe(18)
+        self.undo[tok] = ("abhaken", li, e)
+        return web.json_response({"ok": True, "rueckgaengig": tok, "gueltig": 60})
+
+    async def h_eintrag(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        li = self._liste(int(request.match_info["lid"]))
+        e = {"id": 200 + len(self.aufrufe), "text": request["body"].get("text")}
+        li["eintraege"].append(e)
+        tok = "rg_" + secrets.token_urlsafe(18)
+        self.undo[tok] = ("eintrag", li, e)
+        return web.json_response({"ok": True, "eintrag": e, "rueckgaengig": tok, "gueltig": 60})
+
+    async def h_rueckgaengig(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        u = self.undo.pop(request["body"].get("token"), None)
+        if u is None:
+            return web.json_response({"error": "abgelaufen", "code": "raum_rueckgaengig_abgelaufen"}, status=410)
+        art, li, e = u
+        if art == "abhaken":
+            li["eintraege"].append(e)
+            return web.json_response({"ok": True, "wirkung": "wieder_offen"})
+        li["eintraege"].remove(e)
+        return web.json_response({"ok": True, "wirkung": "entfernt"})
+

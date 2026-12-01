@@ -1,0 +1,2 @@
+#Type Name      ID GECOS                     Home              Shell
+u     saga-raum -  "Saga-Raumdisplay (Dienst)" /var/lib/saga-raum /usr/sbin/nologin

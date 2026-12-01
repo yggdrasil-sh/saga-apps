@@ -1,0 +1,20 @@
+# saga-raum: Konfiguration (/etc/saga-raum/raum.toml). Alle Werte sind optional.
+
+[saga]
+# Adresse des Saga-Servers (nur https). Leer lassen: das Display fragt beim ersten Start im Einrichtungsassistenten.
+# Steht sie hier, kann sie am Display nicht geaendert werden.
+# adresse = "https://saga.example.org"
+
+[oberflaeche]
+# Lokale Oberflaeche nur auf 127.0.0.1 (der Kiosk-Browser oeffnet http://127.0.0.1:<port>/).
+port = 8790
+
+[geheimnisse]
+# auto: systemd-creds (an den Dienst-Benutzer gebunden, TPM2 wenn vorhanden), sonst Datei mit 0600
+# systemd-creds | datei: fest waehlen
+speicher = "auto"
+
+[wlan]
+# Andockstelle fuer die Kiosk-Einrichtung: Programm, das die SSID als erstes Argument und das Passwort auf stdin
+# bekommt (Exit 0 = verbunden). Leer: kein WLAN-Schritt am Display.
+# befehl = "/usr/libexec/saga-raum/wlan-verbinden"

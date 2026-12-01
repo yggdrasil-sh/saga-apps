@@ -1,0 +1,622 @@
+"""Ablauf des Displays: Einrichtung -> Kopplung -> Betrieb (Ruhezustand, gesperrt, offline).
+
+Kopplung (Spezifikation v1, Server saga/raum_koppeln.py):
+  start {pubkey} -> pid, code, abhol_geheimnis, challenge, link. Die 4 Symbole berechnet das Display SELBST aus dem
+  eigenen Schluessel und dem Code (siegel.symbole). Danach status alle poll_s Sekunden, signiert ueber
+  "saga-raum-koppeln|v1|<pid>|<challenge>"; jede Antwort bringt eine neue challenge. 401 raum_koppeln_abgelehnt: einmal
+  mit der neuen challenge wiederholen, erneut abgelehnt -> neu starten.
+  "gekoppelt" bringt das Token: sofort speichern, dann hallo. Token-Rotation (Vertrag Server): ging die Antwort mit dem
+  Token verloren, liefert das naechste status (solange sich das Geraet nie mit hallo/zustand gemeldet hat) wieder
+  "gekoppelt" mit einem NEUEN Token - der Client uebernimmt jedes neu gelieferte Token. Erst nach dem ersten
+  erfolgreichen hallo ist die Kopplung abgeschlossen; bis dahin bleibt die Sitzung (pid, Geheimnis, challenge) im
+  Speicher, sodass ein 401 raum_entkoppelt beim ersten hallo zurueck zu status fuehrt (neues Token).
+
+Betrieb: hallo mit App-Version beim Start, /zustand alle zustand_s Sekunden und sofort nach jeder eigenen Aktion.
+Nur 401 raum_entkoppelt loescht das Token (-> neue Kopplung). raum_gesperrt/raum_konto_gesperrt/raum_nicht_erlaubt,
+raum_anmeldung_fehlt und unbekannte 401 behalten es: Anzeige "gesperrt" bzw. Hinweis, neue Pruefung mit wachsenden
+Abstaenden und Zufallsanteil (Deckel SPERRE_DECKEL_S). Netzfehler: Anzeige "offline", Uhr und Timer laufen weiter."""
+import asyncio
+import base64
+import re
+import secrets
+import subprocess
+import time
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from saga_raum import geheim, qr, siegel
+from saga_raum.backoff import Backoff
+from saga_raum.konfig import KonfigFehler, adresse_pruefen
+from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaClient, SagaFehler,
+                                ZuViele)
+
+SIG_PREFIX = "saga-raum-koppeln|v1|"
+TOKEN_RX = re.compile(r"sgr_[A-Za-z0-9_-]{16,96}")
+ABHOL_TTL_S = 300
+BESTAETIGUNG_S = 120            # "Gekoppelt mit ..." so lange zeigen (oder bis "Weiter")
+AUTO_NEUSTARTS = 3              # abgelaufene Codes automatisch erneuern, danach auf Tipp warten
+OFFLINE_BASIS_S, OFFLINE_DECKEL_S = 5, 120
+SPERRE_BASIS_S, SPERRE_DECKEL_S = 30, 600
+TEXT_MAX = 200
+UNDO_MAX = 50
+WLAN_TIMEOUT_S = 90
+SSID_MAX, PASSWORT_MAX = 32, 128
+
+TEXTE_SPERRE = {
+    "raum_gesperrt": "Display gesperrt – entsperren in Saga unter Einstellungen › Meine Raumdisplays.",
+    "raum_konto_gesperrt": "Das Saga-Konto dieses Displays ist gesperrt.",
+    "raum_nicht_erlaubt": "Raumdisplays sind für dieses Konto gerade nicht freigegeben.",
+    "anmeldung": "Saga nimmt die Anmeldung dieses Displays gerade nicht an. Die Kopplung bleibt erhalten.",
+}
+
+
+def _b64(raw):
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _s(v, n):
+    return v.strip()[:n] if isinstance(v, str) else ""
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 63 else None
+
+
+def zustand_bereinigen(z):
+    """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
+    tz = _s(z.get("zeitzone"), 64)
+    if not re.fullmatch(r"[A-Za-z0-9_+\-/]{1,64}", tz or ""):
+        tz = ""
+    termine = []
+    for t in z.get("termine") if isinstance(z.get("termine"), list) else []:
+        if isinstance(t, dict) and len(termine) < 40:
+            termine.append({"titel": _s(t.get("titel"), 120), "start": _s(t.get("start"), 40), "ende": _s(t.get("ende"), 40),
+                            "ganztag": t.get("ganztag") is True})
+    listen = []
+    for li in z.get("listen") if isinstance(z.get("listen"), list) else []:
+        if not isinstance(li, dict) or _int(li.get("id")) is None or len(listen) >= 10:
+            continue
+        eintraege = [{"id": e["id"], "text": _s(e.get("text"), TEXT_MAX)}
+                     for e in (li.get("eintraege") if isinstance(li.get("eintraege"), list) else [])
+                     if isinstance(e, dict) and _int(e.get("id")) is not None][:50]
+        listen.append({"id": li["id"], "titel": _s(li.get("titel"), 120), "icon": _s(li.get("icon"), 16),
+                       "bearbeiten": li.get("bearbeiten") is True, "eintraege": eintraege, "mehr": li.get("mehr") is True})
+    aktionen = []
+    for a in z.get("aktionen") if isinstance(z.get("aktionen"), list) else []:
+        if isinstance(a, dict) and isinstance(a.get("id"), (str, int)) and len(aktionen) < 12:
+            aktionen.append({"id": str(a["id"])[:64], "name": _s(a.get("name") or a.get("titel"), 60)})
+    zeit = z.get("zeit")
+    return {"zeitzone": tz, "heute": _s(z.get("heute"), 10), "zeit": zeit if isinstance(zeit, (int, float)) else None,
+            "termine": termine, "termine_mehr": z.get("termine_mehr") is True, "listen": listen, "aktionen": aktionen}
+
+
+class Dienst:
+    def __init__(self, konfig, speicher, einstellungen, version, ssl_kontext=None, log=print, rng=None):
+        self.k = konfig
+        self.speicher = speicher
+        self.einst = einstellungen
+        self.version = version
+        self.ssl_kontext = ssl_kontext
+        self.log = log
+        self.rng = rng
+        # Zeiten (Tests verkuerzen sie)
+        self.min_poll_s = 1.0
+        self.zustand_s = float(konfig.zustand_s)
+        self.offline = (OFFLINE_BASIS_S, OFFLINE_DECKEL_S)
+        self.sperre_zeiten = (SPERRE_BASIS_S, SPERRE_DECKEL_S)
+        self.bestaetigung_s = BESTAETIGUNG_S
+        # Zustand fuer die Oberflaeche
+        self.phase = "start"
+        self.kopplung = None          # Anzeige der laufenden Kopplung
+        self.qr_svg = ""
+        self.konto = None             # {besitzer_name, name, raum}
+        self.zustand = None
+        self.sperre = None            # {code, text, naechste}
+        self.offline_info = None      # {seit, naechste}
+        self.bestaetigung_bis = 0.0
+        self.hinweis = ""
+        self.timer = []               # Andockstelle Sprachkette (Ticket 11): [{name, ende}]
+        self._undo = {}               # lokale id -> (rg-token, ablauf)
+        self._beobachter = set()
+        self._jetzt = asyncio.Event()
+        self._weiter_koppeln = asyncio.Event()
+        self._adresse_da = asyncio.Event()
+        self._task = None
+        self._aktion_lock = asyncio.Lock()
+        self.client = None
+        self.zaehler = {"hallo": 0}
+        self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
+
+    # --- Adresse ------------------------------------------------------------------------------------------------
+    @property
+    def adresse(self):
+        return self.k.saga_adresse or self.einst.get("saga_adresse") or ""
+
+    def _client(self):
+        a = self.adresse
+        if self.client is None or self.client.adresse != a:
+            if self.client is not None:
+                asyncio.ensure_future(self.client.schliessen())
+            self.client = SagaClient(a, self.version, ssl_kontext=self.ssl_kontext)
+        return self.client
+
+    def _backoff(self, zeiten):
+        return Backoff(zeiten[0], zeiten[1], rng=self.rng)
+
+    # --- Oberflaeche --------------------------------------------------------------------------------------------
+    def ansicht(self):
+        if self.phase in ("start", "einrichten", "koppeln"):
+            return self.phase
+        if self.bestaetigung_bis > time.time() and self.sperre is None:
+            return "gekoppelt"
+        if self.sperre is not None:
+            return "gesperrt"
+        if self.offline_info is not None:
+            return "offline"
+        return "ruhe"
+
+    def schnappschuss(self):
+        return {"v": 1, "version": self.version, "ansicht": self.ansicht(), "jetzt": time.time(),
+                "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
+                "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
+                "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis}
+
+    def beobachten(self, fn):
+        self._beobachter.add(fn)
+
+    def vergessen(self, fn):
+        self._beobachter.discard(fn)
+
+    def melden(self):
+        s = self.schnappschuss()
+        for fn in list(self._beobachter):
+            try:
+                fn(s)
+            except Exception as ex:  # noqa: BLE001 - eine kaputte Verbindung darf den Dienst nicht stoppen
+                self.log(f"saga-raum: Beobachter {type(ex).__name__}")
+                self._beobachter.discard(fn)
+
+    # --- Lebenszyklus --------------------------------------------------------------------------------------------
+    def starten(self):
+        if self._task is None or self._task.done():
+            self._task = asyncio.ensure_future(self._lauf())
+        return self._task
+
+    async def anhalten(self):
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._task = None
+
+    async def beenden(self):
+        await self.anhalten()
+        if self.client is not None:
+            await self.client.schliessen()
+
+    async def _lauf(self):
+        try:
+            while True:
+                if not self.adresse:
+                    self.phase = "einrichten"
+                    self.melden()
+                    self._adresse_da.clear()
+                    await self._adresse_da.wait()
+                    continue
+                token = self._token()
+                if token is None:
+                    await self._koppeln()
+                else:
+                    await self._betrieb(token)
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:  # noqa: BLE001 - systemd startet neu
+            self.log(f"saga-raum: Ablauf abgebrochen ({type(ex).__name__})")
+            raise
+
+    async def _warten(self, s, ereignis=None):
+        ereignis = ereignis or self._jetzt
+        try:
+            await asyncio.wait_for(ereignis.wait(), timeout=max(0.0, s))
+        except asyncio.TimeoutError:
+            pass
+        ereignis.clear()
+
+    # --- Geheimnisse ---------------------------------------------------------------------------------------------
+    def _token(self):
+        raw = self.speicher.lesen(geheim.TOKEN)
+        if raw is None:
+            return None
+        try:
+            t = raw.decode("ascii").strip()
+        except UnicodeDecodeError:
+            return None
+        return t if TOKEN_RX.fullmatch(t) else None
+
+    def _schluessel(self):
+        raw = self.speicher.lesen(geheim.SCHLUESSEL)
+        if raw is not None and len(raw) == 32:
+            return Ed25519PrivateKey.from_private_bytes(raw)
+        k = Ed25519PrivateKey.generate()
+        self.speicher.schreiben(geheim.SCHLUESSEL, k.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                                                  serialization.NoEncryption()))
+        return k
+
+    def _token_loeschen(self):
+        self.speicher.loeschen(geheim.TOKEN)
+        self.konto = None
+        self.zustand = None
+        self.sperre = None
+        self.offline_info = None
+        self.bestaetigung_bis = 0.0
+        self._undo.clear()
+
+    # --- Kopplung ------------------------------------------------------------------------------------------------
+    def _link(self, r, code):
+        eigen = f"{self.adresse}/raum/koppeln?c={code}"
+        link = r.get("link")
+        if isinstance(link, str) and link.startswith("https://") and link.endswith(f"/raum/koppeln?c={code}") \
+                and "@" not in link.split("/")[2] and len(link) <= 400 and not any(c.isspace() for c in link):
+            return link
+        return eigen
+
+    def _kopplung_setzen(self, **kw):
+        self.kopplung = dict(self.kopplung or {}, **kw)
+        self.melden()
+
+    async def _koppeln(self):
+        self.phase = "koppeln"
+        self.kopplung = {"status": "starte"}
+        self.qr_svg = ""
+        self.melden()
+        key = self._schluessel()
+        pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        off, sperre = self._backoff(self.offline), self._backoff(self.sperre_zeiten)
+        neustarts = 0
+        while self._token() is None:
+            api = self._client()
+            try:
+                r = await api.koppeln_start(_b64(pub))
+            except Offline:
+                w = off.naechste()
+                self._kopplung_setzen(status="offline", naechste=time.time() + w)
+                await self._warten(w, self._weiter_koppeln)
+                continue
+            except ZuViele as ex:
+                self._kopplung_setzen(status="zu_viele", naechste=time.time() + ex.retry_s)
+                await self._warten(ex.retry_s, self._weiter_koppeln)
+                continue
+            except SagaFehler as ex:
+                w = sperre.naechste()
+                self._kopplung_setzen(status="nicht_moeglich", text=_s(ex.text, 200), naechste=time.time() + w)
+                await self._warten(w, self._weiter_koppeln)
+                continue
+            off.zuruecksetzen()
+            sperre.zuruecksetzen()
+            code = r.get("code")
+            sitzung = {k: r.get(k) for k in ("pid", "abhol_geheimnis", "challenge")}
+            if not siegel.code_gueltig(code) or not all(isinstance(v, str) and 0 < len(v) <= 200 for v in sitzung.values()):
+                w = sperre.naechste()
+                self._kopplung_setzen(status="fehler", naechste=time.time() + w)
+                await self._warten(w, self._weiter_koppeln)
+                continue
+            link = self._link(r, code)
+            self.qr_svg = qr.svg(link)
+            ttl = r.get("expires_in") if isinstance(r.get("expires_in"), (int, float)) else 600
+            poll = r.get("poll_s") if isinstance(r.get("poll_s"), (int, float)) else 3
+            self.kopplung = {"status": "wartet", "code": code, "code_anzeige": siegel.anzeige(code), "link": link,
+                             "qr": secrets.token_hex(4),
+                             "symbole": [{"id": m, "name": siegel.NAMEN[m]} for m in siegel.symbole(pub, code)],
+                             "ablauf": time.time() + float(ttl)}
+            self.melden()
+            ergebnis = await self._abholen(key, sitzung, float(ttl), float(poll))
+            if ergebnis == "fertig":
+                return
+            if ergebnis == "abgelehnt":
+                self._kopplung_setzen(status="konto_abgelehnt")
+                await self._warten(3600, self._weiter_koppeln)
+                neustarts = 0
+                continue
+            neustarts += 1
+            if neustarts >= AUTO_NEUSTARTS:
+                self._kopplung_setzen(status="pausiert")
+                await self._warten(24 * 3600, self._weiter_koppeln)
+                neustarts = 0
+
+    async def _abholen(self, key, sitzung, ttl, poll):
+        """Status abfragen bis gekoppelt -> 'fertig' | 'neu' | 'abgelaufen' | 'abgelehnt'."""
+        pid, geheimnis, challenge = sitzung["pid"], sitzung["abhol_geheimnis"], sitzung["challenge"]
+        poll = min(30.0, max(self.min_poll_s, poll))
+        ende = time.monotonic() + ttl + ABHOL_TTL_S + 30
+        ablehnungen, sofort = 0, False
+        while True:
+            if time.monotonic() > ende:
+                return "abgelaufen"
+            if not sofort:
+                await self._warten(poll, self._weiter_koppeln)
+            sofort = False
+            sig = key.sign((SIG_PREFIX + pid + "|" + challenge).encode("utf-8"))
+            try:
+                s = await self._client().koppeln_status(pid, geheimnis, challenge, _b64(sig))
+            except (Offline, ZuViele) as ex:
+                if isinstance(ex, ZuViele):
+                    await self._warten(ex.retry_s, self._weiter_koppeln)
+                continue
+            except Abgelehnt as ex:
+                neu = ex.daten.get("challenge")
+                ablehnungen += 1
+                if ex.status != 401 or ablehnungen >= 2 or not isinstance(neu, str) or not 0 < len(neu) <= 200:
+                    return "neu"
+                challenge, sofort = neu, True          # einmal mit der neuen Herausforderung wiederholen
+                continue
+            except SagaFehler:
+                continue
+            ablehnungen = 0
+            if isinstance(s.get("challenge"), str) and 0 < len(s["challenge"]) <= 200:
+                challenge = s["challenge"]
+            st = s.get("status")
+            if st == "wartet":
+                continue
+            if st == "abgelaufen":
+                return "abgelaufen"
+            if st == "abgelehnt":
+                return "abgelehnt"
+            if st == "abgeholt":                       # Token ging verloren und kommt nicht wieder: neu koppeln
+                self.hinweis = "Die Kopplung wurde schon abgeholt. Bitte neu koppeln."
+                return "neu"
+            if st != "gekoppelt":
+                continue
+            token = s.get("token")
+            if not isinstance(token, str) or not TOKEN_RX.fullmatch(token):
+                continue
+            self.speicher.schreiben(geheim.TOKEN, token)       # zuerst sichern, dann melden
+            self.konto = {"besitzer_name": _s(s.get("besitzer_name"), 80), "name": _s(s.get("name"), 60),
+                          "raum": _s(s.get("raum"), 60)}
+            self._kopplung_setzen(status="abschluss")
+            ergebnis = await self._erstes_hallo(token)
+            if ergebnis == "entkoppelt":                      # Token schon ersetzt: status liefert ein neues
+                self.speicher.loeschen(geheim.TOKEN)
+                sofort = True
+                continue
+            return "fertig"
+
+    async def _erstes_hallo(self, token):
+        off = self._backoff(self.offline)
+        while True:
+            try:
+                d = await self._client().hallo(token)
+            except Entkoppelt:
+                return "entkoppelt"
+            except (Gesperrt, NichtAngemeldet):
+                self.phase = "betrieb"
+                return "ok"                                   # Betrieb zeigt "gesperrt" und prueft weiter
+            except ZuViele as ex:
+                await asyncio.sleep(ex.retry_s)
+                continue
+            except SagaFehler:
+                await asyncio.sleep(off.naechste())
+                continue
+            self.zaehler["hallo"] += 1
+            self._hallo_ok = token
+            self._konto_aus(d)
+            self.phase = "betrieb"
+            self.kopplung = None
+            self.qr_svg = ""
+            self.hinweis = ""
+            self.bestaetigung_bis = time.time() + self.bestaetigung_s
+            self.melden()
+            return "ok"
+
+    def _konto_aus(self, d):
+        k = dict(self.konto or {})
+        for f, n in (("besitzer_name", 80), ("name", 60), ("raum", 60)):
+            if isinstance(d.get(f), str):
+                k[f] = _s(d[f], n)
+        self.konto = k
+
+    # --- Betrieb -------------------------------------------------------------------------------------------------
+    async def _betrieb(self, token):
+        self.phase = "betrieb"
+        self.kopplung = None
+        self.melden()
+        off, sperre = self._backoff(self.offline), self._backoff(self.sperre_zeiten)
+        while True:
+            api = self._client()
+            try:
+                if self._hallo_ok != token:
+                    d = await api.hallo(token)
+                    self.zaehler["hallo"] += 1
+                    self._hallo_ok = token
+                    self._konto_aus(d)
+                z = await api.zustand(token)
+            except Entkoppelt:
+                self.log("saga-raum: Display entkoppelt - Token geloescht")
+                self._token_loeschen()
+                self.hinweis = "Dieses Display ist nicht mehr gekoppelt."
+                return
+            except (Gesperrt, NichtAngemeldet) as ex:
+                w = sperre.naechste()
+                code = ex.code if isinstance(ex, Gesperrt) else "anmeldung"
+                self.sperre = {"code": code, "text": TEXTE_SPERRE.get(code, TEXTE_SPERRE["raum_gesperrt"]),
+                               "naechste": time.time() + w}
+                self.offline_info = None
+                self.melden()
+                await self._warten(w)
+                continue
+            except ZuViele as ex:
+                await self._warten(ex.retry_s)
+                continue
+            except SagaFehler:                                   # Offline und unerwartete Antworten
+                w = off.naechste()
+                self.offline_info = {"seit": (self.offline_info or {}).get("seit") or time.time(), "naechste": time.time() + w}
+                self.melden()
+                await self._warten(w)
+                continue
+            off.zuruecksetzen()
+            sperre.zuruecksetzen()
+            self.sperre = None
+            self.offline_info = None
+            self.zustand = zustand_bereinigen(z)
+            self.melden()
+            await self._warten(self.zustand_s)
+
+    def jetzt_abfragen(self):
+        self._jetzt.set()
+
+    # --- Aktionen der Oberflaeche --------------------------------------------------------------------------------
+    async def einrichten(self, adresse):
+        if self.k.saga_adresse:
+            return 409, {"fehler": "Die Saga-Adresse ist fest eingestellt."}
+        if self._token() is not None:
+            return 409, {"fehler": "Erst trennen, dann eine andere Adresse einstellen."}
+        try:
+            a = adresse_pruefen(adresse)
+        except KonfigFehler as ex:
+            return 400, {"fehler": str(ex)}
+        async with self._aktion_lock:
+            await self.anhalten()
+            self.einst.setzen(saga_adresse=a)
+            self.hinweis = ""
+            self.starten()
+            self._adresse_da.set()
+        return 200, {"ok": True, "adresse": a}
+
+    async def adresse_aendern(self):
+        """Zurueck zum Assistenten (nur ohne Kopplung und ohne feste Adresse)."""
+        if self.k.saga_adresse or self._token() is not None:
+            return 409, {"fehler": "Nicht möglich, solange das Display gekoppelt ist."}
+        async with self._aktion_lock:
+            await self.anhalten()
+            self.phase = "einrichten"
+            self.kopplung = None
+            self.melden()
+        return 200, {"ok": True}
+
+    async def adresse_behalten(self):
+        if self.phase == "einrichten" and self.adresse:
+            self.starten()
+        return 200, {"ok": True}
+
+    async def neu_koppeln(self):
+        self._weiter_koppeln.set()
+        return 200, {"ok": True}
+
+    async def weiter(self):
+        self.bestaetigung_bis = 0.0
+        self.melden()
+        return 200, {"ok": True}
+
+    async def trennen(self):
+        """"Das bin ich nicht - trennen": entkoppeln am Server, Token loeschen, neu koppeln. Das lokale Token wird
+        auch dann geloescht, wenn Saga nicht erreichbar ist (der Hinweis nennt das)."""
+        async with self._aktion_lock:
+            await self.anhalten()
+            token = self._token()
+            am_server = True
+            if token is not None:
+                try:
+                    await self._client().entkoppeln(token)
+                except (Entkoppelt, NichtAngemeldet):
+                    pass
+                except SagaFehler as ex:
+                    am_server = False
+                    self.log(f"saga-raum: entkoppeln am Server nicht moeglich ({type(ex).__name__})")
+            self._token_loeschen()
+            self.hinweis = "" if am_server else ("Getrennt. Saga war nicht erreichbar – das Display steht dort evtl. noch "
+                                                 "unter Meine Raumdisplays und kann dort entfernt werden.")
+            self.starten()
+        return 200, {"ok": True, "am_server": am_server}
+
+    async def _mit_token(self, fn):
+        token = self._token()
+        if token is None or self.phase != "betrieb":
+            return 409, {"fehler": "Nicht gekoppelt."}
+        try:
+            return 200, await fn(self._client(), token)
+        except Entkoppelt:
+            await self.anhalten()
+            self._token_loeschen()
+            self.starten()
+            return 409, {"fehler": "Dieses Display ist nicht mehr gekoppelt."}
+        except (Gesperrt, NichtAngemeldet):
+            self.jetzt_abfragen()
+            return 403, {"fehler": "Das Display ist gesperrt."}
+        except ZuViele:
+            return 429, {"fehler": "Zu viele Anfragen – bitte kurz warten."}
+        except Offline:
+            return 503, {"fehler": "Saga ist nicht erreichbar."}
+        except Abgelehnt as ex:
+            self.jetzt_abfragen()
+            return 400 if ex.status < 500 else 503, {"fehler": _s(ex.text, 200) or "Nicht möglich.", "code": ex.code}
+
+    def _undo_merken(self, d):
+        rg = d.get("rueckgaengig")
+        if not isinstance(rg, str) or not rg.startswith("rg_") or len(rg) > 64:
+            return None
+        jetzt = time.time()
+        for k in [k for k, v in self._undo.items() if v[1] <= jetzt]:
+            del self._undo[k]
+        while len(self._undo) >= UNDO_MAX:
+            self._undo.pop(next(iter(self._undo)))
+        lid = secrets.token_urlsafe(9)
+        gueltig = d.get("gueltig") if isinstance(d.get("gueltig"), (int, float)) else 60
+        self._undo[lid] = (rg, jetzt + min(float(gueltig), 600))
+        return lid
+
+    async def abhaken(self, liste, eintrag):
+        if _int(liste) is None or _int(eintrag) is None:
+            return 400, {"fehler": "ungültige Anfrage"}
+        st, d = await self._mit_token(lambda api, t: api.abhaken(t, liste, eintrag))
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()
+        return 200, {"ok": True, "undo": self._undo_merken(d)}
+
+    async def eintrag(self, liste, text):
+        text = " ".join(text.split()) if isinstance(text, str) else ""
+        if _int(liste) is None or not text or len(text) > TEXT_MAX:
+            return 400, {"fehler": "Text fehlt oder ist zu lang."}
+        st, d = await self._mit_token(lambda api, t: api.eintrag(t, liste, text))
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()
+        return 200, {"ok": True, "undo": self._undo_merken(d)}
+
+    async def rueckgaengig(self, lid):
+        v = self._undo.pop(lid, None) if isinstance(lid, str) else None
+        if v is None or v[1] <= time.time():
+            return 410, {"fehler": "Rückgängig ist nicht mehr möglich."}
+        st, d = await self._mit_token(lambda api, t: api.rueckgaengig(t, v[0]))
+        self.jetzt_abfragen()
+        return st, ({"ok": True} if st == 200 else d)
+
+    async def aktion(self, aid):
+        # Andockstelle Home Assistant (Ticket 5/7): Szenen kommen ueber /zustand "aktionen"; ausloesen gibt es noch nicht
+        return 501, {"fehler": "Szenen sind noch nicht verfügbar."}
+
+    async def wlan(self, ssid, passwort):
+        """Andockstelle WLAN (Ticket 13): wlan.befehl bekommt die SSID als Argument und das Passwort (UTF-8, ohne
+        Zeilenende) auf stdin - nie auf der Befehlszeile, nie im Log."""
+        if not self.k.wlan_befehl:
+            return 404, {"fehler": "WLAN-Einrichtung ist hier nicht vorgesehen."}
+        if not isinstance(ssid, str) or not 0 < len(ssid.encode("utf-8")) <= SSID_MAX or "\x00" in ssid:
+            return 400, {"fehler": "SSID ungültig"}
+        if not isinstance(passwort, str) or len(passwort) > PASSWORT_MAX or "\x00" in passwort:
+            return 400, {"fehler": "Passwort ungültig"}
+
+        def lauf():
+            return subprocess.run([self.k.wlan_befehl, ssid], input=passwort.encode("utf-8"), capture_output=True,
+                                  timeout=WLAN_TIMEOUT_S, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}).returncode
+        try:
+            rc = await asyncio.get_running_loop().run_in_executor(None, lauf)
+        except (OSError, subprocess.SubprocessError) as ex:
+            self.log(f"saga-raum: WLAN-Befehl {type(ex).__name__}")
+            return 500, {"fehler": "WLAN-Einrichtung fehlgeschlagen."}
+        self.log(f"saga-raum: WLAN-Befehl rc={rc}")
+        if rc != 0:
+            return 502, {"fehler": "Verbindung mit dem WLAN fehlgeschlagen."}
+        return 200, {"ok": True}
+

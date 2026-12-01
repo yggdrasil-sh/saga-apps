@@ -1,0 +1,133 @@
+/* Raumdisplay - Farben, Uhr und Karten nach der Vorlage (messung/ui), hell/dunkel nach Systemeinstellung. */
+:root {
+  --grund: #101218; --flaeche: #1B1E27; --flaeche2: #232733; --linie: #2A2E3A; --text: #ECEEF3; --leise: #A3AABA;
+  --akzent: #F4A6B8; --akzent-text: #101218; --gefahr: #FF8A80; --warn: #F6C177; --taste: #2A2E3A; --taste-steuer: #343947;
+  --schatten: rgba(0, 0, 0, .45); --tastatur-h: 0px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --grund: #F3F4F7; --flaeche: #FFFFFF; --flaeche2: #ECEEF3; --linie: #D9DCE4; --text: #15171C; --leise: #596070;
+    --akzent: #B23A60; --akzent-text: #FFFFFF; --gefahr: #B3261E; --warn: #8A5A00; --taste: #FFFFFF; --taste-steuer: #DADDE5;
+    --schatten: rgba(0, 0, 0, .18);
+    color-scheme: light;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--grund); color: var(--text);
+  font-family: "Noto Sans", "Noto Sans Thai", "DejaVu Sans", system-ui, sans-serif; overflow: hidden;
+  user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+h1 { font-size: 3.4vh; margin: 0 0 1.4vh; font-weight: 600; }
+p { margin: .8vh 0; }
+.leise { color: var(--leise); }
+.fehler { color: var(--gefahr); min-height: 1.4em; margin: 1vh 0 0; }
+
+.seite { height: 100vh; padding: 3.2vh 3.6vw; display: flex; flex-direction: column; gap: 2.6vh; }
+header { display: flex; justify-content: space-between; align-items: center; font-size: 2.4vh; color: var(--leise); min-height: 48px; }
+.kopf-rechts { display: flex; align-items: center; gap: 1.4vh; }
+.pille { display: flex; align-items: center; gap: 1vh; padding: 1vh 2vh; border-radius: 999px; background: var(--flaeche); color: var(--leise); }
+.pille.warnung { color: var(--warn); }
+.punkt { width: 1.2vh; height: 1.2vh; border-radius: 50%; background: var(--akzent); }
+.pille.warnung .punkt { background: var(--warn); }
+.rund { min-width: 48px; min-height: 48px; border-radius: 50%; border: none; background: var(--flaeche); color: var(--leise); font-size: 2.6vh; }
+
+.ansicht { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.ansicht.mitte { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; text-align: center; }
+body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
+
+.uhr { font-size: 22vh; font-weight: 600; line-height: .95; letter-spacing: -.4vh; font-variant-numeric: tabular-nums; }
+.uhr.klein { font-size: 12vh; }
+.datum { font-size: 3.4vh; color: var(--leise); margin-top: 1vh; }
+.karte { background: var(--flaeche); border-radius: 2.6vh; padding: 2.6vh 2.8vh; }
+.titel { font-size: 1.9vh; letter-spacing: .2vh; text-transform: uppercase; color: var(--leise); margin-bottom: 1.2vh; }
+.leer { color: var(--leise); font-size: 2.4vh; }
+
+/* Knöpfe (mind. 48 px) */
+.knopf { min-height: 56px; padding: 0 3vh; border-radius: 1.6vh; border: 1px solid var(--linie); background: var(--flaeche2);
+  color: var(--text); font: inherit; font-size: 2.4vh; cursor: pointer; }
+.knopf.haupt { background: var(--akzent); color: var(--akzent-text); border-color: transparent; font-weight: 600; }
+.knopf.gefahr { color: var(--gefahr); border-color: var(--gefahr); background: transparent; }
+.knopf.klein { min-height: 48px; font-size: 2vh; padding: 0 2vh; }
+.knopfreihe { display: flex; flex-wrap: wrap; gap: 1.6vh; margin-top: 2.4vh; }
+.knopfreihe.senkrecht { flex-direction: column; }
+
+/* Einrichten */
+.assistent { max-width: 900px; margin: 2vh auto; }
+.feld-label { display: block; color: var(--leise); font-size: 2vh; margin: 2vh 0 .8vh; }
+.feld { min-height: 64px; padding: 1.4vh 2vh; border-radius: 1.4vh; border: 2px solid var(--linie); background: var(--grund);
+  font-size: 3vh; line-height: 1.4; white-space: pre; overflow: hidden; cursor: text; display: flex; align-items: center; flex-wrap: nowrap; }
+.feld.aktiv { border-color: var(--akzent); }
+.feld .platzhalter { color: var(--leise); opacity: .7; }
+.feld .z { white-space: pre; }
+.feld.verborgen .z { letter-spacing: .3vh; }
+.caret { display: inline-block; width: 3px; height: 1.2em; background: var(--akzent); margin: 0 -1px; animation: blinken 1s steps(1) infinite; }
+@keyframes blinken { 50% { opacity: 0; } }
+
+/* Koppeln */
+.koppeln { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 3vw; align-items: center; height: 100%; }
+.qr-karte { display: flex; flex-direction: column; align-items: center; gap: 1.6vh; }
+.qr { width: min(46vh, 38vw); height: auto; aspect-ratio: 1; background: #fff; border-radius: 1.4vh; padding: 1vh; image-rendering: pixelated; }
+.code { font-size: 7vh; font-weight: 700; letter-spacing: .6vh; font-variant-numeric: tabular-nums; min-height: 1em; }
+.status-text { font-size: 2.8vh; }
+.symbole { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2vh; margin: 2vh 0; }
+.symbol { margin: 0; text-align: center; }
+.symbol img { width: 100%; max-width: 16vh; aspect-ratio: 1; }
+.symbol figcaption { font-size: 2.2vh; color: var(--leise); }
+
+/* Gekoppelt, gesperrt, offline */
+.bestaetigung, .hinweis-karte { max-width: 900px; text-align: center; }
+.bestaetigung h1 { font-size: 5vh; }
+.bestaetigung .knopfreihe, .hinweis-karte .knopfreihe { justify-content: center; }
+.schloss { font-size: 8vh; }
+
+/* Ruhezustand */
+.raster { display: grid; grid-template-columns: 1fr 1fr; gap: 2.6vw; height: 100%; min-height: 0; }
+.links { display: flex; flex-direction: column; gap: 2.6vh; min-height: 0; }
+.rechts { display: flex; flex-direction: column; gap: 2vh; min-height: 0; overflow-y: auto; }
+.termine { flex: 1; min-height: 0; overflow: hidden; }
+.zeilen { margin: 0; padding: 0; list-style: none; font-size: 2.7vh; }
+.zeilen li { padding: 1vh 0; border-bottom: 1px solid var(--linie); display: flex; align-items: center; gap: 1.6vh; }
+.zeilen li:last-child { border-bottom: none; }
+.zeilen li.tag { color: var(--leise); font-size: 1.9vh; text-transform: uppercase; letter-spacing: .2vh; border-bottom: none; padding-top: 1.6vh; }
+.termin .zeit { min-width: 12vh; color: var(--leise); font-variant-numeric: tabular-nums; }
+.text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.kopfzeile { display: flex; justify-content: space-between; align-items: center; gap: 1vh; }
+.kopfzeile .titel { margin: 0; }
+.haken { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--leise); background: transparent; cursor: pointer; }
+.eintrag.erledigt .haken { background: var(--akzent); border-color: var(--akzent); }
+.eintrag.erledigt .text { text-decoration: line-through; color: var(--leise); }
+.szenen-knoepfe { display: flex; flex-wrap: wrap; gap: 1.4vh; }
+.timer { display: flex; align-items: center; gap: 2.4vh; }
+.timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Dialoge */
+.ueber { position: fixed; inset: 0 0 var(--tastatur-h) 0; background: rgba(11, 12, 17, .85); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 3vh; overflow-y: auto; z-index: 10; }
+body.tastatur-offen .ueber { justify-content: flex-start; }
+.dialog { width: min(900px, 100%); box-shadow: 0 1vh 4vh var(--schatten); }
+.info { display: grid; grid-template-columns: auto 1fr; gap: 1vh 3vh; font-size: 2.4vh; }
+.info dt { color: var(--leise); }
+.info dd { margin: 0; overflow-wrap: anywhere; }
+.bestaetigen { margin-top: 2vh; border-top: 1px solid var(--linie); padding-top: 2vh; }
+
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tastatur-h) + 3vh); background: var(--flaeche2);
+  color: var(--text); border-radius: 1.6vh; padding: 1.4vh 2.4vh; display: flex; align-items: center; gap: 2.4vh;
+  box-shadow: 0 1vh 4vh var(--schatten); font-size: 2.4vh; z-index: 30; max-width: 90vw; }
+
+/* Bildschirmtastatur: Tasten mind. 48 px, gut mit dem Finger am 10-Zoll-Display */
+.tastatur { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--flaeche); border-top: 1px solid var(--linie);
+  padding: 1vh 1vw 1.4vh; display: flex; flex-direction: column; gap: .8vh; box-shadow: 0 -1vh 4vh var(--schatten); }
+.reihe { display: flex; gap: .6vw; justify-content: center; }
+.taste { flex: 1 1 0; min-width: 48px; max-width: 110px; min-height: 56px; height: 7vh; border-radius: 1.2vh; border: 1px solid var(--linie);
+  background: var(--taste); color: var(--text); font: inherit; font-size: max(22px, 3vh); padding: 0; touch-action: manipulation; cursor: pointer; }
+.taste:active { background: var(--akzent); color: var(--akzent-text); }
+.taste.steuer { background: var(--taste-steuer); font-size: max(18px, 2.4vh); }
+.taste.breit { flex-grow: 1.5; max-width: 170px; }
+.taste.an { background: var(--akzent); color: var(--akzent-text); }
+.taste.leertaste { flex-grow: 5; max-width: 520px; font-size: max(16px, 2vh); color: var(--leise); }
+.taste.fertig { background: var(--akzent); color: var(--akzent-text); font-weight: 600; }
+
+@media (max-width: 900px) {
+  .raster, .koppeln { grid-template-columns: 1fr; }
+}

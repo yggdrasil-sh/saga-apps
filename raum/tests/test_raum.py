@@ -1,0 +1,622 @@
+"""Tests fuer saga-raum gegen die Server-Attrappe (tests/attrappe.py). Ports nur 9021-9029 auf 127.0.0.1."""
+import asyncio
+import contextlib
+import json
+import os
+import random
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from attrappe import Attrappe
+from saga_raum import __main__ as hauptprogramm
+from saga_raum import geheim, siegel
+from saga_raum.backoff import Backoff
+from saga_raum.dienst import SPERRE_DECKEL_S, Dienst, zustand_bereinigen
+from saga_raum.konfig import Einstellungen, Konfig, KonfigFehler, adresse_pruefen
+from saga_raum.saga_api import Offline, SagaClient
+from saga_raum.web import app_bauen
+
+P_UI, P_ATT, P_FREMD = 9021, 9022, 9023
+UI = f"http://127.0.0.1:{P_UI}"
+
+
+def run(coro):
+    return asyncio.run(asyncio.wait_for(coro, 60))
+
+
+async def warte_bis(fn, timeout=10.0, was="Bedingung"):
+    t = time.monotonic()
+    while time.monotonic() - t < timeout:
+        if fn():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{was} nicht erreicht")
+
+
+@contextlib.asynccontextmanager
+async def umgebung(ui=False, wlan_befehl="", adresse=True, speicher_art="datei"):
+    att = await Attrappe(P_ATT).starten()
+    tmp = tempfile.mkdtemp(prefix="raum-test-")
+    logs = []
+    k = Konfig(saga_adresse=att.adresse if adresse else "", port=P_UI, zustand_dir=tmp, wlan_befehl=wlan_befehl)
+    sp = geheim.Speicher(tmp, speicher_art, log=logs.append)
+    d = Dienst(k, sp, Einstellungen(tmp), "raum/9.9.9-test", ssl_kontext=att.client_ssl(), log=logs.append,
+               rng=random.Random(7))
+    d.min_poll_s = 0.01
+    d.zustand_s = 0.2
+    d.offline = (0.05, 0.2)
+    d.sperre_zeiten = (0.05, 0.4)
+    runner = None
+    if ui:
+        runner = web.AppRunner(app_bauen(d, P_UI), access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", P_UI).start()
+    try:
+        yield att, d, sp, tmp, logs
+    finally:
+        await d.beenden()
+        if runner:
+            await runner.cleanup()
+        await att.stoppen()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def vorkoppeln(att, sp):
+    """Geraet direkt anlegen (Betrieb ohne Kopplungs-Ablauf)."""
+    tok = "sgr_" + "A" * 43
+    att.geraete[tok] = {"id": 1, "gemeldet": True, "name": "Küchendisplay", "raum": "Küche", "besitzer": "Beispiel Person",
+                        "app_version": None, "hallo": 0}
+    sp.schreiben(geheim.TOKEN, tok)
+    return tok
+
+
+async def koppeln(att, d):
+    d.starten()
+    await warte_bis(lambda: att.zahl("koppeln/status") >= 2 and d.kopplung and d.kopplung.get("status") == "wartet",
+                    was="wartet")
+    att.einloesen()
+    await warte_bis(lambda: d.ansicht() == "gekoppelt", was="gekoppelt")
+
+
+# --- Symbole -------------------------------------------------------------------------------------------------------
+def test_symbole_testvektor():
+    pub = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+    import hashlib
+    assert hashlib.sha256(siegel.SYM_PREFIX + pub + b"K7Q4MX").hexdigest() == \
+        "3a10f372b4339e316525957dfae626c969aded5942337198108d685723515d75"
+    assert siegel.symbole(pub, "K7Q4MX") == ["terminal", "krone", "welle", "schild"]
+    assert siegel.anzeige("K7Q4MX") == "K7Q-4MX"
+    assert len(siegel.MOTIV_IDS) == 36 == len(set(siegel.MOTIV_IDS))
+    ui = os.path.join(os.path.dirname(siegel.__file__), "ui", "siegel")
+    assert sorted(f[:-4] for f in os.listdir(ui)) == sorted(siegel.MOTIV_IDS)
+    with pytest.raises(ValueError):
+        siegel.symbole(pub, "K7Q-4M")          # Bindestrich gehoert nur in die Anzeige
+
+
+def test_symbole_aus_eigenem_schluessel_nicht_vom_server():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet")
+            k = att.letzte_kopplung()
+            eigen = d._schluessel().public_key().public_bytes_raw()
+            assert k["pub"] == eigen
+            ids = [s["id"] for s in d.kopplung["symbole"]]
+            assert ids == siegel.symbole(eigen, k["code"])
+            assert ids != ["yggdrasil", "rabe", "horn", "rune"]          # Koeder der Attrappe nicht uebernommen
+            assert d.kopplung["code_anzeige"] == k["code"][:3] + "-" + k["code"][3:]
+            assert d.qr_svg.startswith("<svg") and "<script" not in d.qr_svg
+    run(t())
+
+
+# --- Kopplung ------------------------------------------------------------------------------------------------------
+def test_kopplung_start_wartet_gekoppelt_hallo():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await koppeln(att, d)
+            tok = att.token_aktuell()
+            assert sp.lesen(geheim.TOKEN).decode() == tok
+            assert att.geraete[tok]["hallo"] == 1
+            assert att.geraete[tok]["app_version"] == "raum/9.9.9-test"
+            assert d.konto["besitzer_name"] == "Beispiel Person"
+            hallo = [a for a in att.aufrufe if a[1].endswith("/hallo")]
+            assert hallo[0][2] == "Bearer " + tok
+            # start/status ohne Anmeldung (kein Token unterwegs)
+            assert all(a[2] == "" for a in att.aufrufe if "/koppeln/" in a[1])
+            await warte_bis(lambda: att.zahl("/zustand") >= 1)
+            assert d.ansicht() == "gekoppelt"                     # Bestaetigung bleibt bis "Weiter"
+            await d.weiter()
+            assert d.ansicht() == "ruhe"
+            assert d.zustand["listen"][0]["titel"] == "Einkauf"
+    run(t())
+
+
+def test_abgelehnte_signatur_einmal_wiederholen():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.lehne_ab = 1
+            await warte_bis(lambda: att.lehne_ab == 0)
+            att.einloesen()
+            await warte_bis(lambda: d.ansicht() == "gekoppelt")
+            assert att.zahl("koppeln/start") == 1                # einmal wiederholt, nicht neu gestartet
+    run(t())
+
+
+def test_zweimal_abgelehnt_startet_neu():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.lehne_ab = 2
+            await warte_bis(lambda: att.zahl("koppeln/start") == 2, was="Neustart")
+            att.einloesen()
+            await warte_bis(lambda: d.ansicht() == "gekoppelt")
+    run(t())
+
+
+def test_verlorene_abhol_antwort_neues_token():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.verlieren.add("koppeln/status")
+            att.einloesen()
+            await warte_bis(lambda: d.ansicht() == "gekoppelt", was="gekoppelt nach Verlust")
+            assert len(att.ausgegeben) == 2, att.ausgegeben
+            t1, t2 = att.ausgegeben
+            assert t1 != t2
+            assert sp.lesen(geheim.TOKEN).decode() == t2           # neues Token uebernommen
+            assert t1 not in att.geraete and t2 in att.geraete    # das alte gilt nicht mehr
+            assert att.geraete[t2]["hallo"] == 1
+            assert att.zahl("koppeln/start") == 1
+    run(t())
+
+
+def test_erstes_hallo_entkoppelt_holt_neues_token():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.erzwingen("/hallo", 401, {"code": "raum_entkoppelt"})
+            att.einloesen()
+            await warte_bis(lambda: d.ansicht() == "gekoppelt")
+            assert len(att.ausgegeben) == 2
+            assert sp.lesen(geheim.TOKEN).decode() == att.ausgegeben[1]
+    run(t())
+
+
+def test_abgeholt_ohne_rotation_startet_neu():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: att.zahl("koppeln/status") >= 1)
+            att.erzwingen("koppeln/status", 200, {"status": "abgeholt", "challenge": "x" * 10})
+            await warte_bis(lambda: att.zahl("koppeln/start") == 2)
+            assert sp.lesen(geheim.TOKEN) is None
+    run(t())
+
+
+# --- Fehlercodes im Betrieb ----------------------------------------------------------------------------------------
+def test_nur_entkoppelt_loescht_token():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            tok = vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/zustand", 401, {"code": "raum_entkoppelt"})
+            await warte_bis(lambda: d.phase == "koppeln", was="neue Kopplung")
+            assert sp.lesen(geheim.TOKEN) is None and not sp.vorhanden(geheim.TOKEN)
+            assert tok in att.geraete                               # nur lokal geloescht
+            assert d.kopplung is not None
+    run(t())
+
+
+@pytest.mark.parametrize("status,body,code", [
+    (403, {"code": "raum_gesperrt"}, "raum_gesperrt"),
+    (403, {"code": "raum_konto_gesperrt"}, "raum_konto_gesperrt"),
+    (403, {"code": "raum_nicht_erlaubt"}, "raum_nicht_erlaubt"),
+    (401, {"code": "raum_anmeldung_fehlt"}, "anmeldung"),
+    (401, {}, "anmeldung"),                                         # unbekanntes 401 (fremder Proxy)
+    (401, {"code": "proxy_sagt_nein"}, "anmeldung"),
+])
+def test_sperre_und_unbekanntes_401_behalten_token(status, body, code):
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            tok = vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/zustand", status, body, dauer=True)
+            await warte_bis(lambda: d.ansicht() == "gesperrt")
+            n = att.zahl("/zustand")
+            await warte_bis(lambda: att.zahl("/zustand") >= n + 2, was="erneute Pruefung")
+            assert d.sperre["code"] == code
+            assert sp.lesen(geheim.TOKEN).decode() == tok
+            assert d.phase == "betrieb"
+            att.aufheben()
+            await warte_bis(lambda: d.ansicht() == "ruhe", was="wieder frei")
+            assert sp.lesen(geheim.TOKEN).decode() == tok
+    run(t())
+
+
+def test_backoff_waechst_mit_zufall():
+    b = Backoff(30, 600, rng=random.Random(1))
+    werte = [b.naechste() for _ in range(12)]
+    grenzen = [min(600, 30 * 2 ** n) for n in range(12)]
+    for w, g in zip(werte, grenzen):
+        assert g / 2 <= w <= g
+    assert werte[3] > werte[0] and max(werte) <= 600 and werte[-1] >= 300
+    b2 = Backoff(30, 600, rng=random.Random(2))
+    assert [b2.naechste() for _ in range(12)] != werte              # Zufallsanteil
+    b.zuruecksetzen()
+    assert b.naechste() <= 30
+    assert SPERRE_DECKEL_S == 600
+
+
+def test_sperre_abstaende_wachsen():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/zustand", 403, {"code": "raum_gesperrt"}, dauer=True)
+            n0 = att.zahl("/zustand")
+            await warte_bis(lambda: att.zahl("/zustand") >= n0 + 5, timeout=15)
+            zeiten = [a[4] for a in att.aufrufe if a[1].endswith("/zustand")][n0 - 1:]
+            abst = [b - a for a, b in zip(zeiten, zeiten[1:])]
+            assert abst[3] > abst[0], abst
+            assert all(x <= 0.4 + 0.15 for x in abst), abst                # Deckel (0.4 s im Test) plus Laufzeit
+    run(t())
+
+
+def test_offline_zeigt_offline_und_kommt_zurueck():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            tok = vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/zustand", 503, {}, dauer=True)
+            await warte_bis(lambda: d.ansicht() == "offline")
+            assert d.offline_info["naechste"] > time.time() - 1
+            att.aufheben()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            assert sp.lesen(geheim.TOKEN).decode() == tok
+    run(t())
+
+
+# --- Geheimnisse ---------------------------------------------------------------------------------------------------
+def test_token_und_schluessel_dateien_0600():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await koppeln(att, d)
+            for name in ("token.geheim", "schluessel.geheim"):
+                m = stat.S_IMODE(os.stat(os.path.join(tmp, name)).st_mode)
+                assert m == 0o600, (name, oct(m))
+            assert stat.S_IMODE(os.stat(tmp).st_mode) == 0o700 or os.stat(tmp).st_mode & 0o077 == 0
+            assert not any(".neu" in f for f in os.listdir(tmp))
+            text = "\n".join(logs)
+            assert "sgr_" not in text and att.token_aktuell() not in text
+    run(t())
+
+
+FAKE_CREDS = r"""#!/bin/sh
+# Attrappe von systemd-creds: --user --name=N encrypt|decrypt - -
+[ "$1" = "--user" ] || exit 9
+NAME=${2#--name=}
+case "$3" in
+  encrypt) printf 'ENC:%s:' "$NAME"; base64 -w0 ;;
+  decrypt) IN=$(cat); case "$IN" in "ENC:$NAME:"*) printf '%s' "${IN#ENC:$NAME:}" | base64 -d ;; *) exit 1 ;; esac ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def test_systemd_creds_speicher_mit_attrappe():
+    tmp = tempfile.mkdtemp(prefix="raum-creds-")
+    try:
+        fake = os.path.join(tmp, "systemd-creds")
+        with open(fake, "w") as f:
+            f.write(FAKE_CREDS)
+        os.chmod(fake, 0o755)
+        ordner = os.path.join(tmp, "zustand")
+        sp = geheim.Speicher(ordner, "auto", creds_bin=fake, log=lambda m: None)
+        assert sp.art == "systemd-creds"
+        sp.schreiben(geheim.TOKEN, "sgr_" + "b" * 43)
+        p = os.path.join(ordner, "token.cred")
+        assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
+        with open(p, "rb") as f:
+            assert b"sgr_" not in f.read()
+        assert sp.lesen(geheim.TOKEN) == ("sgr_" + "b" * 43).encode()
+        # an den Namen gebunden: als Schluessel umbenannt -> nicht lesbar
+        shutil.copy(p, os.path.join(ordner, "schluessel.cred"))
+        assert sp.lesen(geheim.SCHLUESSEL) is None
+        sp.loeschen(geheim.TOKEN)
+        assert sp.lesen(geheim.TOKEN) is None
+        # Wechsel: vorhandene Datei aus "datei" wird gelesen und beim Schreiben ersetzt
+        alt = geheim.Speicher(ordner, "datei", log=lambda m: None)
+        alt.schreiben(geheim.TOKEN, "sgr_" + "c" * 43)
+        assert sp.lesen(geheim.TOKEN) == ("sgr_" + "c" * 43).encode()
+        sp.schreiben(geheim.TOKEN, "sgr_" + "d" * 43)
+        assert not os.path.exists(os.path.join(ordner, "token.geheim"))
+        # ohne systemd-creds: Datei
+        assert geheim.Speicher(os.path.join(tmp, "z2"), "auto", creds_bin=os.path.join(tmp, "fehlt"), log=lambda m: None).art == "datei"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_echtes_systemd_creds_falls_vorhanden():
+    if not shutil.which("systemd-creds"):
+        pytest.skip("systemd-creds fehlt")
+    tmp = tempfile.mkdtemp(prefix="raum-creds-echt-")
+    try:
+        sp = geheim.Speicher(tmp, "auto", log=lambda m: None)
+        if sp.art != "systemd-creds":
+            pytest.skip("systemd-creds --user hier nicht nutzbar")
+        sp.schreiben(geheim.TOKEN, "sgr_" + "e" * 43)
+        assert sp.lesen(geheim.TOKEN) == ("sgr_" + "e" * 43).encode()
+        assert stat.S_IMODE(os.stat(os.path.join(tmp, "token.cred")).st_mode) == 0o600
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --- Nur die konfigurierte Saga-Adresse ----------------------------------------------------------------------------
+def test_adresse_pruefen():
+    assert adresse_pruefen("saga.example.org") == "https://saga.example.org"
+    assert adresse_pruefen(" https://Saga.Example.org:443/ ") == "https://saga.example.org"
+    assert adresse_pruefen("https://saga.example.org:8443/saga/") == "https://saga.example.org:8443/saga"
+    for schlecht in ("http://saga.example.org", "https://user:pw@saga.example.org", "https://saga.example.org/?x=1",
+                     "https://saga.example.org/#a", "ftp://saga.example.org", "", "https://", "saga example.org",
+                     "https://saga.example.org:99999", "https://sa_ga.example.org", "javascript:alert(1)"):
+        with pytest.raises(KonfigFehler):
+            adresse_pruefen(schlecht)
+
+
+def test_client_nur_raum_api_und_keine_weiterleitung():
+    async def t():
+        att = await Attrappe(P_ATT).starten()
+        fremd_hits = []
+
+        async def fremd(request):
+            fremd_hits.append(request.path)
+            return web.json_response({"zeit": 1})
+        app = web.Application()
+        app.router.add_route("*", "/{x:.*}", fremd)
+        fr = web.AppRunner(app, access_log=None)
+        await fr.setup()
+        import ssl
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(att.cert, att.key)
+        await web.TCPSite(fr, "127.0.0.1", P_FREMD, ssl_context=ctx).start()
+        c = SagaClient(att.adresse, "raum/test", ssl_kontext=att.client_ssl())
+        try:
+            for p in ("/api/settings/raum", "/api/raum/v1/../settings", "/api/raum/v1//x", "https://x/api/raum/v1/"):
+                with pytest.raises(ValueError):
+                    c.url(p)
+            with pytest.raises(ValueError):
+                SagaClient("http://127.0.0.1:1", "x")
+            tok = vorkoppeln(att, geheim.Speicher(tempfile.mkdtemp(), "datei", log=lambda m: None))
+            for st in (301, 302, 307, 308):
+                att.erzwingen("/zustand", st, {}, {"Location": f"https://127.0.0.1:{P_FREMD}/api/raum/v1/zustand"})
+                with pytest.raises(Offline):
+                    await c.zustand(tok)
+            assert fremd_hits == []
+            os.environ["HTTPS_PROXY"] = f"https://127.0.0.1:{P_FREMD}"           # Umgebung wird ignoriert
+            try:
+                d = await c.zustand(tok)
+            finally:
+                del os.environ["HTTPS_PROXY"]
+            assert d["zeitzone"] == "Europe/Berlin" and fremd_hits == []
+            # ohne passende Zertifikatskette (System-Speicher kennt die Attrappe nicht) -> offline, nicht unsicher
+            c2 = SagaClient(att.adresse, "raum/test")
+            with pytest.raises(Offline):
+                await c2.zustand(tok)
+            await c2.schliessen()
+        finally:
+            await c.schliessen()
+            await fr.cleanup()
+            await att.stoppen()
+    run(t())
+
+
+# --- Lokale Schnittstelle ------------------------------------------------------------------------------------------
+def test_lokale_schnittstelle_host_und_origin():
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            gut = {"Origin": UI, "Content-Type": "application/json"}
+            async with aiohttp.ClientSession(auto_decompress=True) as s:
+                async with s.get(UI + "/") as r:
+                    assert r.status == 200
+                    assert "default-src 'none'" in r.headers["Content-Security-Policy"]
+                    assert "Access-Control-Allow-Origin" not in r.headers
+                    assert r.headers["X-Frame-Options"] == "DENY"
+                async with s.get(UI + "/", headers={"Host": f"localhost:{P_UI}"}) as r:
+                    assert r.status == 200
+                for host in ("evil.example", f"evil.example:{P_UI}", "127.0.0.1", f"127.0.0.1:{P_UI}.evil.example",
+                             f"[::1]:{P_UI}", f"127.0.0.2:{P_UI}"):
+                    async with s.get(UI + "/", headers={"Host": host}) as r:
+                        assert r.status == 421, host
+                    async with s.post(UI + "/api/weiter", data="{}", headers=dict(gut, Host=host)) as r:
+                        assert r.status == 421, host
+                async with s.post(UI + "/api/weiter", data="{}", headers={"Content-Type": "application/json"}) as r:
+                    assert r.status == 403                                  # ohne Origin
+                for o in ("http://evil.example", "null", f"http://127.0.0.1:{P_UI + 1}", f"https://127.0.0.1:{P_UI}"):
+                    async with s.post(UI + "/api/weiter", data="{}", headers=dict(gut, Origin=o)) as r:
+                        assert r.status == 403, o
+                        assert "Access-Control-Allow-Origin" not in r.headers
+                async with s.post(UI + "/api/weiter", data="{}", headers=dict(gut, **{"Content-Type": "text/plain"})) as r:
+                    assert r.status == 415
+                async with s.request("OPTIONS", UI + "/api/weiter", headers={"Origin": "http://evil.example",
+                                                                             "Access-Control-Request-Method": "POST"}) as r:
+                    assert "Access-Control-Allow-Origin" not in r.headers
+                async with s.post(UI + "/api/weiter", data="{}", headers=gut) as r:
+                    assert r.status == 200
+                async with s.post(UI + "/api/weiter", data="{}", headers=dict(gut, Origin=f"http://localhost:{P_UI}")) as r:
+                    assert r.status == 200
+                with pytest.raises(aiohttp.WSServerHandshakeError):
+                    await s.ws_connect(UI + "/ws", origin="http://evil.example")
+                with pytest.raises(aiohttp.WSServerHandshakeError):
+                    await s.ws_connect(UI + "/ws")
+                ws = await s.ws_connect(UI + "/ws", origin=UI)
+                msg = await ws.receive(timeout=5)
+                snap = json.loads(msg.data)
+                assert snap["ansicht"] == "ruhe"
+                assert "sgr_" not in msg.data and "token" not in msg.data.lower()
+                await ws.close()
+                async with s.get(UI + "/../dienst.py") as r:
+                    assert r.status == 404
+                async with s.get(UI + "/siegel/krone.svg") as r:
+                    assert r.status == 200 and r.content_type == "image/svg+xml"
+            assert hauptprogramm.HOST == "127.0.0.1"
+    run(t())
+
+
+def test_das_bin_ich_nicht_trennt_und_loescht():
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            await koppeln(att, d)
+            tok = att.token_aktuell()
+            starts = att.zahl("koppeln/start")
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/trennen", data="{}", headers={"Origin": UI, "Content-Type": "application/json"}) as r:
+                    assert r.status == 200
+                    assert (await r.json())["am_server"] is True
+            ent = [a for a in att.aufrufe if a[1].endswith("/entkoppeln")]
+            assert len(ent) == 1 and ent[0][2] == "Bearer " + tok
+            assert tok not in att.geraete
+            assert sp.lesen(geheim.TOKEN) is None
+            await warte_bis(lambda: att.zahl("koppeln/start") == starts + 1, was="neue Kopplung")
+            await warte_bis(lambda: d.ansicht() == "koppeln")
+            assert d.konto is None
+    run(t())
+
+
+def test_trennen_offline_loescht_trotzdem():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            att.erzwingen("/entkoppeln", 503, {})
+            st, r = await d.trennen()
+            assert st == 200 and r["am_server"] is False
+            assert sp.lesen(geheim.TOKEN) is None
+            assert "Meine Raumdisplays" in d.hinweis
+    run(t())
+
+
+# --- Aktionen ------------------------------------------------------------------------------------------------------
+def test_aktion_fragt_zustand_sofort_und_rueckgaengig():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.zustand_s = 30
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe")
+            n = att.zahl("/zustand")
+            st, r = await d.abhaken(11, 101)
+            assert st == 200 and r["undo"] and not r["undo"].startswith("rg_")     # Server-Token bleibt im Dienst
+            await warte_bis(lambda: att.zahl("/zustand") > n, timeout=3, was="sofortige Abfrage")
+            await warte_bis(lambda: [e["id"] for e in d.zustand["listen"][0]["eintraege"]] == [102, 103])
+            st, _ = await d.rueckgaengig(r["undo"])
+            assert st == 200
+            await warte_bis(lambda: 101 in [e["id"] for e in d.zustand["listen"][0]["eintraege"]])
+            st, _ = await d.rueckgaengig(r["undo"])
+            assert st == 410
+            st, r = await d.eintrag(11, "  Käse  für € 3 ")
+            assert st == 200
+            assert att.aufrufe[-1][3] == {"text": "Käse für € 3"} or any(a[3] == {"text": "Käse für € 3"} for a in att.aufrufe)
+            st, _ = await d.eintrag(11, "x" * 201)
+            assert st == 400
+            st, _ = await d.aktion("szene")
+            assert st == 501
+    run(t())
+
+
+def test_zustand_bereinigen():
+    z = zustand_bereinigen({"zeitzone": "Europe/Berlin<script>", "heute": "2026-12-02", "termine": [{"titel": "A" * 500}],
+                            "listen": [{"id": "1"}, {"id": 5, "titel": "L", "eintraege": [{"id": 1, "text": "x"}, {"id": True}]}],
+                            "aktionen": [{"id": "s1", "name": "Abend"}], "fremd": 1})
+    assert z["zeitzone"] == "" and len(z["termine"][0]["titel"]) == 120
+    assert [li["id"] for li in z["listen"]] == [5] and z["listen"][0]["eintraege"] == [{"id": 1, "text": "x"}]
+    assert z["aktionen"] == [{"id": "s1", "name": "Abend"}] and "fremd" not in z
+
+
+# --- Einrichtung und WLAN-Andockstelle -----------------------------------------------------------------------------
+def test_einrichtung_setzt_adresse_und_koppelt():
+    async def t():
+        async with umgebung(adresse=False) as (att, d, sp, tmp, logs):
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "einrichten")
+            st, r = await d.einrichten("http://127.0.0.1:%d" % P_ATT)
+            assert st == 400
+            st, r = await d.einrichten("127.0.0.1:%d" % P_ATT)
+            assert st == 200 and r["adresse"] == att.adresse
+            await warte_bis(lambda: d.ansicht() == "koppeln" and att.zahl("koppeln/start") == 1)
+            with open(os.path.join(tmp, "einstellungen.json")) as f:
+                assert json.load(f)["saga_adresse"] == att.adresse
+            att.einloesen()
+            await warte_bis(lambda: d.ansicht() == "gekoppelt")
+            st, _ = await d.einrichten("saga.example.org")
+            assert st == 409                                       # gekoppelt: erst trennen
+    run(t())
+
+
+def test_wlan_befehl_bekommt_passwort_auf_stdin():
+    tmp = tempfile.mkdtemp(prefix="raum-wlan-")
+    try:
+        aus = os.path.join(tmp, "aus")
+        skript = os.path.join(tmp, "wlan")
+        with open(skript, "w") as f:
+            f.write(f"#!/bin/sh\nprintf '%s' \"$1\" > {aus}.ssid\ncat > {aus}.pw\n")
+        os.chmod(skript, 0o755)
+        pw = "Pä$ß wört€§°!\"{}\\`'"
+
+        async def t():
+            async with umgebung(wlan_befehl=skript) as (att, d, sp, tmp2, logs):
+                st, r = await d.wlan("Heimnetz", pw)
+                assert st == 200, r
+                assert pw not in "\n".join(logs)
+                st, _ = await d.wlan("x" * 33, pw)
+                assert st == 400
+        run(t())
+        with open(aus + ".pw", "rb") as f:
+            assert f.read() == pw.encode("utf-8")
+        with open(aus + ".ssid") as f:
+            assert f.read() == "Heimnetz"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_programm_version_und_konfig(tmp_path):
+    k = tmp_path / "raum.toml"
+    k.write_text('[saga]\nadresse = "saga.example.org"\n[oberflaeche]\nport = 9029\n[geheimnisse]\nspeicher = "datei"\n')
+    from saga_raum.konfig import laden
+    c = laden(str(k))
+    assert c.saga_adresse == "https://saga.example.org" and c.port == 9029 and c.geheimnisse == "datei"
+    k.write_text('[geheimnisse]\nspeicher = "klartext"\n')
+    with pytest.raises(KonfigFehler):
+        laden(str(k))
+    r = subprocess.run([sys.executable, "-m", "saga_raum", "--version"], capture_output=True, text=True,
+                       cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert r.returncode == 0 and r.stdout.strip()
+
+
+def test_beispielkonfiguration_ohne_echte_adressen():
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "raum.toml.example")
+    from saga_raum.konfig import laden
+    with open(p) as f:
+        text = f.read()
+    assert "192.168." not in text and "example" in text
+    laden(p)

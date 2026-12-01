@@ -1,0 +1,50 @@
+[Unit]
+Description=Saga-Raumdisplay (Kopplung, Ruhezustand, lokale Oberflaeche)
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=saga-raum
+Group=saga-raum
+ExecStart=/usr/libexec/saga-raum/saga-raum --konfig /etc/saga-raum/raum.toml
+Restart=on-failure
+RestartSec=5
+# Einzige Schreibstelle: /var/lib/saga-raum (Schluessel, Token, Einstellungen des Assistenten)
+StateDirectory=saga-raum
+StateDirectoryMode=0700
+ConfigurationDirectory=saga-raum
+ConfigurationDirectoryMode=0755
+UMask=0077
+# Haertung
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

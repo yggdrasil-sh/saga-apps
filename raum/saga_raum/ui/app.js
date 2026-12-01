@@ -1,0 +1,412 @@
+/* Oberflaeche des Raumdisplays (Ticket 2965). Haelt keine Tokens: Zustaende kommen ueber den WebSocket des lokalen
+ * Dienstes, Aktionen gehen per POST an ihn. Alle Texte aus Saga werden als Text gesetzt (textContent), nie als HTML. */
+"use strict";
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ANSICHTEN = ["start", "einrichten", "koppeln", "gekoppelt", "ruhe", "gesperrt", "offline"];
+  let S = null;                 // letzter Zustand vom Dienst
+  let versatz = 0;              // Dienst-Uhr minus Browser-Uhr (ms)
+  let qrMarke = "";
+  let toastTimer = 0;
+  let eintragListe = null;
+  let einrichtenZurueck = false;
+
+  function zeitzone() {
+    const tz = S && S.zustand && S.zustand.zeitzone;
+    if (!tz) return undefined;
+    try { new Intl.DateTimeFormat("de-DE", { timeZone: tz }); return tz; } catch (e) { return undefined; }
+  }
+
+  function jetzt() { return new Date(Date.now() + versatz); }
+
+  function uhr() {
+    const tz = zeitzone();
+    const d = jetzt();
+    const u = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
+    const dt = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: tz }).format(d);
+    document.querySelectorAll(".js-uhr").forEach((e) => { if (e.textContent !== u) e.textContent = u; });
+    document.querySelectorAll(".js-datum").forEach((e) => { if (e.textContent !== dt) e.textContent = dt; });
+    restzeiten();
+  }
+
+  function mmss(s) {
+    s = Math.max(0, Math.round(s));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function restzeiten() {
+    if (!S) return;
+    const t = jetzt().getTime() / 1000;
+    const k = S.kopplung;
+    setText("ablauf", k && k.status === "wartet" && k.ablauf ? "Gültig noch " + mmss(k.ablauf - t) : "");
+    if (k && k.naechste && k.status !== "wartet") setText("koppeln-status", koppelnText(k) + " Nächster Versuch in " + mmss(k.naechste - t) + ".");
+    if (S.sperre && S.sperre.naechste) setText("sperre-naechste", "Nächste Prüfung in " + mmss(S.sperre.naechste - t) + ".");
+    if (S.offline && S.offline.naechste) setText("offline-naechste", "Nächster Versuch in " + mmss(S.offline.naechste - t) + ". Uhr und Timer laufen weiter.");
+    timerZeichnen();
+  }
+
+  function setText(id, t) { const e = $(id); if (e && e.textContent !== t) e.textContent = t; }
+  function zeigen(id, an) { const e = $(id); if (e) e.hidden = !an; }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function leeren(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+
+  async function post(pfad, body) {
+    try {
+      const r = await fetch(pfad, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), cache: "no-store" });
+      let d = {};
+      try { d = await r.json(); } catch (e) { d = {}; }
+      return { ok: r.ok, status: r.status, d };
+    } catch (e) {
+      return { ok: false, status: 0, d: { fehler: "Dienst nicht erreichbar." } };
+    }
+  }
+
+  function toast(text, undo) {
+    setText("toast-text", text);
+    const k = $("toast-knopf");
+    k.hidden = !undo;
+    k.onclick = undo ? async () => {
+      $("toast").hidden = true;
+      const r = await post("/api/rueckgaengig", { undo });
+      if (!r.ok) toast(r.d.fehler || "Rückgängig nicht möglich.");
+    } : null;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $("toast").hidden = true; k.onclick = null; }, undo ? 8000 : 5000);
+  }
+
+  // --- Ansichten ---------------------------------------------------------------------------------------------
+  function koppelnText(k) {
+    switch (k.status) {
+      case "starte": return "Kopplung wird vorbereitet …";
+      case "wartet": return "Scanne den QR-Code mit deinem Handy (in Saga angemeldet) und vergleiche die Symbole.";
+      case "abschluss": return "Gekoppelt – Verbindung wird hergestellt …";
+      case "offline": return "Saga ist nicht erreichbar.";
+      case "zu_viele": return "Zu viele Versuche – bitte kurz warten.";
+      case "nicht_moeglich": return (k.text || "Koppeln ist gerade nicht möglich.");
+      case "fehler": return "Unerwartete Antwort von Saga.";
+      case "konto_abgelehnt": return "Dieses Konto darf gerade kein Display koppeln.";
+      case "pausiert": return "Der Code ist abgelaufen.";
+      default: return "";
+    }
+  }
+
+  function koppelnZeichnen() {
+    const k = S.kopplung || { status: "starte" };
+    const wartet = k.status === "wartet";
+    setText("koppeln-status", koppelnText(k));
+    const img = $("qr");
+    if (wartet && k.qr !== qrMarke) { qrMarke = k.qr; img.src = "/qr.svg?m=" + encodeURIComponent(k.qr); }
+    img.hidden = !wartet;
+    setText("code", wartet ? k.code_anzeige : "");
+    const sy = $("symbole");
+    const marke = wartet ? k.symbole.map((s) => s.id).join(",") : "";
+    if (sy.dataset.marke !== marke) {
+      sy.dataset.marke = marke;
+      leeren(sy);
+      if (wartet) {
+        for (const s of k.symbole) {
+          const f = el("figure", "symbol");
+          const i = el("img");
+          i.src = "/siegel/" + encodeURIComponent(s.id) + ".svg";
+          i.alt = "";
+          f.appendChild(i);
+          f.appendChild(el("figcaption", "", s.name));
+          sy.appendChild(f);
+        }
+      }
+    }
+    zeigen("symbole-hinweis", wartet);
+    zeigen("koppeln-neu", k.status === "pausiert" || k.status === "konto_abgelehnt");
+    zeigen("koppeln-adresse", !S.einrichtung.fest);
+  }
+
+  function einrichtenZeichnen() {
+    zeigen("einrichten-wlan", !!S.einrichtung.wlan);
+    zeigen("einrichten-zurueck", einrichtenZurueck && !!S.einrichtung.adresse);
+    const f = Tastatur.registrieren($("feld-adresse"));
+    if (!f.aktiv && !f.wert && S.einrichtung.adresse && !f.vorbelegt) {
+      f.setzen(S.einrichtung.adresse.replace(/^https:\/\//, ""));
+      f.vorbelegt = true;
+    }
+  }
+
+  function tagText(d, heute) {
+    const a = new Date(heute + "T00:00:00Z");
+    const b = new Date(d + "T00:00:00Z");
+    const diff = Math.round((b - a) / 86400000);
+    if (diff === 0) return "Heute";
+    if (diff === 1) return "Morgen";
+    return new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "numeric", timeZone: "UTC" }).format(b);
+  }
+
+  function termineZeichnen(z) {
+    const box = $("termine");
+    leeren(box);
+    const tz = zeitzone();
+    const heute = z.heute || new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(jetzt());
+    const liste = (z.termine || []).slice(0, 8);
+    if (!liste.length) { box.appendChild(el("p", "leer", "Keine Termine in den nächsten Tagen.")); return; }
+    const ul = el("ul", "zeilen");
+    let tag = "";
+    for (const t of liste) {
+      let datum = (t.start || "").slice(0, 10);
+      let zeit = "ganztägig";
+      if (!t.ganztag) {
+        const d = new Date(t.start);
+        if (!isNaN(d)) {
+          datum = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
+          zeit = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
+        }
+      } else if (datum < heute) {
+        datum = heute;
+      }
+      if (datum !== tag) { tag = datum; ul.appendChild(el("li", "tag", tagText(datum, heute))); }
+      const li = el("li", "termin");
+      li.appendChild(el("span", "zeit", zeit));
+      li.appendChild(el("span", "text", t.titel || "Ohne Titel"));
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+    if (z.termine_mehr || (z.termine || []).length > liste.length) box.appendChild(el("p", "leise", "… weitere Termine"));
+  }
+
+  function listenZeichnen(z) {
+    const box = $("listen");
+    leeren(box);
+    const listen = z.listen || [];
+    if (!listen.length) {
+      const k = el("div", "karte liste");
+      k.appendChild(el("div", "titel", "Listen"));
+      k.appendChild(el("p", "leer", "Keine Liste freigegeben. Freigeben in Saga unter Einstellungen › Meine Raumdisplays."));
+      box.appendChild(k);
+      return;
+    }
+    for (const l of listen) {
+      const k = el("div", "karte liste");
+      const kopf = el("div", "kopfzeile");
+      kopf.appendChild(el("div", "titel", (l.icon ? l.icon + " " : "") + (l.titel || "Liste")));
+      if (l.bearbeiten) {
+        const plus = el("button", "knopf klein", "+ Eintrag");
+        plus.type = "button";
+        plus.dataset.liste = String(l.id);
+        plus.addEventListener("click", () => eintragOeffnen(l));
+        kopf.appendChild(plus);
+      }
+      k.appendChild(kopf);
+      if (!l.eintraege.length) k.appendChild(el("p", "leer", "Alles erledigt."));
+      const ul = el("ul", "zeilen");
+      for (const e of l.eintraege) {
+        const li = el("li", "eintrag");
+        if (l.bearbeiten) {
+          const b = el("button", "haken");
+          b.type = "button";
+          b.setAttribute("aria-label", "Abhaken: " + e.text);
+          b.addEventListener("click", () => abhaken(l, e, li));
+          li.appendChild(b);
+        }
+        li.appendChild(el("span", "text", e.text));
+        ul.appendChild(li);
+      }
+      k.appendChild(ul);
+      if (l.mehr) k.appendChild(el("p", "leise", "… weitere Einträge"));
+      box.appendChild(k);
+    }
+  }
+
+  function szenenZeichnen(z) {
+    const a = z.aktionen || [];
+    zeigen("szenen-karte", a.length > 0);
+    const box = $("szenen");
+    leeren(box);
+    for (const x of a) {
+      const b = el("button", "knopf", x.name || x.id);
+      b.type = "button";
+      b.addEventListener("click", async () => {
+        const r = await post("/api/aktion", { id: x.id });
+        if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
+      });
+      box.appendChild(b);
+    }
+  }
+
+  function timerZeichnen() {
+    const tl = (S && S.timer) || [];
+    const t = jetzt().getTime() / 1000;
+    document.querySelectorAll(".js-timer").forEach((k) => {
+      k.hidden = !tl.length;
+      const box = k.querySelector(".js-timer-liste");
+      leeren(box);
+      for (const x of tl) {
+        const r = el("div", "timer");
+        r.appendChild(el("span", "zeit", mmss((x.ende || 0) - t)));
+        r.appendChild(el("span", "leise", x.name || ""));
+        box.appendChild(r);
+      }
+    });
+  }
+
+  async function abhaken(l, e, li) {
+    li.classList.add("erledigt");
+    const r = await post("/api/abhaken", { liste: l.id, eintrag: e.id });
+    if (!r.ok) { li.classList.remove("erledigt"); toast(r.d.fehler || "Abhaken nicht möglich."); return; }
+    toast("„" + e.text + "“ abgehakt", r.d.undo || null);
+  }
+
+  function eintragOeffnen(l) {
+    eintragListe = l;
+    setText("eintrag-titel", "Neuer Eintrag – " + (l.titel || "Liste"));
+    setText("eintrag-fehler", "");
+    $("eintrag").hidden = false;
+    Tastatur.oeffnen(Tastatur.registrieren($("feld-eintrag")));
+  }
+
+  function dialogZu(id, felder) {
+    Tastatur.schliessen();
+    for (const f of felder) Tastatur.registrieren($(f)).leeren();
+    $(id).hidden = true;
+  }
+
+  function kopfZeichnen() {
+    const k = S.konto;
+    const teile = [];
+    if (k && k.raum) teile.push(k.raum);
+    if (k && k.name) teile.push(k.name);
+    setText("ort", teile.length ? teile.join(" · ") : "Raumdisplay");
+    const a = S.ansicht;
+    const pille = a === "offline" ? "Saga nicht erreichbar" : a === "gesperrt" ? "Gesperrt"
+      : (a === "ruhe" || a === "gekoppelt") && k ? "Konto: " + (k.besitzer_name || "–") : a === "koppeln" ? "Nicht gekoppelt" : "";
+    setText("pille-text", pille);
+    $("pille").hidden = !pille;
+    $("pille").classList.toggle("warnung", a === "offline" || a === "gesperrt");
+    setText("m-konto", k ? (k.besitzer_name || "–") + (k.name ? " · " + k.name : "") : "Nicht gekoppelt");
+    setText("m-adresse", S.einrichtung.adresse || "–");
+    setText("m-version", S.version || "–");
+    zeigen("m-trennen", !!k && ["ruhe", "gekoppelt", "gesperrt", "offline"].includes(a));
+    zeigen("m-wlan", !!S.einrichtung.wlan);
+  }
+
+  function zeichnen(s) {
+    const vorher = S && S.ansicht;
+    S = s;
+    if (typeof s.jetzt === "number") versatz = s.jetzt * 1000 - Date.now();
+    const a = ANSICHTEN.includes(s.ansicht) ? s.ansicht : "start";
+    $("seite").dataset.ansicht = a;
+    for (const v of ANSICHTEN) zeigen("v-" + v, v === a);
+    if (vorher && vorher !== a && Tastatur.feld && Tastatur.feld.el.closest(".ansicht")) Tastatur.schliessen();
+    kopfZeichnen();
+    if (a === "einrichten") einrichtenZeichnen();
+    if (a === "koppeln") koppelnZeichnen();
+    if (a === "gekoppelt") {
+      setText("besitzer", (s.konto && s.konto.besitzer_name) || "–");
+      setText("geraet-name", s.konto ? [s.konto.name, s.konto.raum].filter(Boolean).join(" · ") : "");
+    }
+    if (a === "gesperrt" && s.sperre) {
+      setText("sperre-titel", s.sperre.code === "anmeldung" ? "Anmeldung abgelehnt" : s.sperre.code === "raum_gesperrt" ? "Display gesperrt" : "Nicht verfügbar");
+      setText("sperre-text", s.sperre.text || "");
+    }
+    if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); szenenZeichnen(s.zustand); }
+    if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
+    zeichnen.hinweis = s.hinweis;
+    uhr();
+  }
+
+  // --- Verbindung zum Dienst ---------------------------------------------------------------------------------
+  let wsWarte = 1000;
+  function verbinden() {
+    const ws = new WebSocket("ws://" + location.host + "/ws");
+    ws.onmessage = (ev) => {
+      wsWarte = 1000;
+      try { zeichnen(JSON.parse(ev.data)); } catch (e) { /* unlesbar: ignorieren */ }
+    };
+    ws.onclose = () => {
+      setText("start-text", "Verbindung zum Dienst unterbrochen …");
+      if (S) { $("seite").dataset.ansicht = "start"; for (const v of ANSICHTEN) zeigen("v-" + v, v === "start"); }
+      setTimeout(verbinden, wsWarte);
+      wsWarte = Math.min(15000, wsWarte * 2);
+    };
+  }
+
+  // --- Knöpfe ------------------------------------------------------------------------------------------------
+  function knoepfe() {
+    $("einrichten-weiter").addEventListener("click", async () => {
+      const f = Tastatur.registrieren($("feld-adresse"));
+      Tastatur.schliessen();
+      setText("einrichten-fehler", "");
+      const r = await post("/api/einrichtung", { adresse: f.wert });
+      if (!r.ok) { setText("einrichten-fehler", r.d.fehler || "Nicht möglich."); return; }
+      f.leeren();
+      f.vorbelegt = false;
+      einrichtenZurueck = false;
+    });
+    $("einrichten-zurueck").addEventListener("click", async () => {
+      Tastatur.schliessen();
+      einrichtenZurueck = false;
+      await post("/api/adresse_behalten", {});
+    });
+    $("koppeln-adresse").addEventListener("click", async () => {
+      einrichtenZurueck = true;
+      const f = Tastatur.registrieren($("feld-adresse"));
+      f.leeren();
+      f.vorbelegt = false;
+      const r = await post("/api/adresse_aendern", {});
+      if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
+    });
+    $("koppeln-neu").addEventListener("click", () => post("/api/neu_koppeln", {}));
+    $("gekoppelt-weiter").addEventListener("click", () => post("/api/weiter", {}));
+    $("gekoppelt-trennen").addEventListener("click", () => post("/api/trennen", {}));
+    $("menue-knopf").addEventListener("click", () => { $("m-trennen-frage").hidden = true; $("menue").hidden = false; });
+    $("m-schliessen").addEventListener("click", () => { $("menue").hidden = true; });
+    $("m-trennen").addEventListener("click", () => { $("m-trennen-frage").hidden = false; });
+    $("m-trennen-nein").addEventListener("click", () => { $("m-trennen-frage").hidden = true; });
+    $("m-trennen-ja").addEventListener("click", async () => {
+      $("menue").hidden = true;
+      $("m-trennen-frage").hidden = true;
+      const r = await post("/api/trennen", {});
+      if (!r.ok) toast(r.d.fehler || "Trennen nicht möglich.");
+    });
+    const wlanAuf = () => { $("menue").hidden = true; setText("wlan-fehler", ""); $("wlan").hidden = false; };
+    $("m-wlan").addEventListener("click", wlanAuf);
+    $("einrichten-wlan").addEventListener("click", wlanAuf);
+    $("wlan-abbrechen").addEventListener("click", () => dialogZu("wlan", ["feld-ssid", "feld-passwort"]));
+    $("wlan-verbinden").addEventListener("click", async () => {
+      const ssid = Tastatur.registrieren($("feld-ssid")).wert;
+      const passwort = Tastatur.registrieren($("feld-passwort")).wert;
+      Tastatur.schliessen();
+      setText("wlan-fehler", "Verbinde …");
+      const r = await post("/api/wlan", { ssid, passwort });
+      if (!r.ok) { setText("wlan-fehler", r.d.fehler || "Nicht möglich."); return; }
+      dialogZu("wlan", ["feld-ssid", "feld-passwort"]);
+      toast("WLAN verbunden.");
+    });
+    $("eintrag-abbrechen").addEventListener("click", () => { eintragListe = null; dialogZu("eintrag", ["feld-eintrag"]); });
+    $("eintrag-ok").addEventListener("click", async () => {
+      const f = Tastatur.registrieren($("feld-eintrag"));
+      const l = eintragListe;
+      if (!l || !f.wert.trim()) { setText("eintrag-fehler", "Bitte einen Text eingeben."); return; }
+      const r = await post("/api/eintrag", { liste: l.id, text: f.wert });
+      if (!r.ok) { setText("eintrag-fehler", r.d.fehler || "Nicht möglich."); return; }
+      const text = f.wert;
+      eintragListe = null;
+      dialogZu("eintrag", ["feld-eintrag"]);
+      toast("„" + text.trim() + "“ hinzugefügt", r.d.undo || null);
+    });
+  }
+
+  async function start() {
+    knoepfe();
+    await Tastatur.init($("tastatur"));
+    uhr();
+    setInterval(uhr, 1000);
+    verbinden();
+  }
+
+  window.RaumApp = { zustand: () => S };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();

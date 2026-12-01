@@ -1,0 +1,149 @@
+"""Lokale Oberflaeche: http://127.0.0.1:<port> (nur Loopback), WebSocket /ws fuer Zustaende, POST /api/<aktion>.
+
+Schutz gegen fremde Webseiten im selben Browser und DNS-Rebinding:
+  - Host-Kopf muss genau 127.0.0.1:<port> oder localhost:<port> sein (sonst 421/403)
+  - POST und WebSocket nur mit Origin http://127.0.0.1:<port> bzw. http://localhost:<port>, POST nur als JSON
+  - keine CORS-Koepfe, CSP ohne fremde Quellen, Rahmen verboten
+Der Browser bekommt nie ein Token; Eingaben (z. B. das WLAN-Passwort) werden nicht geloggt."""
+import asyncio
+import json
+import os
+
+from aiohttp import WSMsgType, web
+
+UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+BODY_MAX = 16 * 1024
+_TYPEN = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+          ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
+
+
+def _dateien(wurzel):
+    """Erlaubte Pfade -> Datei (fest beim Start, kein Pfad aus der Anfrage erreicht das Dateisystem direkt)."""
+    out = {}
+    for d, _, files in os.walk(wurzel):
+        for f in files:
+            ext = os.path.splitext(f)[1]
+            if ext in _TYPEN:
+                p = os.path.join(d, f)
+                out["/" + os.path.relpath(p, wurzel).replace(os.sep, "/")] = p
+    out["/"] = out.get("/index.html", "")
+    return out
+
+
+def _sicherheit(resp, port):
+    h = resp.headers
+    h["X-Content-Type-Options"] = "nosniff"
+    h["Referrer-Policy"] = "no-referrer"
+    h["X-Frame-Options"] = "DENY"
+    h["Cross-Origin-Resource-Policy"] = "same-origin"
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    h["Content-Security-Policy"] = (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
+                                    f"connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; base-uri 'none'; "
+                                    f"form-action 'none'; frame-ancestors 'none'")
+    h.setdefault("Cache-Control", "no-store")
+
+
+def app_bauen(dienst, port, ui_dir=UI_DIR):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    dateien = _dateien(ui_dir)
+
+    @web.middleware
+    async def schutz(request, handler):
+        if request.headers.get("Host", "").lower() not in hosts or len(request.headers.getall("Host", [])) != 1:
+            return web.Response(status=421, text="falscher Host")
+        schreibend = request.method not in ("GET", "HEAD")
+        ws = request.headers.get("Upgrade", "").lower() == "websocket"
+        if schreibend or ws or request.path.startswith("/api/"):
+            if request.headers.get("Origin", "") not in origins:
+                return web.Response(status=403, text="falscher Ursprung")
+        if schreibend:
+            if request.method != "POST":
+                return web.Response(status=405)
+            if request.content_type != "application/json":
+                return web.Response(status=415)
+            if (request.content_length or 0) > BODY_MAX:
+                return web.Response(status=413)
+        resp = await handler(request)
+        if isinstance(resp, web.StreamResponse) and not isinstance(resp, web.WebSocketResponse) and not resp.prepared:
+            _sicherheit(resp, port)
+        return resp
+
+    async def datei(request):
+        p = dateien.get(request.path)
+        if not p:
+            return web.Response(status=404, text="nicht gefunden")
+        with open(p, "rb") as f:
+            body = f.read()
+        return web.Response(body=body, content_type=_TYPEN[os.path.splitext(p)[1]].split(";")[0],
+                            charset="utf-8" if "charset" in _TYPEN[os.path.splitext(p)[1]] else None)
+
+    async def qr_svg(request):
+        if not dienst.qr_svg:
+            return web.Response(status=404)
+        return web.Response(text=dienst.qr_svg, content_type="image/svg+xml")
+
+    async def ws(request):
+        w = web.WebSocketResponse(heartbeat=30, max_msg_size=4096)
+        await w.prepare(request)
+        neu = asyncio.Event()
+        letzter = [dienst.schnappschuss()]
+
+        def melden(s):                                # nur der neueste Stand zaehlt (zusammenfassen)
+            letzter[0] = s
+            neu.set()
+
+        async def schreiber():
+            while not w.closed:
+                await neu.wait()
+                neu.clear()
+                await w.send_str(json.dumps(letzter[0], ensure_ascii=False))
+        dienst.beobachten(melden)
+        neu.set()
+        t = asyncio.ensure_future(schreiber())
+        try:
+            async for msg in w:                       # die Oberflaeche sendet nichts ausser "ping"
+                if msg.type == WSMsgType.TEXT and msg.data == "ping":
+                    melden(dienst.schnappschuss())
+                elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
+                    break
+        finally:
+            dienst.vergessen(melden)
+            t.cancel()
+        return w
+
+    async def _json(request):
+        try:
+            b = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return b if isinstance(b, dict) else None
+
+    def aktion(fn):
+        async def h(request):
+            b = await _json(request)
+            if b is None:
+                return web.json_response({"fehler": "ungültige Anfrage"}, status=400)
+            st, d = await fn(b)
+            return web.json_response(d, status=st)
+        return h
+
+    app = web.Application(middlewares=[schutz], client_max_size=BODY_MAX)
+    r = app.router
+    r.add_get("/ws", ws)
+    r.add_get("/qr.svg", qr_svg)
+    r.add_post("/api/einrichtung", aktion(lambda b: dienst.einrichten(b.get("adresse"))))
+    r.add_post("/api/adresse_aendern", aktion(lambda b: dienst.adresse_aendern()))
+    r.add_post("/api/adresse_behalten", aktion(lambda b: dienst.adresse_behalten()))
+    r.add_post("/api/wlan", aktion(lambda b: dienst.wlan(b.get("ssid"), b.get("passwort"))))
+    r.add_post("/api/neu_koppeln", aktion(lambda b: dienst.neu_koppeln()))
+    r.add_post("/api/weiter", aktion(lambda b: dienst.weiter()))
+    r.add_post("/api/trennen", aktion(lambda b: dienst.trennen()))
+    r.add_post("/api/abhaken", aktion(lambda b: dienst.abhaken(b.get("liste"), b.get("eintrag"))))
+    r.add_post("/api/eintrag", aktion(lambda b: dienst.eintrag(b.get("liste"), b.get("text"))))
+    r.add_post("/api/rueckgaengig", aktion(lambda b: dienst.rueckgaengig(b.get("undo"))))
+    r.add_post("/api/aktion", aktion(lambda b: dienst.aktion(b.get("id"))))
+    for pfad in dateien:
+        r.add_get(pfad, datei)
+    return app
+
