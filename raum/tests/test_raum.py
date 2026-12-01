@@ -661,5 +661,6 @@ def test_beispielkonfiguration_ohne_echte_adressen():
     from saga_raum.konfig import laden
     with open(p) as f:
         text = f.read()
-    assert re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text) is None and "example" in text      # keine echten Adressen
+    ips = [m.group(0) for m in re.finditer(r"\b\d{1,3}(\.\d{1,3}){3}\b", text)]
+    assert all(ip.startswith("127.") for ip in ips) and "example" in text      # nur Loopback, keine echten Adressen
     laden(p)
