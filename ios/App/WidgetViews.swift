@@ -224,6 +224,12 @@ private struct WidgetCard<Content: View>: View {
                     .strokeBorder(dashed ? WGColor.field : WGColor.border, style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 3] : []))
             }
         }
+        // 2934: Karte nie niedriger als ihr Inhalt. frame(minHeight:) allein folgt einer endlichen Hoehen-Anfrage nach
+        // unten bis zur Mindesthoehe (der Inhalt ragt dann ungeschnitten heraus). Die kommt z. B. auf dem iPhone: die
+        // Block-Zeile (HStack) reicht ihre Hoehe an den Spalten-Block weiter, der VStack der untereinander gezeichneten
+        // Spalten teilt sie auf - die hohe zweite Spalte bekommt zu wenig, und nur die Widget-Karte gibt nach.
+        // Gleich hohe Reihen (fill, iPad nebeneinander) brauchen die Anfrage weiter, um die Reihe zu fuellen.
+        .fixedSize(horizontal: false, vertical: !fill)
         .tint(accent)
         .environment(\.widgetSize, block.size)
         .environment(\.widgetWidth, width > 0 ? width : 300)
