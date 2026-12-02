@@ -9,6 +9,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 ### Neu
 
 - **Raumdisplay: Freigabe der Spracherkennung über Saga greift binnen 30 Sekunden (3046):** Das Display übernimmt `hoeren` aus `/zustand`. Zurückgenommene Freigabe: sofort kein Audio mehr an Saga. Neue Freigabe: eine Gegenprobe mit `GET /hoeren`, danach keine zusätzlichen Anfragen. Ältere Server ohne das Feld: wie bisher alle 10 Minuten.
+- **Raumdisplay: Antwort satzweise sprechen (3050):** Der Sprach-Rechner teilt die Antwort in Sätze (Abkürzungen wie „z. B.“,
+  „ca.“, Zahlen und Uhrzeiten wie „3.5“ und „10.30 Uhr“ bleiben heil; Thai ohne Satzpunkt nach Leerraum bzw. Länge; sehr kurze
+  Sätze werden zusammengefasst), synthetisiert den ersten Satz sofort und bereitet die weiteren während der Wiedergabe vor
+  (höchstens 1–2 Sätze Vorlauf, eine durchgehende Wiedergabe ohne Lücke). Die Zeit bis zum ersten Ton sinkt so auf die
+  Synthese des ersten Satzes. Abbruch (Schließen, Antippen, Timer-Alarm, Sperre, Sprachwechsel) wirkt sofort, auch mitten in einer
+  langen Antwort: der Audio-Helfer nimmt „stopp“ jetzt auch bei vollem Wiedergabepuffer und nach „ende“ an, bisher lief eine
+  schon gesendete Antwort teils zu Ende. Das Journal nennt bei „Sprachantwort“ die Zeit bis zum ersten Ton und die Synthese des
+  ersten Satzes. Der Folgemodus (3045) startet weiter erst nach dem Ende des letzten Satzes.
 - **Raumdisplay: Folgemodus (3045):** Nach jeder KI-Antwort hört das Display etwa 5 Sekunden ohne Wake Word weiter zu, sichtbar als
   ablaufender Ring in der Zuhören-Ansicht (alle Themes). Gestartet wird erst, wenn die eigene Sprachausgabe fertig ist. Nicht nach
   Schnellweg-Antworten (Listen, Uhrzeit, Timer) und Fehlern; Stille führt still zurück in den Ruhezustand, Sprache wird normal

@@ -107,7 +107,8 @@ class Sprachkette:
         self._task = None
         self._arbeit = None              # laufende Anfrage an Saga
         self._mess = {}
-        self.messungen = []              # letzte Antwortzeiten (Zahlen, fuer Tests und Journal)
+        self.messungen = []              # letzte Zeiten Satzende -> erster Ton (Zahlen, fuer Tests und Journal)
+        self.synth_messungen = []        # davon die Synthese des ersten Satzes (3050)
 
     # --- Oberflaeche ---------------------------------------------------------------------------------------------------
     def mikro(self):
@@ -186,6 +187,11 @@ class Sprachkette:
         self.log(f"saga-raum: Sprache {self.sprache} -> {neu}" + ("" if v in SPRACHEN else " (raum.toml)"))
         self.sprache = neu
         self.gespraech = None
+        if self.phase == "antwort":
+            # 3050: eine laufende Sprachausgabe in der alten Sprache sofort beenden. Eine Anfrage, die noch laeuft ("denkt"),
+            # bleibt (3018: ihre Antwort kommt in ihrer eigenen Sprache)
+            self.senden({"cmd": "abbrechen"})
+            self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
         self.lage()
 
     def server_folgemodus(self, v):
@@ -323,7 +329,7 @@ class Sprachkette:
             else:
                 self._starte(self._antworten(text))
         elif ev == "spricht":
-            self._messen(d.get("t_start"))
+            self._messen(d.get("t_start"), d.get("synth_s"))
         elif ev == "gesprochen":
             if self.phase == "antwort":
                 undo = any(k.get("undo") for k in self.karten)
@@ -331,7 +337,9 @@ class Sprachkette:
                                              ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S)
                 self.d.melden()
 
-    def _messen(self, t_start):
+    def _messen(self, t_start, synth_s=None):
+        """Zeit vom Satzende bis zum ersten Ton (3050: Wiedergabe satzweise, der erste Satz kommt sofort); synth_s = davon
+        die Synthese des ersten Satzes im Rechner."""
         m, self._mess = self._mess, {}
         t0, ts = m.get("t_satzende"), t_start
         if not isinstance(t0, (int, float)) or not isinstance(ts, (int, float)) or ts < t0:
@@ -341,7 +349,12 @@ class Sprachkette:
         rest = gesamt - sum(v for _, v in teile if isinstance(v, (int, float)))
         self.messungen = (self.messungen + [round(gesamt, 3)])[-20:]
         txt = ", ".join(f"{n} {v:.2f} s" for n, v in teile if isinstance(v, (int, float)))
-        self.log(f"saga-raum: Sprachantwort {gesamt:.2f} s nach Satzende ({txt}, Ausgabe {rest:.2f} s)")
+        if isinstance(synth_s, (int, float)) and not isinstance(synth_s, bool) and 0 <= synth_s < 600:
+            self.synth_messungen = (self.synth_messungen + [round(float(synth_s), 3)])[-20:]
+            ausgabe = f"Ausgabe {rest:.2f} s, davon Synthese des ersten Satzes {synth_s:.2f} s"
+        else:
+            ausgabe = f"Ausgabe {rest:.2f} s"
+        self.log(f"saga-raum: Sprachantwort {gesamt:.2f} s nach Satzende bis zum ersten Ton ({txt}, {ausgabe})")
 
     # --- Antworten ----------------------------------------------------------------------------------------------------
     async def _lokal_sagen(self, text, danach="ruhe"):

@@ -100,6 +100,12 @@ Saga …, Ausgabe …)`), nie Text.
 schickt `saga-raum` die Aufnahme als WAV an `POST /api/raum/v1/hoeren` statt sie lokal zu erkennen. Scheitert das,
 erkennt der Rechner lokal.
 
+**Satzweise Ausgabe (3050):** Der Rechner teilt die Antwort in Sätze (`saetze.py`), synthetisiert den ersten sofort und schickt ihn
+an den Helfer; die weiteren entstehen während der Wiedergabe (höchstens 1–2 Sätze Vorlauf). Es bleibt eine Wiedergabe (ein
+`aplay`), „Ende der Wiedergabe“ ist das Ende des letzten Satzes. Ein Abbruch (`abbrechen`, neues `sagen`, Sperre, Sprachwechsel)
+setzt eine Marke, danach geht nichts mehr an den Helfer; der Helfer nimmt `stopp` auch bei vollem Puffer an. Im Journal steht bei
+„Sprachantwort“ die Zeit vom Satzende bis zum ersten Ton samt Synthese des ersten Satzes.
+
 **Folgemodus (3045):** Nach jeder KI-Antwort (Feld `ki` der Antwort; nicht Schnellweg, nicht Fehler) hört der Rechner nach dem Ende der
 Sprachausgabe `folge_start_s` (5 s) ohne Wake Word weiter zu; die Oberfläche zeigt dazu einen ablaufenden Ring (Ereignis `zuhoeren`
 mit `frist_s`, Ereignis `pegel` mit `stimme`). Ohne Sprache geht es still zurück zum Wake Word, nichts wird erkannt oder gesendet;

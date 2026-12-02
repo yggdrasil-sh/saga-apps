@@ -8,10 +8,11 @@ RestrictAddressFamilies=AF_UNIX) und speichert nichts.
   ohne Verbindung ist das Mikrofon zu;
 - Wiedergabe: {"cmd": "spielen", "id", "rate"} + P-Rahmen + {"cmd": "ende", "id"} -> aplay; meldet
   {"ev": "start", "id"} beim ersten geschriebenen Block und {"ev": "fertig", "id"} nach dem Abspielen;
-  {"cmd": "stopp"} bricht ab.
+  {"cmd": "stopp"} bricht ab (auch nach "ende", solange noch gespielt wird).
 Logs nur mit Zustaenden und Fehlertypen, nie mit Audio."""
 import argparse
 import os
+import queue
 import socket
 import subprocess
 import sys
@@ -42,7 +43,8 @@ class Helfer:
         self._mikro = None            # Popen arecord
         self._mikro_an = False
         self._mikro_faden = None
-        self._spiel = None            # (id, Popen, bytes, gestartet)
+        self._spiel = None            # {id, p (Popen), q (Warteschlange), n (Bytes), tot, faden}
+        self._spiel_lock = threading.Lock()
         self._halt = threading.Event()
 
     # --- Senden ---------------------------------------------------------------------------------------------------
@@ -114,6 +116,9 @@ class Helfer:
             # sonst: gestoppt (mikro aus) - die Schleife prueft, ob inzwischen wieder "an" gilt
 
     # --- Wiedergabe -------------------------------------------------------------------------------------------------
+    # Ein eigener Schreib-Faden fuettert aplay: der Lese-Faden (Socket) blockiert nie an der vollen Pipe und nimmt
+    # "stopp" sofort an, auch mitten in einer langen Antwort (3050). "ende" haengt nur eine Marke an die Warteschlange;
+    # die Wiedergabe gilt bis "fertig" als laufend - ein "stopp" nach "ende" bricht den Rest also noch ab.
     def _spielen(self, sid, rate):
         self._stopp()
         if rate not in rahmen.RATEN:
@@ -126,53 +131,71 @@ class Helfer:
             self.log(f"saga-raum-audio: Wiedergabe nicht startbar ({type(ex).__name__})")
             self.senden(rahmen.json_packen({"ev": "fertig", "id": sid, "fehler": "start"}))
             return
-        self._spiel = [sid, p, 0, False]
+        sp = {"id": sid, "p": p, "q": queue.Queue(), "n": 0, "tot": False}
+        sp["faden"] = threading.Thread(target=self._schreiben, args=(sp,), daemon=True)
+        with self._spiel_lock:
+            self._spiel = sp
+        sp["faden"].start()
 
     def _pcm(self, b):
         sp = self._spiel
         if sp is None or len(b) % 2:
             return
-        sp[2] += len(b)
-        if sp[2] > WIEDERGABE_MAX:
+        sp["n"] += len(b)
+        if sp["n"] > WIEDERGABE_MAX:
             self._stopp()
             return
-        try:
-            sp[1].stdin.write(b)
-            sp[1].stdin.flush()
-        except (OSError, ValueError):
-            return
-        if not sp[3]:
-            sp[3] = True
-            self.senden(rahmen.json_packen({"ev": "start", "id": sp[0], "t": time.monotonic()}))
+        sp["q"].put(b)
 
     def _ende(self, sid):
         sp = self._spiel
-        if sp is None or sp[0] != sid:
+        if sp is None or sp["id"] != sid:
             self.senden(rahmen.json_packen({"ev": "fertig", "id": sid}))
             return
-        self._spiel = None
+        sp["q"].put(None)
 
-        def warten():
+    def _schreiben(self, sp):
+        p, gestartet = sp["p"], False
+        while True:
+            b = sp["q"].get()
+            if b is None or sp["tot"]:
+                break
             try:
-                sp[1].stdin.close()
-            except OSError:
-                pass
-            try:
-                sp[1].wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                sp[1].kill()
-            self.senden(rahmen.json_packen({"ev": "fertig", "id": sid}))
-        threading.Thread(target=warten, daemon=True).start()
+                p.stdin.write(b)
+                p.stdin.flush()
+            except (OSError, ValueError):
+                break
+            if not gestartet:
+                gestartet = True
+                self.senden(rahmen.json_packen({"ev": "start", "id": sp["id"], "t": time.monotonic()}))
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        with self._spiel_lock:
+            if sp["tot"]:
+                return                                 # _stopp hat schon "fertig" gemeldet
+            if self._spiel is sp:
+                self._spiel = None
+        self.senden(rahmen.json_packen({"ev": "fertig", "id": sp["id"]}))
 
     def _stopp(self):
-        sp, self._spiel = self._spiel, None
+        with self._spiel_lock:
+            sp, self._spiel = self._spiel, None
+            if sp is not None:
+                sp["tot"] = True
         if sp is not None:
+            sp["q"].put(None)
             try:
-                sp[1].kill()
-                sp[1].wait(timeout=5)
+                sp["p"].kill()
+                sp["p"].wait(timeout=5)
             except (OSError, subprocess.SubprocessError):
                 pass
-            self.senden(rahmen.json_packen({"ev": "fertig", "id": sp[0], "abgebrochen": True}))
+            self.senden(rahmen.json_packen({"ev": "fertig", "id": sp["id"], "abgebrochen": True}))
 
     # --- Verbindung -------------------------------------------------------------------------------------------------
     def verbinden(self):

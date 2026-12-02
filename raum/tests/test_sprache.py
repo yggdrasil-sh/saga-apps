@@ -220,6 +220,7 @@ def test_rechner_hoert_sich_nicht_selbst():
     """Waehrend der eigenen Ausgabe (und 0,3 s danach) zaehlt kein Wake Word; danach wird es zurueckgesetzt."""
     with rechner() as (r, helfer, steuer, uhr):
         r.befehl({"cmd": "sagen", "text": "Hey Jarvis, hallo", "sprache": "de", "danach": "ruhe"})
+        r.sprechen_warten()
         assert r.zustand == "spricht"
         resets = r.m.wach.resets
         speisen(r, uhr, [block(WACH)] * 5)                            # die Ausgabe enthaelt das Wake Word
@@ -269,9 +270,11 @@ def test_rechner_deutsche_stimme_liest_nie_thai():
         assert de.texte == [] and steuer.evs("gesprochen")[-1] == {"ev": "gesprochen", "fehler": "keine_stimme"}
         assert steuer.evs("status")[-1]["stimmen"] == ["de"]
         r.befehl({"cmd": "sagen", "text": "Hallo"})
+        r.sprechen_warten()
         assert de.texte == ["Hallo"]
     with rechner(stimmen={"de": de, "th": th}) as (r, helfer, steuer, uhr):
         r.befehl({"cmd": "sagen", "text": "สวัสดี", "sprache": "th"})
+        r.sprechen_warten()
         assert th.texte == ["สวัสดี"] and de.texte == ["Hallo"]
         assert steuer.evs("status")[-1]["stimmen"] == ["de", "th"]
 
@@ -383,6 +386,7 @@ def test_rechner_wecker_und_abbrechen():
     st = Stimme()
     with rechner(stimmen={"de": st}) as (r, helfer, steuer, uhr):
         r.befehl({"cmd": "sagen", "text": "Der Timer ist abgelaufen.", "sprache": "de", "ton": "wecker"})
+        r.sprechen_warten()
         assert len(helfer.holen()) and helfer.p                       # Piepser + Stimme
         r.befehl({"cmd": "abbrechen"})
         assert helfer.evs("stopp", "cmd") and r.zustand == "lauschen"

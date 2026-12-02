@@ -12,6 +12,10 @@ Audio und erkannter Text liegen nur im Arbeitsspeicher; das Journal bekommt Zust
 
 Ablauf: lauschen (Wake Word) -> ton (kurzer Piep) -> aufnahme (Stille-Erkennung) -> erkennen -> warten (auf saga-raum)
 -> spricht (Piper ueber den Helfer) -> lauschen bzw. bei weiter_zuhoeren gleich wieder aufnahme (ohne Wake Word).
+Die Antwort wird satzweise ausgegeben (Ticket 3050, saetze.py): ein Faden synthetisiert den ersten Satz und schickt ihn
+sofort an den Helfer, die weiteren entstehen waehrend der Wiedergabe (Puffer hoechstens 1-2 Saetze). Es bleibt EINE
+Wiedergabe (ein aplay): keine Luecke und kein Knacken zwischen den Saetzen, "gespielt" ist erst das Ende des letzten Satzes
+(damit startet auch der Folgemodus erst dann). Ein Abbruch setzt eine Marke, nach der der Faden nichts mehr sendet.
 Waehrend Piep und Antwort laeuft (und 0,3 s danach) wird das Mikrofon verworfen und das Wake Word danach
 zurueckgesetzt - das Display hoert sich so nicht selbst.
 
@@ -32,6 +36,7 @@ from collections import deque
 import numpy as np
 
 from saga_raum import rahmen
+from saga_raum.saetze import teilen as saetze_teilen
 
 STANDARD_KONFIG = "/etc/saga-raum/raum.toml"
 BLOCK_S = rahmen.BLOCK / rahmen.PCM_RATE
@@ -63,7 +68,9 @@ WARTEN_S = 70.0                      # so lange auf saga-raum warten (Antwort), 
 MAX_S_GRENZE = 30.0                 # Obergrenze fuer max_s: laenger wird die Rueckfall-WAV zu gross (rahmen.packen wirft)
 MAX_S_MIN = 1.0
 AUFNAHME_BEHALTEN_S = 30.0           # Aufnahme fuer stt_lokal nach einem fehlgeschlagenen Rueckfall
-P_TEIL = 256 * 1024
+P_TEIL = 32 * 1024                   # ca. 0,7 s je P-Rahmen: ein Abbruch greift schnell
+VORLAUF_MIN_S = 1.5                  # Satzweise Ausgabe (3050): naechsten Satz erst vorbereiten, wenn hoechstens so viel
+                                     # (oder die Laenge des letzten Satzes) noch im Puffer ist = hoechstens 1-2 Saetze voraus
 
 
 def log(msg):
@@ -165,6 +172,25 @@ def modelle_laden(k, log=log):
     return m
 
 
+class Sprechen:
+    """Eine laufende satzweise Ausgabe: Abbruch-Marke und Pufferbuchfuehrung (Echtzeit, unabhaengig von der Test-Uhr)."""
+
+    def __init__(self):
+        self.abbruch = threading.Event()
+        self.t0 = time.monotonic()
+        self.ende_t = 0.0              # Zeitpunkt, an dem der Puffer des Helfers leer ist (geschaetzt)
+        self.erster_s = None           # Zeit vom Befehl bis zum ersten Audio an den Helfer
+        self.gesamt_s = 0.0            # Dauer des bisher gesendeten Audios
+        self.saetze = 0
+
+    def puffer_s(self):
+        return max(0.0, self.ende_t - time.monotonic())
+
+    def gesendet(self, sek):
+        self.ende_t = max(self.ende_t, time.monotonic()) + sek
+        self.gesamt_s += sek
+
+
 class Rechner:
     def __init__(self, k, log=log, uhr=time.monotonic, peer_pruefen=True):
         self.k = k
@@ -184,6 +210,9 @@ class Rechner:
         self._status_gesendet = None
         self._spiel = None             # {"id", "nach", "bis", "sagen"}
         self._spiel_n = 0
+        self._sende_lock = threading.Lock()   # Abbruch-Marke und Senden an den Helfer nie verschraenkt
+        self._synth_lock = threading.Lock()   # Piper (espeak) nie aus zwei Faeden gleichzeitig
+        self._sprech_faden = None
         self._ruhe_bis = 0.0
         self._warten_bis = 0.0
         self._auf = None               # laufende Aufnahme
@@ -325,6 +354,8 @@ class Rechner:
         if sp is None or sp["id"] != sid:
             return
         self._spiel = None
+        if sp.get("job") is not None:
+            sp["job"].abbruch.set()
         self._ruhe_bis = self.uhr() + (self.k["nachlauf_s"] if sp["sagen"] else 0.1)
         if sp["sagen"]:
             self.melden({"ev": "gesprochen"})
@@ -336,9 +367,14 @@ class Rechner:
             self._ruhe()
 
     def _stopp(self):
-        if self._spiel is not None:
+        sp = self._spiel
+        if sp is not None:
             self._spiel = None
-            self._senden("helfer", rahmen.json_packen({"cmd": "stopp"}))
+            job = sp.get("job")
+            if job is not None:
+                job.abbruch.set()                        # der Sprech-Faden sendet ab jetzt nichts mehr
+            with self._sende_lock:                       # ein halb gesendeter Rahmen ist vor "stopp" fertig
+                self._senden("helfer", rahmen.json_packen({"cmd": "stopp"}))
 
     def _piep(self, nach="aufnahme"):
         self._abspielen(iter([ton(rahmen.PCM_RATE)]), rahmen.PCM_RATE, nach)
@@ -445,6 +481,9 @@ class Rechner:
             if isinstance(d.get("aktiv"), bool):
                 self.aktiv = d["aktiv"]
             if d.get("sprache") in SPRACHEN:
+                if d["sprache"] != self.sprache and self._spiel is not None and self._spiel["sagen"]:
+                    self._stopp()                        # Sprachwechsel: die Antwort in der alten Sprache nicht weitersprechen
+                    self._ruhe()
                 self.sprache = d["sprache"]
             if isinstance(d.get("rueckfall"), bool):
                 self.rueckfall = d["rueckfall"]
@@ -494,16 +533,72 @@ class Rechner:
                 self._ruhe()
             return
 
-        def bloecke():
-            if d.get("ton") == "wecker":
+        self._sprechen(st, saetze_teilen(text, sp), d.get("ton") == "wecker", nach)
+
+    def _sprechen(self, st, saetze, wecker, nach):
+        """Satzweise Ausgabe (3050): Der Faden synthetisiert Satz fuer Satz; der Helfer spielt alles als eine Wiedergabe."""
+        self._spiel_n += 1
+        sid = self._spiel_n
+        job = Sprechen()
+        self._spiel = {"id": sid, "nach": nach, "bis": self.uhr() + 15.0, "sagen": True, "job": job}
+        self._setze("spricht")
+        if self.helfer is None:
+            self._gespielt(sid)
+            return
+        self._senden("helfer", rahmen.json_packen({"cmd": "spielen", "id": sid, "rate": st.rate}))
+        self._sprech_faden = threading.Thread(target=self._sprech_lauf, args=(sid, job, st, saetze, wecker), daemon=True)
+        self._sprech_faden.start()
+
+    def sprechen_warten(self, timeout=10.0):
+        """Wartet, bis der Sprech-Faden fertig ist (Tests)."""
+        f = self._sprech_faden
+        if f is not None:
+            f.join(timeout)
+
+    def _sprech_senden(self, sid, job, pcm, rate):
+        """PCM an den Helfer; False nach einem Abbruch (dann wurde nichts gesendet)."""
+        with self._sende_lock:
+            if job.abbruch.is_set():
+                return False
+            if job.erster_s is None:
+                job.erster_s = time.monotonic() - job.t0
+            for i in range(0, len(pcm), P_TEIL):
+                self._senden("helfer", rahmen.packen(b"P", pcm[i:i + P_TEIL]))
+            job.gesendet(len(pcm) // 2 / rate)
+            sp = self._spiel
+            if sp is not None and sp["id"] == sid:
+                sp["bis"] = self.uhr() + job.puffer_s() + 10.0
+        return True
+
+    def _sprech_lauf(self, sid, job, st, saetze, wecker):
+        try:
+            if wecker:
                 for _ in range(3):
-                    yield ton(st.rate, 1200.0, 0.25, 0.35, pause=0.15)
-            if text:
-                try:
-                    yield from st.bloecke(text)
-                except Exception as ex:  # noqa: BLE001
-                    self.log(f"saga-raum-rechner: Sprachausgabe fehlgeschlagen ({type(ex).__name__})")
-        self._abspielen(bloecke(), st.rate, nach, sagen=True)
+                    if not self._sprech_senden(sid, job, ton(st.rate, 1200.0, 0.25, 0.35, pause=0.15), st.rate):
+                        return
+            letzte = 0.0
+            for satz in saetze:
+                # Vorlauf begrenzen: erst weiter, wenn der Puffer auf hoechstens einen Satz geschrumpft ist
+                while not job.abbruch.is_set() and job.puffer_s() > max(letzte, VORLAUF_MIN_S):
+                    job.abbruch.wait(0.05)
+                if job.abbruch.is_set():
+                    return
+                vor = job.gesamt_s
+                it = iter(st.bloecke(satz))
+                while True:
+                    with self._synth_lock:
+                        b = next(it, None)
+                    if b is None:
+                        break
+                    if not self._sprech_senden(sid, job, b, st.rate):
+                        return
+                job.saetze += 1
+                letzte = job.gesamt_s - vor
+        except Exception as ex:  # noqa: BLE001
+            self.log(f"saga-raum-rechner: Sprachausgabe fehlgeschlagen ({type(ex).__name__})")
+        with self._sende_lock:
+            if not job.abbruch.is_set():
+                self._senden("helfer", rahmen.json_packen({"cmd": "ende", "id": sid}))
 
     # --- Ereignisse vom Helfer ------------------------------------------------------------------------------------------
     def helfer_ereignis(self, d):
@@ -511,7 +606,9 @@ class Rechner:
         sp = self._spiel
         if ev == "start" and sp is not None and d.get("id") == sp["id"] and sp["sagen"]:
             t = d.get("t") if isinstance(d.get("t"), (int, float)) else self.uhr()
-            self.melden({"ev": "spricht", "t_start": t})
+            job = sp.get("job")
+            self.melden({"ev": "spricht", "t_start": t, **({"synth_s": round(job.erster_s, 3)}
+                                                           if job is not None and job.erster_s is not None else {})})
         elif ev == "fertig" and sp is not None and d.get("id") == sp["id"]:
             self._gespielt(sp["id"], abgebrochen=d.get("abgebrochen") is True)
 
