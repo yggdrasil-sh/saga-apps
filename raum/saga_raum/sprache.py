@@ -200,7 +200,10 @@ class Sprachkette:
                     raise rahmen.ProtokollFehler("Art")
                 self._starte(self._rueckfall(wav, d))
                 continue
-            self.ereignis(d)
+            try:
+                self.ereignis(d)
+            except Exception as ex:  # noqa: BLE001 - unsinnige Werte vom Rechner duerfen die Kette nicht beenden
+                self.log(f"saga-raum: Ereignis des Sprachdienstes verworfen ({type(ex).__name__})")
 
     def _starte(self, coro):
         if self._arbeit is not None and not self._arbeit.done():
@@ -304,7 +307,9 @@ class Sprachkette:
             r = {"sagen": TEXTE["gesperrt"]}
         except Offline as ex:
             self._fehler_melden(ex)
-            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or TEXTE["offline"]}
+            # 502 raum_ki_fehler bringt Karten und Timer der Werkzeuge mit, die vor dem Fehler schon gelaufen sind
+            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or TEXTE["offline"], "karten": ex.daten.get("karten"),
+                 "client_actions": ex.daten.get("client_actions")}
             if ex.status == 0:
                 d.jetzt_abfragen()
         except SagaFehler as ex:                            # 409 beschaeftigt, 429 Kontingent/zu viele, 400

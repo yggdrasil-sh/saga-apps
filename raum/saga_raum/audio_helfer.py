@@ -87,6 +87,9 @@ class Helfer:
                 pause = min(30.0, pause * 2)
                 continue
             self._mikro = p
+            if not self._mikro_an:                    # waehrend des Starts ausgeschaltet: _mikro_stoppen sah p nicht
+                self._mikro_stoppen()
+                continue
             n = rahmen.BLOCK * 2
             ok = False
             while self._mikro is p:

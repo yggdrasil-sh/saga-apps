@@ -8,6 +8,7 @@ import os
 import random
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -407,6 +408,32 @@ def test_audio_helfer(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["audio.sock", "gespielt.raw"]   # keine Aufnahme-Dateien
 
 
+def test_audio_helfer_mikro_aus_waehrend_des_starts(monkeypatch):
+    """'mikro aus' kommt, waehrend arecord startet: die Aufnahme darf danach nicht weiterlaufen."""
+    from saga_raum import audio_helfer
+    a, b = socket.socketpair()
+    h = audio_helfer.Helfer("/nicht-da", aufnahme=[sys.executable, "-c", "import time; time.sleep(30)"],
+                            log=lambda m: None)
+    h.sock = a
+    echt = subprocess.Popen
+    gestartet = []
+
+    def popen(*args, **kw):
+        p = echt(*args, **kw)
+        gestartet.append(p)
+        h.mikro(False)                       # Befehl trifft ein, bevor _aufnahme den Prozess kennt
+        return p
+    monkeypatch.setattr(audio_helfer.subprocess, "Popen", popen)
+    h._mikro_an = True
+    t = threading.Thread(target=h._aufnahme, daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive() and len(gestartet) == 1
+    assert gestartet[0].wait(timeout=5) is not None and h._mikro is None
+    a.close()
+    b.close()
+
+
 # --- Sprachkette in saga-raum gegen die Server-Attrappe ----------------------------------------------------------------
 class RechnerAttrappe:
     """Steuer-Socket wie der Rechner: nimmt Befehle an, schickt Ereignisse."""
@@ -555,6 +582,38 @@ def test_kette_fehler_werden_gesagt(fall):
                 assert "Offline 503 raum_ki_aus" in z[-1]
             ra.senden({"ev": "gesprochen"})
             await warte_bis(lambda: d.sprachkette.bis > 0)
+    run(t())
+
+
+def test_kette_502_behaelt_karten_und_timer():
+    """raum_ki_fehler (502) nach schon gelaufenen Werkzeugen: Karte mit Rueckgaengig und Timer bleiben erhalten."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.sprache_antworten.append(lambda a, b: (502, {
+                "error": "Das hat gerade nicht geklappt.", "code": "raum_ki_fehler", "grund": "dienst", "sprache": "de",
+                "karten": [a.karte_eintrag("Tee")], "client_actions": [{"art": "timer", "name": "Ei", "sekunden": 60}],
+                "weiter_zuhoeren": False, "gespraech": None, "sagen": "Das hat gerade nicht geklappt."}, {}))
+            ra.senden({"ev": "text", "text": "Tee auf die Liste und Timer eine Minute", "t_satzende": time.monotonic()})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert ra.letzte("sagen")[-1]["text"] == "Das hat gerade nicht geklappt."
+            assert ra.letzte("sagen")[-1]["danach"] == "ruhe"
+            sp = d.schnappschuss()["sprache"]
+            assert sp["karten"] and sp["karten"][0]["art"] == "eintrag" and sp["karten"][0]["undo"]
+            assert [x["name"] for x in d.timer] == ["Ei"]
+    run(t())
+
+
+def test_kette_unsinn_vom_rechner_beendet_nichts():
+    """Werte, an denen ereignis() scheitert (riesige Zahl), verwirft saga-raum; die Verbindung bleibt."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ra.senden({"ev": "wach"})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
+            ra.w.write(rahmen.packen(b"J", b'{"ev": "pegel", "v": 1' + b"0" * 400 + b"}"))
+            await warte_bis(lambda: any("verworfen" in z for z in logs), was="verworfen")
+            ra.senden({"ev": "leer"})
+            await warte_bis(lambda: d.sprachkette.phase == "ruhe", was="weiter verbunden")
+            assert d.sprachkette._w is not None
     run(t())
 
 
