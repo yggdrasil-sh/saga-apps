@@ -210,6 +210,7 @@ class Sprachkette:
             self._rueckfall_setzen(False)
         elif self._hoeren_gesehen is not True and self.aktiv():
             self._hoeren_gesehen = True
+            self._hoeren_naechste = time.monotonic() + HOEREN_PRUEFEN_S
             asyncio.ensure_future(self._hoeren_pruefen())
 
     def lage(self):
@@ -550,7 +551,10 @@ class Sprachkette:
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
             if self.phase == "antwort" and self.bis and jetzt > self.bis:
                 self._phase("ruhe", erkannt="", sagen="", karten=[], bis=0.0)
-            if self._hoeren_gesehen is None and self.aktiv() and time.monotonic() >= self._hoeren_naechste:
+            # Uhr wie bisher: Server ohne Feld - oder /zustand sagt "frei", die Gegenprobe aber nicht (Dienst gesperrt,
+            # kein wav, 403): dann alle HOEREN_PRUEFEN_S erneut, sonst bliebe der Rueckfall bis zum Neustart aus
+            nachfragen = self._hoeren_gesehen is None or (self._hoeren_gesehen is True and not self.rueckfall)
+            if nachfragen and self.aktiv() and time.monotonic() >= self._hoeren_naechste:
                 self._hoeren_naechste = time.monotonic() + HOEREN_PRUEFEN_S
                 asyncio.ensure_future(self._hoeren_pruefen())
 

@@ -1315,3 +1315,25 @@ def test_kette_hoeren_feld_fehlt_alter_server():
             d.sprachkette._hoeren_naechste = 0
             await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an per Uhr")
     run(t())
+
+
+def test_kette_hoeren_zustand_frei_gegenprobe_nicht_uhr_fragt_weiter():
+    """Pruefer 3046: /zustand sagt hoeren true, GET /hoeren aber (noch) nicht verfuegbar (Dienst gesperrt, kein wav) -> die
+    600-s-Uhr fragt weiter nach wie vor 3046; sonst bliebe der Rueckfall bis zum Neustart aus. Ist er an, fragt sie nicht."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            d.sprachkette._hoeren_naechste = time.monotonic() + 3600
+            att.hoeren_status.update(an=True, verfuegbar=False, formate=[])
+            att.zustand_extra = {"hoeren": True}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: att.hoeren_status_n >= 1, was="Gegenprobe")
+            await asyncio.sleep(0.3)
+            assert ra.letzte("einstellen")[-1]["rueckfall"] is False and d.sprachkette._hoeren_gesehen is True
+            att.hoeren_status.update(verfuegbar=True, formate=["ogg", "wav"])   # Admin behebt es
+            d.sprachkette._hoeren_naechste = 0                                    # 600 s vergangen
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an per Uhr")
+            n = att.hoeren_status_n
+            d.sprachkette._hoeren_naechste = 0
+            await asyncio.sleep(1.2)                                              # an: die Uhr fragt nicht mehr
+            assert att.hoeren_status_n == n
+    run(t())
