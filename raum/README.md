@@ -36,7 +36,7 @@ eingeblendet. Die Rücktaste löscht ein ganzes Graphem.
 **Token vorhanden, aber nicht lesbar** (z. B. TPM zurückgesetzt, System neu installiert, Datei von einem anderen Gerät
 kopiert): Das Display koppelt sich bewusst **nicht** neu, damit ein nur vorübergehend unlesbares Token (TPM beim Booten
 noch nicht bereit) nicht überschrieben wird. Es bleibt in der Startansicht und versucht alle 30 s erneut zu lesen. Ist das
-Token dauerhaft verloren: in „Meine Raumdisplays“ das alte Display entfernen, auf dem Gerät
+Token dauerhaft verloren: in Saga unter „Einstellungen › Verbindungen › Raumdisplays“ das alte Display entfernen, auf dem Gerät
 `/var/lib/saga-raum/token.cred` (ohne systemd-creds: `token.geheim`) löschen und `systemctl restart saga-raum` – danach startet die Kopplung neu.
 
 ## Konfiguration

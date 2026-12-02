@@ -244,7 +244,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     // --- Gesperrt / Offline ---
     await ctl('/erzwingen', { endung: '/zustand', status: 403, body: { code: 'raum_gesperrt' }, dauer: true });
     await warteAnsicht('gesperrt', 15000);
-    ok('Text gesperrt', (await page.textContent('#v-gesperrt')).includes('Meine Raumdisplays'));
+    ok('Text gesperrt', (await page.textContent('#v-gesperrt')).includes('Verbindungen › Raumdisplays'));
     await shot('raum-gesperrt.png');
     await ctl('/aufheben', {});
     await warteAnsicht('ruhe', 15000);

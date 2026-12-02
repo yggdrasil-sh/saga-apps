@@ -183,7 +183,7 @@
     if (!listen.length) {
       const k = el("div", "karte liste");
       k.appendChild(el("div", "titel", "Listen"));
-      k.appendChild(el("p", "leer", "Keine Liste freigegeben. Freigeben in Saga unter Einstellungen › Meine Raumdisplays."));
+      k.appendChild(el("p", "leer", "Keine Liste freigegeben. Freigeben in Saga unter Einstellungen › Verbindungen › Raumdisplays."));
       box.appendChild(k);
       return;
     }

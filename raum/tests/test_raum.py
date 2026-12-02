@@ -596,7 +596,7 @@ def test_trennen_offline_loescht_trotzdem():
             st, r = await d.trennen()
             assert st == 200 and r["am_server"] is False
             assert sp.lesen(geheim.TOKEN) is None
-            assert "Meine Raumdisplays" in d.hinweis
+            assert "Verbindungen › Raumdisplays" in d.hinweis
     run(t())
 
 
@@ -611,7 +611,7 @@ def test_trennen_anmeldung_fehlt_ist_nicht_am_server_getrennt():
             st, r = await d.trennen()
             assert st == 200 and r["am_server"] is False
             assert sp.lesen(geheim.TOKEN) is None
-            assert "Meine Raumdisplays" in d.hinweis
+            assert "Verbindungen › Raumdisplays" in d.hinweis
     run(t())
 
 

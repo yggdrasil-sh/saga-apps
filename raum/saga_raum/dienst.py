@@ -49,7 +49,7 @@ SSID_MAX, PASSWORT_MAX = 32, 128
 UNLESBAR_S = 30                 # Token vorhanden, aber nicht lesbar: so lange warten, dann erneut lesen
 
 TEXTE_SPERRE = {
-    "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Meine Raumdisplays.",
+    "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Verbindungen › Raumdisplays.",
     "raum_konto_gesperrt": "Das Saga-Konto dieses Displays ist gesperrt.",
     "raum_nicht_erlaubt": "Raumdisplays sind für dieses Konto gerade nicht freigegeben.",
     "anmeldung": "Saga nimmt die Anmeldung dieses Displays gerade nicht an. Die Kopplung bleibt erhalten.",
@@ -575,7 +575,7 @@ class Dienst:
                     self.log(f"saga-raum: entkoppeln am Server nicht moeglich ({type(ex).__name__})")
             await asyncio.to_thread(self._token_loeschen)
             self.hinweis = "" if am_server else ("Getrennt. Saga war nicht erreichbar – das Display steht dort evtl. noch "
-                                                 "unter Meine Raumdisplays und kann dort entfernt werden.")
+                                                 "unter Einstellungen › Verbindungen › Raumdisplays und kann dort entfernt werden.")
             self.starten()
         return 200, {"ok": True, "am_server": am_server}
 
