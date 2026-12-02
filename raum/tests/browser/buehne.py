@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(HIER))
 from aiohttp import web  # noqa: E402
 
 from attrappe import Attrappe  # noqa: E402
+from saga_raum import rahmen  # noqa: E402
 from saga_raum.dienst import Dienst  # noqa: E402
 from saga_raum.geheim import Speicher  # noqa: E402
 from saga_raum.konfig import Einstellungen, Konfig  # noqa: E402
@@ -47,7 +48,23 @@ async def main():
     with open(skript, "w") as f:
         f.write(f"#!/bin/sh\nprintf '%s' \"$1\" > {tmp}/wlan.ssid\ncat > {tmp}/wlan.pw\n")
     os.chmod(skript, 0o755)
-    k = Konfig(saga_adresse="", port=UI, zustand_dir=os.path.join(tmp, "zustand"), wlan_befehl=skript, zustand_s=2)
+    # Sprach-Rechner-Attrappe am Steuer-Socket: der Test schickt Ereignisse (wach, text, ...) ueber die Steuerung
+    rechner = {"w": None, "cmds": []}
+
+    async def rechner_neu(reader, writer):
+        rechner["w"] = writer
+        writer.write(rahmen.json_packen({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True,
+                                         "stt": True, "stimmen": ["de"], "zustand": "lauschen"}))
+        try:
+            while True:
+                _, b = await rahmen.lesen_async(reader)
+                rechner["cmds"].append(rahmen.json_lesen(b))
+        except (EOFError, OSError):
+            pass
+    steuer = os.path.join(tmp, "steuer.sock")
+    rechner_srv = await asyncio.start_unix_server(rechner_neu, steuer)
+    k = Konfig(saga_adresse="", port=UI, zustand_dir=os.path.join(tmp, "zustand"), wlan_befehl=skript, zustand_s=2,
+               sprache_socket=steuer)
     os.makedirs(k.zustand_dir, mode=0o700)
     d = Dienst(k, Speicher(k.zustand_dir, "datei"), Einstellungen(k.zustand_dir), "raum/9.9.9-test",
                ssl_kontext=att.client_ssl(), rng=random.Random(3))
@@ -86,6 +103,29 @@ async def main():
             out[n] = base64.b64encode(open(p, "rb").read()).decode() if os.path.exists(p) else None
         return web.json_response(out)
 
+    async def rechner_ev(request):
+        b = await request.json()
+        if rechner["w"] is None:
+            return web.json_response({"ok": False}, status=409)
+        rechner["w"].write(rahmen.json_packen(b))
+        return web.json_response({"ok": True})
+
+    async def rechner_weg(request):
+        if rechner["w"] is not None:
+            rechner["w"].close()
+            rechner["w"] = None
+        return web.json_response({"ok": True})
+
+    async def sprache_antwort(request):
+        b = await request.json()
+        if b.pop("eintrag", None):
+            b["karten"] = [att.karte_eintrag(b.pop("eintrag_text", "Tee"))]
+        att.sprache_antworten.append(b)
+        return web.json_response({"ok": True})
+
+    async def rechner_cmds(request):
+        return web.json_response(rechner["cmds"])
+
     async def ende(request):
         stop.set()
         return web.json_response({"ok": True})
@@ -97,6 +137,10 @@ async def main():
     app.router.add_post("/aufheben", aufheben)
     app.router.add_get("/wlan", wlan)
     app.router.add_post("/ende", ende)
+    app.router.add_post("/rechner_ev", rechner_ev)
+    app.router.add_post("/rechner_weg", rechner_weg)
+    app.router.add_post("/sprache_antwort", sprache_antwort)
+    app.router.add_get("/rechner_cmds", rechner_cmds)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()
@@ -110,6 +154,7 @@ async def main():
     await ui.cleanup()
     await ctl.cleanup()
     await att.stoppen()
+    rechner_srv.close()
     shutil.rmtree(tmp, ignore_errors=True)
 
 

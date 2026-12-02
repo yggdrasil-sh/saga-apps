@@ -36,7 +36,8 @@ recognised text stay in memory.
 %build
 
 %install
-python3.13 -m pip install --no-index --no-deps --no-compile --only-binary :all: --require-hashes \
+python3.13 -m venv %{_builddir}/bauvenv
+%{_builddir}/bauvenv/bin/python -m pip install -q --no-index --no-deps --no-compile --only-binary :all: --require-hashes \
     --find-links wheels --target %{buildroot}%{site} -r data/rechner-requirements.txt
 rm -rf %{buildroot}%{site}/bin
 python3.13 -m compileall -q -j0 -d %{site} %{buildroot}%{site} || :

@@ -64,6 +64,64 @@ Schnittstelle trotzdem ansprechen und Aktionen auslösen (Liste abhaken, trennen
 weitere Benutzerkonten betrieben werden. Der QR-Link zeigt immer auf die konfigurierte Saga-Adresse;
 den Link des Servers (`BASE_URL`) übernimmt das Display nicht, eine Abweichung steht nur als Hinweis im Log.
 
+## Sprachkette
+
+Das Display hört auf ein Wake Word, erkennt die Äußerung lokal und schickt nur den **Text** an Saga
+(`POST /api/raum/v1/sprache`). Die Antwort spricht es lokal und zeigt sie mit Karten an. Beteiligt sind drei Prozesse
+mit getrennten Rechten:
+
+| Prozess | Benutzer | Darf | Darf nicht |
+|---|---|---|---|
+| `saga-raum-audio` (User-Dienst in der Sitzung des Kiosk-Benutzers) | Kiosk-Benutzer | PipeWire: `arecord`/`aplay` (16 kHz mono S16), PCM über `/run/saga-raum-rechner/audio.sock` | Netz (`PrivateNetwork`, nur `AF_UNIX`), Token, Dateien schreiben |
+| `saga-raum-rechner` (Systemdienst, Paket `saga-raum-rechner`) | `saga-raum-rechner` | Wake Word, Ende der Äußerung, Whisper, Piper; Modelle lesen | Netz (`PrivateNetwork`, nur `AF_UNIX`), Token, `/home`, Schreibstellen |
+| `saga-raum` | `saga-raum` | Token, HTTPS zu Saga, Oberfläche; steuert den Rechner über `/run/saga-raum-rechner/steuer.sock` | Mikrofon (bekommt kein Audio, außer beim freigegebenen Rückfall unten) |
+
+Die Sockets legt systemd an (`saga-raum-rechner-audio.socket`: Gruppe `saga-raum-audio`, `0660`;
+`saga-raum-rechner-steuer.socket`: Gruppe `saga-raum`, `0660`). Der Rechner prüft zusätzlich den Absender
+(`SO_PEERCRED`): Steuerung nur vom Benutzer `saga-raum`, Audio nur von Mitgliedern von `saga-raum-audio`. Das Mikrofon
+ist nur offen, solange `saga-raum` verbunden, gekoppelt und nicht gesperrt ist.
+
+**Datenschutz:** Audio und erkannter Text bleiben im Arbeitsspeicher; keine Dateien, kein Mitschnitt. Ins Journal
+kommen nur Zustände, Fehlertypen und die Antwortzeit (`Sprachantwort 3.66 s nach Satzende (Stille …, Erkennung …,
+Saga …, Ausgabe …)`), nie Text.
+
+**Rückfall:** Gibt Saga die Spracherkennung für dieses Display frei (`GET /api/raum/v1/hoeren`, geprüft alle 10 min),
+schickt `saga-raum` die Aufnahme als WAV an `POST /api/raum/v1/hoeren` statt sie lokal zu erkennen. Scheitert das,
+erkennt der Rechner lokal.
+
+**Selbsthören:** Während der eigenen Ausgabe und 0,3 s danach verwirft der Rechner das Mikrofon und setzt das Wake Word
+danach zurück. Echo-Unterdrückung (PipeWire echo-cancel) ist nicht eingerichtet; Reden während der Ausgabe
+unterbricht sie deshalb nicht.
+
+**`MemoryDenyWriteExecute`** fehlt nur in der Unit des Rechners: CTranslate2 (faster-whisper) erzeugt mit oneDNN zur
+Laufzeit Maschinencode und bricht mit `MemoryDenyWriteExecute=yes` ab. `saga-raum` und der Audio-Helfer behalten es.
+
+### Einrichten
+
+```
+dnf install ./saga-raum-<v>.noarch.rpm ./saga-raum-rechner-<v>.x86_64.rpm
+sh raum/tools/modelle-laden.sh /var/lib/saga-raum-modelle     # oder die Dateien aus data/modelle.sha256 anders hinlegen
+chmod -R a+rX /var/lib/saga-raum-modelle                      # root gehoert alles, der Rechner liest nur
+systemctl enable --now saga-raum-rechner-audio.socket saga-raum-rechner-steuer.socket saga-raum-rechner.service
+usermod -aG saga-raum-audio <kiosk-benutzer>
+systemctl --user -M <kiosk-benutzer>@ enable saga-raum-audio.service
+# Gruppe wirkt erst in einer neuen Sitzung des Kiosk-Benutzers (mit Linger: user@<uid>.service neu starten)
+```
+
+Modelle (Standard `/var/lib/saga-raum-modelle`, Prüfsummen in `/usr/share/saga-raum/modelle.sha256`; jede Datei wird
+vor dem Laden geprüft, eine Datei ohne passende Summe wird nicht geladen):
+
+- `whisper/base/` – faster-whisper base (int8, Beam 1, feste Sprache, VAD-Filter)
+- `piper/de_DE-thorsten-medium.onnx` (+ `.onnx.json`) – Stimme Deutsch
+- `wach/hey_jarvis_v0.1.onnx`, `wach/melspectrogram.onnx`, `wach/embedding_model.onnx` – openWakeWord (Testmodell)
+
+Eigene Ergänzungen (z. B. eine Thai-Stimme in `[sprache] stimme_th`) brauchen einen Eintrag in
+`/etc/saga-raum/modelle.sha256`. Ohne Stimme für die eingestellte Sprache antwortet das Display auf Deutsch.
+
+Einstellungen in `[sprache]` von `/etc/saga-raum/raum.toml` (Vorlage `data/raum.toml.example`). Status-Pille: grüner
+Punkt = Mikrofon bereit, pulsierend = hört zu, leerer Ring = Mikrofon aus (Grund im Tooltip: kein Rechner, kein
+Helfer, Modelle laden, nicht aktiv).
+
 ## Bauen
 
 ```
@@ -74,6 +132,14 @@ Das RPM bringt die systemd-Unit (eigener Benutzer `saga-raum`, `ProtectSystem=st
 Schreibstelle `/var/lib/saga-raum`) und hängt von `python3-aiohttp`, `python3-cryptography` und `python3-qrcode` ab.
 Danach: `systemctl enable --now saga-raum`.
 
+```
+sh raum/build-rechner-rpm.sh   # x86_64, braucht zusaetzlich python3.13; laedt die Wheels aus rechner-requirements.txt (SHA-256)
+```
+
+`saga-raum-rechner` bringt die Bibliotheken (numpy, onnxruntime, ctranslate2, faster-whisper, tokenizers, piper-tts)
+unter `/usr/lib64/saga-raum-rechner/`, die Units und den Benutzer. Nicht dabei: `av`, `huggingface_hub` und das Paket
+`openwakeword` (der Rechner nutzt nur dessen Modelle). Gebaut wird in einem Container, nicht auf dem Display.
+
 Die Vergleichssymbole (`saga_raum/ui/siegel/`, Farbe Smaragd) stammen aus dem Saga-Server (`static/siegel/`,
 eigens für Saga gestaltet, AGPL-3.0 wie Saga und diese Apps).
 
@@ -81,9 +147,10 @@ eigens für Saga gestaltet, AGPL-3.0 wie Saga und diese Apps).
 
 ```
 cd raum
-python3 -m pytest tests/test_raum.py               # gegen die Server-Attrappe tests/attrappe.py
+python3 -m pytest tests/                          # gegen die Server-Attrappe tests/attrappe.py (Sprache: numpy)
+RAUM_MODELLE=/var/lib/saga-raum-modelle RAUM_WAKE_WAV=<16-kHz-wav> python3 -m pytest tests/test_sprache.py -k openwakeword
 sh tests/browser/lauf.sh                           # Playwright (Tastatur, Ansichten); SHOTS=<ordner> für Screenshots
 ```
 
 Die Tests brauchen `aiohttp`, `cryptography` und `qrcode` (bzw. `segno`), die Browser-Tests zusätzlich Node mit
-`playwright-core` und Chromium. Sie benutzen nur 127.0.0.1 und die Ports 9021–9026.
+`playwright-core` und Chromium. Sie benutzen nur 127.0.0.1 und die Ports 9021–9028.

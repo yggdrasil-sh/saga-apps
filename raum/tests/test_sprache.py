@@ -1,5 +1,5 @@
 """Tests der Sprachkette (Ticket 2966): Rahmen-Protokoll, Sprach-Rechner mit Attrappen-Modellen, Audio-Helfer mit
-Attrappen fuer arecord/aplay, Sprachkette in saga-raum gegen die Server-Attrappe. Ports nur 9027-9029 auf 127.0.0.1,
+Attrappen fuer arecord/aplay, Sprachkette in saga-raum gegen die Server-Attrappe. Ports nur 9027-9028 auf 127.0.0.1,
 Sockets in einem eigenen Temp-Ordner. Echte Modelle: nur der Abgleich des Wake Words (RAUM_MODELLE=<ordner>)."""
 import asyncio
 import contextlib
@@ -533,7 +533,7 @@ def test_kette_fehler_werden_gesagt(fall):
     async def t():
         async with kette() as (att, d, ra, logs):
             if fall == "ki_aus":
-                att.sprache_antworten.append((503, {"code": "raum_ki_aus", "sagen": "Der Sprachassistent ist nicht eingerichtet."}, {}))
+                att.sprache_antworten.append((503, {"code": "raum_ki_aus", "grund": "kein Schluessel!", "sagen": "Der Sprachassistent ist nicht eingerichtet."}, {}))
                 erwartet = "Der Sprachassistent ist nicht eingerichtet."
             elif fall == "zu_viele":
                 att.sprache_antworten.append((429, {"code": "raum_zu_viele", "error": "Zu viele Anfragen – bitte kurz warten."},
@@ -549,6 +549,10 @@ def test_kette_fehler_werden_gesagt(fall):
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             assert ra.letzte("sagen")[-1]["text"] == erwartet and ra.letzte("sagen")[-1]["danach"] == "ruhe"
             assert d.sprachkette.phase == "antwort"
+            z = [x for x in logs if "Sprachanfrage nicht beantwortet" in x]
+            assert z and "hallo" not in z[-1] and erwartet not in z[-1]
+            if fall == "ki_aus":
+                assert "Offline 503 raum_ki_aus" in z[-1]
             ra.senden({"ev": "gesprochen"})
             await warte_bis(lambda: d.sprachkette.bis > 0)
     run(t())

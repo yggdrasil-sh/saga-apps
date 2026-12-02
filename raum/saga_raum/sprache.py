@@ -298,14 +298,17 @@ class Sprachkette:
             if token is None:
                 raise Gesperrt(0, "nicht_gekoppelt")
             r = await d._client().sprache(token, text, sprache, gid)
-        except (Entkoppelt, Gesperrt, NichtAngemeldet):
+        except (Entkoppelt, Gesperrt, NichtAngemeldet) as ex:
+            self._fehler_melden(ex)
             d.jetzt_abfragen()
             r = {"sagen": TEXTE["gesperrt"]}
         except Offline as ex:
+            self._fehler_melden(ex)
             r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or TEXTE["offline"]}
             if ex.status == 0:
                 d.jetzt_abfragen()
         except SagaFehler as ex:                            # 409 beschaeftigt, 429 Kontingent/zu viele, 400
+            self._fehler_melden(ex)
             r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or ex.daten.get("error") or TEXTE["fehler"]}
             if not isinstance(r["sagen"], str):
                 r["sagen"] = TEXTE["fehler"]
@@ -324,6 +327,15 @@ class Sprachkette:
         if karten:
             d.jetzt_abfragen()
         self.senden({"cmd": "sagen", "text": sagen, "sprache": antwort_sprache, "danach": "zuhoeren" if weiter else "ruhe"})
+
+    def _fehler_melden(self, ex):
+        """Fehler einer Sprachanfrage ins Journal: nur Typ, Status und Code (nie Text oder Antwort)."""
+        def kurz(v):
+            return v if isinstance(v, str) and v.replace("_", "").isalnum() and len(v) <= 40 else ""
+        code = kurz(getattr(ex, "code", "")) or "-"
+        grund = kurz((getattr(ex, "daten", None) or {}).get("grund"))
+        self.log(f"saga-raum: Sprachanfrage nicht beantwortet ({type(ex).__name__} {getattr(ex, 'status', 0)} {code}"
+                 + (f", grund {grund}" if grund else "") + ")")
 
     def _karten(self, roh):
         out = []

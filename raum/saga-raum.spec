@@ -52,7 +52,6 @@ install -d %{buildroot}%{_datadir}/saga-raum
 cp -a saga_raum %{buildroot}%{_datadir}/saga-raum/
 install -Dm755 data/saga-raum %{buildroot}%{_libexecdir}/saga-raum/saga-raum
 install -Dm644 data/saga-raum.service %{buildroot}%{_unitdir}/saga-raum.service
-%{_userunitdir}/saga-raum-audio.service
 install -Dm644 data/saga-raum.sysusers %{buildroot}%{_sysusersdir}/saga-raum.conf
 install -Dm755 data/saga-raum-audio %{buildroot}%{_libexecdir}/saga-raum/saga-raum-audio
 install -Dm644 data/saga-raum-audio.service %{buildroot}%{_userunitdir}/saga-raum-audio.service

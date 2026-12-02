@@ -209,6 +209,38 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await page.click('#eintrag-abbrechen');
     await page.emulateMedia({ colorScheme: 'dark' });
 
+    // --- Sprache (Ticket 2966): Punkt = Mikrofon, hoert zu, Antwort mit Rueckgaengig-Karte, Timer mit Stopp ---
+    ok('Punkt: Mikrofon bereit', await until(async () => (await page.getAttribute('#punkt', 'data-mikro')) === 'bereit'));
+    ok('Mikro-Knopf sichtbar', await page.isVisible('#mikro-knopf'));
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    ok('Overlay: hoert zu', await until(async () => (await page.isVisible('#sprache')) && (await page.textContent('#sprache-titel')).includes('höre zu')));
+    ok('Punkt: hoert', (await page.getAttribute('#punkt', 'data-mikro')) === 'hoert');
+    await ctl('/rechner_ev', { ev: 'pegel', p: 0.6 });
+    await shot('raum-hoert-zu.png');
+    await ctl('/sprache_antwort', { sagen: 'Tee steht auf der Liste.', eintrag: true, eintrag_text: 'Tee',
+      client_actions: [{ art: 'timer', name: 'Nudeln', sekunden: 300 }], weiter_zuhoeren: false });
+    await ctl('/rechner_ev', { ev: 'text', text: 'setz Tee auf die Liste', t_satzende: 0 });
+    ok('Antwort sichtbar', await until(async () => (await page.textContent('#sprache-sagen')).includes('Tee steht')));
+    ok('Erkannter Text in Anfuehrungszeichen', (await page.textContent('#sprache-erkannt')).includes('„setz Tee auf die Liste“'));
+    ok('Karte mit Rueckgaengig', await page.isVisible('#sprache-karten .sprache-karte button'));
+    ok('Timer aus client_action', await until(async () => (await page.locator('#v-ruhe .timer').count()) === 1));
+    await shot('raum-sprache-antwort.png');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await shot('raum-sprache-antwort-hell.png');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    ok('Eintrag in der Liste', await until(async () => (await page.textContent('#listen')).includes('Tee')));
+    await page.click('#sprache-karten .sprache-karte button');
+    ok('Rueckgaengig gemacht', await until(async () => (await page.textContent('#sprache-karten')).includes('Rückgängig gemacht')));
+    ok('Eintrag wieder weg', await until(async () => !(await page.textContent('#listen')).includes('Tee')));
+    await page.click('#sprache-zu');
+    ok('Overlay geschlossen', await until(() => page.isHidden('#sprache')));
+    await page.locator('#v-ruhe .timer .timer-stopp').click();
+    ok('Timer gestoppt', await until(async () => (await page.locator('#v-ruhe .timer').count()) === 0));
+    await ctl('/rechner_weg', {});
+    ok('Punkt: Mikrofon aus ohne Rechner', await until(async () => (await page.getAttribute('#punkt', 'data-mikro')) === 'aus', 8000));
+    ok('Mikro-Knopf weg', await page.isHidden('#mikro-knopf'));
+    ok('Punkt beschriftet', ((await page.getAttribute('#punkt', 'aria-label')) || '').startsWith('Mikrofon aus'));
+
     // --- Gesperrt / Offline ---
     await ctl('/erzwingen', { endung: '/zustand', status: 403, body: { code: 'raum_gesperrt' }, dauer: true });
     await warteAnsicht('gesperrt', 15000);
