@@ -59,6 +59,7 @@ class Attrappe:
         self.port = port
         self.poll_s, self.ttl = poll_s, ttl
         self.adresse = f"https://127.0.0.1:{port}"
+        self.link_vorlage = None          # z. B. "https://fremd.example/raum/koppeln?c={code}" (falsches BASE_URL)
         self.koppl = {}          # pid -> dict
         self.geraete = {}        # token -> dict(id, hallo, name, raum, besitzer)
         self.aufrufe = []        # (methode, pfad, auth, body, zeit)
@@ -176,7 +177,8 @@ class Attrappe:
         self.koppl[pid] = {"pid": pid, "pub": pub, "geheim": geheim, "challenge": ch, "code": code, "eingeloest": None,
                            "abgeholt": None, "token": None, "app_version": b.get("app_version"), "expires": time.time() + self.ttl}
         return web.json_response({"pid": pid, "code": code, "code_anzeige": code[:3] + "-" + code[3:],
-                                  "link": f"{self.adresse}/raum/koppeln?c={code}", "abhol_geheimnis": geheim, "challenge": ch,
+                                  "link": (self.link_vorlage.format(code=code) if self.link_vorlage
+                                           else f"{self.adresse}/raum/koppeln?c={code}"), "abhol_geheimnis": geheim, "challenge": ch,
                                   "expires_in": self.ttl, "expires_at": time.time() + self.ttl, "poll_s": self.poll_s,
                                   # Koeder: start liefert keine Symbole - ein Client, der diese uebernaehme, faellt auf
                                   "symbole": ["yggdrasil", "rabe", "horn", "rune"]})

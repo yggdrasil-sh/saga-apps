@@ -23,6 +23,7 @@ import re
 import secrets
 import subprocess
 import time
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -282,11 +283,14 @@ class Dienst:
 
     # --- Kopplung ------------------------------------------------------------------------------------------------
     def _link(self, r, code):
+        """QR-Link: immer zur konfigurierten Saga-Adresse. Den Link des Servers (BASE_URL) uebernimmt das Display nicht,
+        es prueft ihn nur und meldet eine Abweichung im Log (ohne Link und Code) - ein falsch eingestelltes oder
+        untergeschobenes BASE_URL kann so keinen fremden Host in den QR-Code bringen."""
         eigen = f"{self.adresse}/raum/koppeln?c={code}"
         link = r.get("link")
-        if isinstance(link, str) and link.startswith("https://") and link.endswith(f"/raum/koppeln?c={code}") \
-                and "@" not in link.split("/")[2] and len(link) <= 400 and not any(c.isspace() for c in link):
-            return link
+        if link is not None and not _link_passt(link, self.adresse, code):
+            self.log("saga-raum: Kopplungs-Link des Servers passt nicht zur konfigurierten Saga-Adresse "
+                     "- QR-Code nutzt die konfigurierte Adresse (BASE_URL des Servers pruefen)")
         return eigen
 
     def _kopplung_setzen(self, **kw):
@@ -658,3 +662,15 @@ class Dienst:
             return 502, {"fehler": "Verbindung mit dem WLAN fehlgeschlagen."}
         return 200, {"ok": True}
 
+
+def _link_passt(link, adresse, code):
+    """True, wenn link == <adresse>/raum/koppeln?c=<code> (Host ohne Gross-/Kleinschreibung, Port 443 implizit)."""
+    if not isinstance(link, str) or len(link) > 400 or any(c.isspace() for c in link):
+        return False
+    try:
+        u = urlsplit(link)
+        if u.scheme.lower() != "https" or u.fragment or u.query != f"c={code}" or not u.path.endswith("/raum/koppeln"):
+            return False
+        return adresse_pruefen(f"https://{u.netloc}{u.path[:-len('/raum/koppeln')]}") == adresse
+    except (ValueError, KonfigFehler):
+        return False

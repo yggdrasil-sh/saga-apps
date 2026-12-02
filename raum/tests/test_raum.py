@@ -118,6 +118,47 @@ def test_symbole_aus_eigenem_schluessel_nicht_vom_server():
     run(t())
 
 
+def test_qr_link_nur_zur_konfigurierten_adresse():
+    """Entscheidung 02.12.: Der QR-Link zeigt immer auf die konfigurierte Saga-Adresse, nie auf einen fremden Host aus
+    dem Server-Link (BASE_URL). Abweichung -> Hinweis im Log ohne Link und Code."""
+    from saga_raum.dienst import _link_passt
+    a = "https://saga.example:8443/sub"
+    assert _link_passt("https://saga.example:8443/sub/raum/koppeln?c=K7Q4MX", a, "K7Q4MX")
+    assert _link_passt("HTTPS://SAGA.example:8443/sub/raum/koppeln?c=K7Q4MX", a, "K7Q4MX")
+    assert _link_passt("https://saga.example/raum/koppeln?c=K7Q4MX", "https://saga.example", "K7Q4MX")
+    assert _link_passt("https://saga.example:443/raum/koppeln?c=K7Q4MX", "https://saga.example", "K7Q4MX")
+    for falsch in ("https://boese.example:8443/sub/raum/koppeln?c=K7Q4MX",          # fremder Host
+                   "https://saga.example:8443.boese.example/sub/raum/koppeln?c=K7Q4MX",
+                   "https://saga.example:9443/sub/raum/koppeln?c=K7Q4MX",            # anderer Port
+                   "https://saga.example:8443/raum/koppeln?c=K7Q4MX",                # anderer Pfad
+                   "https://saga.example:8443/sub/x/raum/koppeln?c=K7Q4MX",
+                   "http://saga.example:8443/sub/raum/koppeln?c=K7Q4MX",             # kein https
+                   "https://nutzer@saga.example:8443/sub/raum/koppeln?c=K7Q4MX",
+                   "https://saga.example:8443/sub/raum/koppeln?c=AAAAAA",            # anderer Code
+                   "https://saga.example:8443/sub/raum/koppeln?c=K7Q4MX&x=1",
+                   "https://saga.example:8443/sub/raum/koppeln?c=K7Q4MX#boese.example",
+                   "https://saga.example:8443/sub/raum/koppeln?c=K7Q4MX ", "https://[::1/raum/koppeln?c=K7Q4MX",
+                   "", 42, ["x"]):
+        assert not _link_passt(falsch, a, "K7Q4MX"), falsch
+
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            att.link_vorlage = "https://boese.example/raum/koppeln?c={code}"
+            d.starten()
+            await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet")
+            code = att.letzte_kopplung()["code"]
+            assert d.kopplung["link"] == f"{att.adresse}/raum/koppeln?c={code}"
+            assert "boese" not in d.qr_svg
+            hinweis = [z for z in logs if "Kopplungs-Link" in z]
+            assert hinweis and all(code not in z and "boese" not in z for z in hinweis)
+        async with umgebung() as (att, d, sp, tmp, logs):             # passender Link: kein Hinweis
+            d.starten()
+            await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet")
+            assert d.kopplung["link"] == f"{att.adresse}/raum/koppeln?c={att.letzte_kopplung()['code']}"
+            assert not [z for z in logs if "Kopplungs-Link" in z]
+    run(t())
+
+
 # --- Kopplung ------------------------------------------------------------------------------------------------------
 def test_kopplung_start_wartet_gekoppelt_hallo():
     async def t():

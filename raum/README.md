@@ -58,8 +58,8 @@ Webseiten und DNS-Rebinding). CORS gibt es nicht.
 
 Host- und Origin-Prüfung schützen vor Webseiten im Browser. Lokale Prozesse und Benutzer auf dem Gerät können die
 Schnittstelle trotzdem ansprechen und Aktionen auslösen (Liste abhaken, trennen). Das Kiosk-Gerät sollte daher ohne
-weitere Benutzerkonten betrieben werden. Der QR-Link kommt aus der Server-Einstellung `BASE_URL` und wird nur angezeigt,
-nicht aufgerufen.
+weitere Benutzerkonten betrieben werden. Der QR-Link zeigt immer auf die konfigurierte Saga-Adresse;
+den Link des Servers (`BASE_URL`) übernimmt das Display nicht, eine Abweichung steht nur als Hinweis im Log.
 
 ## Bauen
 

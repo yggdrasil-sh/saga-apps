@@ -12,7 +12,8 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   mit gehärteter systemd-Unit unter eigenem Benutzer). Koppelt das Display per QR-Code, Code und vier Vergleichssymbolen,
   die das Display selbst aus seinem Schlüssel berechnet (Spezifikation v1 des Servers); übernimmt nach einer verlorenen
   Antwort das neu gelieferte Token und meldet sich danach sofort mit `hallo`. Schlüssel und `sgr_`-Token liegen nur im
-  Dienst (`systemd-creds --user`, sonst Datei mit 0600). HTTPS nur zur eingestellten Saga-Adresse, ohne Weiterleitungen.
+  Dienst (`systemd-creds --user`, sonst Datei mit 0600). HTTPS nur zur eingestellten Saga-Adresse, ohne Weiterleitungen;
+  auch der QR-Link zeigt immer dorthin (ein abweichender Link des Servers wird nur im Log gemeldet).
   Nur `raum_entkoppelt` löscht das Token; gesperrt, fehlende Anmeldung und unbekannte 401 behalten es und prüfen mit
   wachsendem Abstand neu. Oberfläche unter `http://127.0.0.1:<port>` (Host- und Origin-Prüfung, kein CORS, der Browser
   hält kein Token): Einrichten, Koppeln, „Gekoppelt mit …“ mit „Das bin ich nicht – trennen“, Ruhezustand (Uhr in der
