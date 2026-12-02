@@ -74,6 +74,9 @@ def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 63 else None
 
 
+THEMES = ("hell", "dunkel", "saga", "sayuri", "pergament")
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -102,7 +105,9 @@ def zustand_bereinigen(z):
     return {"zeitzone": tz, "heute": _s(z.get("heute"), 10), "zeit": zeit if isinstance(zeit, (int, float)) else None,
             "termine": termine, "termine_mehr": z.get("termine_mehr") is True, "listen": listen, "aktionen": aktionen,
             # 3018: wirksame Sprache und Name des Assistenten (aeltere Server: fehlen -> "" bzw. raum.toml)
-            "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30]}
+            "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30],
+            # 3027: Theme des Displays (aeltere Server: fehlt -> "" = Hell wie bisher)
+            "theme": z.get("theme") if z.get("theme") in THEMES else ""}
 
 
 async def _thread_ganz(fn, *args):

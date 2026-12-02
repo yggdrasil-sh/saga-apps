@@ -3,7 +3,8 @@ Version:        %{raum_version}
 Release:        %{raum_release}%{?dist}
 Summary:        Saga room display service (pairing, idle screen, local web UI)
 Summary(de):    Saga-Raumdisplay: Dienst für Kopplung, Ruhezustand und lokale Oberfläche
-License:        AGPL-3.0-only
+# Schriften der Themes (ui/schriften, Lizenztexte daneben): OFL-1.1
+License:        AGPL-3.0-only AND OFL-1.1
 URL:            https://github.com/yggdrasil-sh/saga-apps
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
@@ -73,6 +74,10 @@ python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-r
 test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/siegel/*.svg | wc -l)" -eq 36
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/index.html
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/tastatur/de.json
+# Themes (Bugs-DB 3027): Schriften liegen lokal im Paket (OFL), das Display laedt nichts aus dem Netz
+test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/*.woff2 | wc -l)" -eq 5
+test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/OFL-*.txt | wc -l)" -eq 5
+if grep -q "fonts.googleapis\|fonts.gstatic" %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/*.css %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/*.html; then exit 1; fi
 test "$(grep -c '^[0-9a-f]\{64\}  ' %{buildroot}%{_datadir}/saga-raum/modelle.sha256)" -eq 9
 # Symbol-Testvektor der Spezifikation v1 (braucht nur hashlib)
 PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import siegel; assert siegel.symbole(bytes.fromhex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'K7Q4MX') == ['terminal', 'krone', 'welle', 'schild']"

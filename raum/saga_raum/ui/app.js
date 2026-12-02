@@ -402,6 +402,35 @@
     zeigen("m-wlan", !!S.einrichtung.wlan);
   }
 
+  // Theme (3027): aus /zustand "theme"; "hell"/fehlend = style.css unveraendert. Nur Ruhezustand, offline, gesperrt
+  // und Zuhoeren - Einrichtung und Kopplung bleiben im Standard. Ohne neuen Zustand (offline) bleibt das letzte Theme.
+  const THEMES = ["dunkel", "saga", "sayuri", "pergament"];
+  const THEMA_ANSICHTEN = ["ruhe", "offline", "gesperrt"];
+  let thema = "";
+  let pgSchluessel = null;
+  function pergamentAufbauen() {
+    // Pergament baut sich nur beim Aufwachen und bei Aenderungen auf: Klasse neu setzen startet die Animation einmal
+    const h = document.documentElement;
+    h.classList.remove("pg-bau");
+    void h.offsetWidth;
+    h.classList.add("pg-bau");
+    clearTimeout(pergamentAufbauen.t);
+    pergamentAufbauen.t = setTimeout(() => h.classList.remove("pg-bau"), 3600);
+  }
+  function themaSetzen(s, a) {
+    if (s.zustand && typeof s.zustand.theme === "string") thema = THEMES.includes(s.zustand.theme) ? s.zustand.theme : "";
+    const t = THEMA_ANSICHTEN.includes(a) ? thema : "";
+    const h = document.documentElement;
+    const vorher = h.dataset.theme || "";
+    if (t) h.dataset.theme = t; else delete h.dataset.theme;
+    if (t !== "pergament") { h.classList.remove("pg-bau"); pgSchluessel = null; return; }
+    const z = s.zustand || {};
+    const offen = !!(s.sprache && s.sprache.phase && s.sprache.phase !== "ruhe");
+    const schluessel = JSON.stringify([a, offen, z.termine, z.listen]);
+    if (vorher !== t || schluessel !== pgSchluessel) pergamentAufbauen();
+    pgSchluessel = schluessel;
+  }
+
   function zeichnen(s) {
     const vorher = S && S.ansicht;
     S = s;
@@ -423,6 +452,7 @@
       setText("sperre-text", s.sperre.text || "");
     }
     if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); szenenZeichnen(s.zustand); }
+    themaSetzen(s, a);
     spracheZeichnen(s);
     if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
     zeichnen.hinweis = s.hinweis;

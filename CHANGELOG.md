@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Themes Saga, Sayuri, Pergament und Dunkel (3027):** Ruhezustand und Zuhören übernehmen das Theme, das in Saga
+  unter Einstellungen › Verbindungen › Raumdisplays gewählt ist (Feld `theme` in `/zustand`). Ohne Angabe oder mit „Hell“ bleibt
+  die Oberfläche exakt wie bisher; Einrichtung und Kopplung bleiben immer im Standard. Schriften (Fraunces, Noto Sans Runic,
+  Cormorant Garamond, IM Fell English, Caveat; OFL, auf Latein bzw. Runen gekürzt) liegen im RPM, das Display lädt nichts aus dem
+  Netz. Nur CSS/SVG-Animationen, `prefers-reduced-motion` schaltet sie ab; Pergament baut sich nur beim Aufwachen und bei
+  geänderten Terminen/Listen einmal auf.
 - **Raumdisplay: Nacharbeiten Sprachkette (3019):** „Schließen“ während der Erkennung verwirft den danach eintreffenden Text
   und die Aufnahme (nichts geht mehr an Saga). Kein Upload an Saga, wenn die Spracherkennung über Saga lokal gerade aus ist
   (der Rechner erkennt selbst). `max_s` in `raum.toml` ist auf 1 bis 30 s begrenzt (sonst wird die Rückfall-Aufnahme zu groß und

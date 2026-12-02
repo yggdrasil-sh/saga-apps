@@ -914,6 +914,16 @@ def test_zustand_bereinigen_sprache_und_name():
     assert z["sprache"] == "" and z["assistent"] == ""
 
 
+def test_zustand_bereinigen_theme():
+    # 3027: nur bekannte Themes; aeltere Server ohne Feld und Unsinn -> "" (Hell wie bisher)
+    from saga_raum.dienst import zustand_bereinigen
+    for t in ("hell", "dunkel", "saga", "sayuri", "pergament"):
+        assert zustand_bereinigen({"theme": t})["theme"] == t
+    for t in (None, "", "Saga", "neon", ["saga"], 5, "saga<script>"):
+        assert zustand_bereinigen({"theme": t})["theme"] == ""
+    assert zustand_bereinigen({})["theme"] == ""
+
+
 def test_konfig_sprache(tmp_path):
     p = tmp_path / "raum.toml"
     p.write_text('[sprache]\nan = false\nsprache = "th"\nsteuer = "/run/x.sock"\nstille_s = 1.2\n')
