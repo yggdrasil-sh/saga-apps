@@ -304,14 +304,22 @@ class Dienst:
 
     async def _token_speichern(self, t):
         """Nur das Schreiben laeuft im Thread (und wird bei Abbruch abgewartet); der Zwischenspeicher wird in der
-        Ereignisschleife gesetzt. Bis dahin (und nach einem Fehler oder Abbruch) gilt er als ungelesen."""
-        self._tok = None
-        await _thread_ganz(self.speicher.schreiben, geheim.TOKEN, t)
+        Ereignisschleife gesetzt. Waehrend des Schreibens bleibt der alte Stand (sonst liest ein paralleles _token() die
+        Datei mitten im Wechsel und setzt danach einen veralteten Wert); nach einem Fehler oder Abbruch gilt er als
+        ungelesen."""
+        try:
+            await _thread_ganz(self.speicher.schreiben, geheim.TOKEN, t)
+        except BaseException:
+            self._tok = None
+            raise
         self._tok = t
 
     async def _token_weg(self):
-        self._tok = None
-        await _thread_ganz(self.speicher.loeschen, geheim.TOKEN)
+        try:
+            await _thread_ganz(self.speicher.loeschen, geheim.TOKEN)
+        except BaseException:
+            self._tok = None
+            raise
         self._tok = ""
 
     def _schluessel(self):

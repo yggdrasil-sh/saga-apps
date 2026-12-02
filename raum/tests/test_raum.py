@@ -1030,3 +1030,61 @@ def test_einstellungen_pruefen_gespeicherte_adresse_beim_laden():
             assert Einstellungen(tmp).get("saga_adresse") == soll, roh
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_paralleles_token_lesen_waehrend_loeschen_und_speichern():
+    """Pruefung 3001: Waehrend _token_weg/_token_speichern im Thread laufen, darf ein paralleles _token() (Sprachkette,
+    Aktion der Oberflaeche) nicht die Datei mitten im Wechsel lesen und danach einen veralteten Stand setzen - sonst
+    stuende ein eben geloeschtes Token wieder im Arbeitsspeicher."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            tok = vorkoppeln(att, sp)
+            assert await asyncio.to_thread(d._token) == tok
+            echt_lesen, echt_loeschen, echt_schreiben = sp.lesen, sp.loeschen, sp.schreiben
+
+            def lesen(name):                                      # wie systemd-creds: Datei gelesen, Entschluesseln dauert
+                r = echt_lesen(name)
+                time.sleep(0.4)
+                return r
+
+            def loeschen(name):
+                time.sleep(0.2)
+                echt_loeschen(name)
+            sp.lesen, sp.loeschen = lesen, loeschen
+            weg = asyncio.ensure_future(d._token_weg())
+            await asyncio.sleep(0.05)
+            leser = asyncio.ensure_future(asyncio.to_thread(d._token))
+            await weg
+            await leser
+            assert not sp.vorhanden(geheim.TOKEN)
+            assert d._tok == "" and await asyncio.to_thread(d._token) is None
+
+            def schreiben(name, daten):
+                time.sleep(0.2)
+                echt_schreiben(name, daten)
+            sp.schreiben = schreiben
+            neu = "sgr_" + "N" * 43
+            speichern = asyncio.ensure_future(d._token_speichern(neu))
+            await asyncio.sleep(0.05)
+            leser = asyncio.ensure_future(asyncio.to_thread(d._token))
+            await speichern
+            assert await leser is None                            # vor dem Ende des Schreibens: noch kein Token
+            assert d._tok == neu and await asyncio.to_thread(d._token) == neu
+    run(t())
+
+
+def test_einstellungen_gueltige_adressen_bleiben_beim_laden():
+    """Pruefung 3001: Was der Assistent gespeichert hat, uebersteht das erneute Pruefen beim Laden unveraendert."""
+    tmp = tempfile.mkdtemp(prefix="raum-einst-")
+    try:
+        pfad = os.path.join(tmp, "einstellungen.json")
+        for a in ("https://saga.example", "https://saga.example:8443", "https://saga.example/unter/pfad",
+                  "https://192.0.2.10", "https://192.0.2.10:8443", "https://[2001:db8::1]:8443", "https://bücher.example",
+                  "https://xn--bcher-kva.example"):
+            assert adresse_pruefen(a) == a, a
+            with open(pfad, "w", encoding="utf-8") as f:
+                json.dump({"saga_adresse": a, "anderes": 1}, f, ensure_ascii=False)
+            e = Einstellungen(tmp)
+            assert e.get("saga_adresse") == a and e.get("anderes") == 1, a
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
