@@ -1,11 +1,11 @@
 /* Raumdisplay-Themes (Bugs-DB 3027): Saga, Sayuri, Pergament und erzwungenes Dunkel fuer Ruhezustand und Zuhoeren.
    Aktiv nur mit html[data-theme] (app.js setzt es aus /zustand "theme", nur in Ruhe/Offline/Gesperrt und beim Zuhoeren).
-   Ohne Attribut ("hell", Standard und aeltere Server) gilt style.css unveraendert. Schriften liegen lokal (OFL, schriften/),
+   Ohne Attribut ("hell", Standard und aeltere Server) gilt style.css unveraendert. Schriften liegen lokal (OFL, schriften/; IM Fell English unveraendert als TTF wegen Reserved Font Name),
    kein Abruf aus dem Netz. Nur CSS/SVG-Animationen; prefers-reduced-motion schaltet alle ab. */
 @font-face { font-family: "Fraunces"; src: url("/schriften/fraunces.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Noto Sans Runic"; src: url("/schriften/noto-sans-runic.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: "Cormorant Garamond"; src: url("/schriften/cormorant-garamond.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
-@font-face { font-family: "IM Fell English"; src: url("/schriften/im-fell-english.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "IM Fell English"; src: url("/schriften/IMFeENrm28P.ttf") format("truetype"); font-display: swap; }
 @font-face { font-family: "Caveat"; src: url("/schriften/caveat.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 
 /* Schmuck ist standardmaessig unsichtbar und nimmt keinen Platz ein */

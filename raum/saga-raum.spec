@@ -75,7 +75,9 @@ test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/siegel/*.svg | wc -l)"
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/index.html
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/tastatur/de.json
 # Themes (Bugs-DB 3027): Schriften liegen lokal im Paket (OFL), das Display laedt nichts aus dem Netz
-test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/*.woff2 | wc -l)" -eq 5
+test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/*.woff2 | wc -l)" -eq 4
+# IM Fell English unveraendert (Reserved Font Name im name-Table, ein Subset duerfte den Namen nicht tragen)
+test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/IMFeENrm28P.ttf
 test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/schriften/OFL-*.txt | wc -l)" -eq 5
 if grep -q "fonts.googleapis\|fonts.gstatic" %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/*.css %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/*.html; then exit 1; fi
 test "$(grep -c '^[0-9a-f]\{64\}  ' %{buildroot}%{_datadir}/saga-raum/modelle.sha256)" -eq 9

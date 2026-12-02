@@ -1,0 +1,6 @@
+Schriften der Raumdisplay-Themes (Bugs-DB 3027), alle SIL Open Font License 1.1 (Lizenztexte OFL-*.txt).
+Quelle: github.com/google/fonts (ofl/...).
+
+fraunces, cormorant-garamond, caveat, noto-sans-runic: mit pyftsubset auf Latein bzw. Runen gekuerzt, als woff2.
+IMFeENrm28P.ttf (IM Fell English): unveraendert. Ihr name-Table nennt "With Reserved Font Name IM FELL English
+Roman"; ein Subset duerfte diesen Namen nicht tragen.
