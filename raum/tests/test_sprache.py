@@ -1309,6 +1309,8 @@ def test_kette_hoeren_feld_fehlt_alter_server():
     """3046: ohne Feld bleibt GET /hoeren (Uhr), /zustand allein schaltet nichts."""
     async def t():
         async with kette() as (att, d, ra, logs):
+            # Pruefer 3046: die Uhr (Start: sofort faellig) darf vor dem Umschalten nicht schon "an" gesehen haben
+            d.sprachkette._hoeren_naechste = time.monotonic() + 3600
             att.hoeren_status.update(an=True, formate=["ogg", "wav"])
             d.jetzt_abfragen()
             await asyncio.sleep(0.4)
@@ -1324,10 +1326,11 @@ def test_kette_hoeren_zustand_frei_gegenprobe_nicht_uhr_fragt_weiter():
     async def t():
         async with kette() as (att, d, ra, logs):
             d.sprachkette._hoeren_naechste = time.monotonic() + 3600
+            n0 = att.hoeren_status_n
             att.hoeren_status.update(an=True, verfuegbar=False, formate=[])
             att.zustand_extra = {"hoeren": True}
             d.jetzt_abfragen()
-            await warte_bis(lambda: att.hoeren_status_n >= 1, was="Gegenprobe")
+            await warte_bis(lambda: d.sprachkette._hoeren_gesehen is True and att.hoeren_status_n > n0, was="Gegenprobe")
             await asyncio.sleep(0.3)
             assert ra.letzte("einstellen")[-1]["rueckfall"] is False and d.sprachkette._hoeren_gesehen is True
             att.hoeren_status.update(verfuegbar=True, formate=["ogg", "wav"])   # Admin behebt es
