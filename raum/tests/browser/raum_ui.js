@@ -401,6 +401,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Rechner bekommt Sprache th', await until(async () => (await ctl('/rechner_cmds')).some((c) => c.cmd === 'einstellen' && c.sprache === 'th')));
     const THAI = 'ตอนนี้เวลาเที่ยงตรง พรุ่งนี้มีนัดหมอฟันตอนสิบโมงเช้าค่ะ';
     await ctl('/sprache_antwort', { sagen: THAI, sprache: 'th', weiter_zuhoeren: false });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });        // wie im echten Ablauf: erst Wake Word, dann Text (11b)
     await ctl('/rechner_ev', { ev: 'text', text: 'กี่โมงแล้ว', t_satzende: 0 });
     ok('Thai-Antwort als Text sichtbar', await until(async () => (await page.textContent('#sprache-sagen')) === THAI));
     ok('Antwort mit lang=th', (await page.getAttribute('#sprache-sagen', 'lang')) === 'th');

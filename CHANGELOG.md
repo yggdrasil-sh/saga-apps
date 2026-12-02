@@ -8,6 +8,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Nacharbeiten Sprachkette (3019):** „Schließen“ während der Erkennung verwirft den danach eintreffenden Text
+  und die Aufnahme (nichts geht mehr an Saga). Kein Upload an Saga, wenn die Spracherkennung über Saga lokal gerade aus ist
+  (der Rechner erkennt selbst). `max_s` in `raum.toml` ist auf 1 bis 30 s begrenzt (sonst wird die Rückfall-Aufnahme zu groß und
+  der Rechner stürzt ab), mit Meldung im Log. Die Unit des Sprach-Rechners sperrt `/run/dbus` (braucht er nicht) und filtert
+  die onnxruntime-Warnungen (cpuinfo, Telemetrie) aus dem Journal; Fehler bleiben sichtbar.
 - **Raumdisplay: Nacharbeiten Client (3001):** Wird ein Task während des Speicherns oder Löschens des Tokens abgebrochen (z. B.
   lokales Trennen), wartet er auf den Thread und das Token wird nicht danach doch noch gesetzt. Beim Löschen läuft nur das Entfernen
   im Thread. Ein nicht lesbares Token führt in Aktionen, Einrichtung und „Adresse ändern“ zu einer 503-Meldung statt einem 500.

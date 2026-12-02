@@ -87,6 +87,7 @@ class WachWort:
         so = ort.SessionOptions()
         so.inter_op_num_threads = 1
         so.intra_op_num_threads = 1
+        so.log_severity_level = 3                                    # nur Fehler (Warnungen waren Laerm im Journal)
         cpu = ["CPUExecutionProvider"]
         self._mel = ort.InferenceSession(mel_pfad, sess_options=so, providers=cpu)
         self._emb = ort.InferenceSession(emb_pfad, sess_options=so, providers=cpu)

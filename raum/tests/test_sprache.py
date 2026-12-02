@@ -574,6 +574,12 @@ async def warte_bis(fn, timeout=10.0, was="Bedingung"):
     raise AssertionError(f"{was} nicht erreicht")
 
 
+async def hoert(ra, d):
+    """Wie im echten Ablauf: vor Text und Aufnahme meldet der Rechner Wake Word oder Zuhoeren (phase "hoert")."""
+    ra.senden({"ev": "wach"})
+    await warte_bis(lambda: d.sprachkette.phase == "hoert", was="phase hoert")
+
+
 @contextlib.asynccontextmanager
 async def kette(ui=False, rechner_da=True):
     att = await Attrappe(P_ATT).starten()
@@ -669,6 +675,7 @@ def test_kette_fehler_werden_gesagt(fall):
             else:
                 await att.stoppen()
                 erwartet = "Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal."
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "hallo", "t_satzende": time.monotonic()})
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             assert ra.letzte("sagen")[-1]["text"] == erwartet and ra.letzte("sagen")[-1]["danach"] == "ruhe"
@@ -690,6 +697,7 @@ def test_kette_502_behaelt_karten_und_timer():
                 "error": "Das hat gerade nicht geklappt.", "code": "raum_ki_fehler", "grund": "dienst", "sprache": "de",
                 "karten": [a.karte_eintrag("Tee")], "client_actions": [{"art": "timer", "name": "Ei", "sekunden": 60}],
                 "weiter_zuhoeren": False, "gespraech": None, "sagen": "Das hat gerade nicht geklappt."}, {}))
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "Tee auf die Liste und Timer eine Minute", "t_satzende": time.monotonic()})
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             assert ra.letzte("sagen")[-1]["text"] == "Das hat gerade nicht geklappt."
@@ -720,6 +728,8 @@ def test_kette_leer_und_stt_fehler():
             ra.senden({"ev": "wach"})
             ra.senden({"ev": "leer"})
             await warte_bis(lambda: d.sprachkette.phase == "ruhe")
+            ra.senden({"ev": "wach"})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
             ra.senden({"ev": "text", "text": "", "fehler": "stt"})
             await warte_bis(lambda: ra.letzte("sagen"))
             assert ra.letzte("sagen")[-1]["text"] == "Ich kann gerade keine Sprache erkennen."
@@ -735,6 +745,7 @@ def test_kette_rueckfall_ueber_saga():
             d.sprachkette._hoeren_naechste = 0
             await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an")
             wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            await hoert(ra, d)
             ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic(), "dauer": 1.0}, wav)
             await warte_bis(lambda: att.sprache_anfragen, was="sprache")
             assert att.hoeren_bodies[-1] == ("audio/wav", len(wav), "de")
@@ -742,6 +753,7 @@ def test_kette_rueckfall_ueber_saga():
             assert ra.letzte("verwerfen")
             # Saga verweigert (Schalter inzwischen aus) -> lokal erkennen, Rueckfall aus
             att.hoeren_status["an"] = False
+            await hoert(ra, d)
             ra.senden({"ev": "aufnahme", "sprache": "de"}, wav)
             await warte_bis(lambda: ra.letzte("stt_lokal"), was="stt_lokal")
             await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is False)
@@ -772,6 +784,7 @@ def test_kette_timer_laeuft_ab():
     async def t():
         async with kette() as (att, d, ra, logs):
             att.sprache_antworten.append({"sagen": "Timer läuft.", "client_actions": [{"art": "timer", "name": "Ei", "sekunden": 1}]})
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "timer eine sekunde"})
             await warte_bis(lambda: d.timer)
             await warte_bis(lambda: [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"], timeout=5, was="Wecker")
@@ -800,6 +813,7 @@ def test_kette_ohne_stimme_deutsche_ansage_und_text():
             d.jetzt_abfragen()
             await warte_bis(lambda: ra.letzte("einstellen")[-1]["sprache"] == "th", was="th")
             att.sprache_antworten.append({"sagen": "ตอนนี้เที่ยงตรงค่ะ", "sprache": "th"})
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "กี่โมงแล้ว"})
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             assert att.sprache_anfragen[-1]["sprache"] == "th"                  # nicht mehr "de" ohne Stimme
@@ -813,6 +827,7 @@ def test_kette_ohne_stimme_deutsche_ansage_und_text():
             assert d.sprachkette.bis - time.time() > 25                          # Zeit zum Lesen
             # eigener Fehlertext (gesperrt) ist Deutsch und wird gesprochen
             att.erzwingen("/sprache", 401, {"code": "raum_gesperrt"})
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "hallo"})
             await warte_bis(lambda: len(ra.letzte("sagen")) == 2, was="sagen 2")
             assert ra.letzte("sagen")[-1]["text"] == "Dieses Display ist gerade gesperrt."
@@ -823,6 +838,7 @@ def test_kette_ohne_stimme_deutsche_ansage_und_text():
                        "stimmen": ["de", "th"], "zustand": "lauschen"})
             await warte_bis(lambda: "th" in (d.sprachkette.rechner or {}).get("stimmen", []))
             att.sprache_antworten.append({"sagen": "สวัสดีค่ะ", "sprache": "th"})
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "สวัสดี"})
             await warte_bis(lambda: len(ra.letzte("sagen")) == 3, was="sagen 3")
             assert ra.letzte("sagen")[-1] == {"cmd": "sagen", "text": "สวัสดีค่ะ", "sprache": "th", "danach": "ruhe"}
@@ -848,6 +864,7 @@ def test_kette_sprache_vom_server():
             d.jetzt_abfragen()
             await asyncio.sleep(0.4)
             assert len(ra.letzte("einstellen")) == n                                             # gleich -> nichts senden
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "wie spät ist es"})
             await warte_bis(lambda: att.sprache_anfragen, was="sprache")
             assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th"}
@@ -881,6 +898,7 @@ def test_kette_sprachwechsel_waehrend_anfrage_beendet_gespraech():
                 kette_.server_sprache("de")          # ... und per /zustand gemeldet, waehrend die Anfrage laeuft
                 return {"sagen": "ตอนนี้เที่ยงตรง", "sprache": "th", "gespraech": "gs_alt_th"}
             att.sprache_antworten.append(antwort)
+            await hoert(ra, d)
             ra.senden({"ev": "text", "text": "กี่โมงแล้ว"})
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             assert kette_.sprache == "de" and kette_.gespraech is None
@@ -904,3 +922,59 @@ def test_konfig_sprache(tmp_path):
     p.write_text('[sprache]\nsprache = "fr"\n')
     with pytest.raises(KonfigFehler):
         laden(str(p))
+
+
+# --- Nacharbeiten 11b (Bugs-DB 3019) -------------------------------------------------------------------------------
+def test_kette_schliessen_waehrend_erkennung_verwirft_text_und_aufnahme():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ra.senden({"ev": "wach"})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
+            ra.senden({"ev": "erkenne"})
+            await warte_bis(lambda: d.sprachkette.phase == "denkt")
+            st, _ = await d.sprache_schliessen()
+            assert st == 200 and d.sprachkette.phase == "ruhe"
+            ra.senden({"ev": "text", "text": "Hafermilch auf die Liste", "t_satzende": time.monotonic()})
+            wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic()}, wav)
+            await warte_bis(lambda: ra.letzte("verwerfen"), was="verwerfen")
+            await asyncio.sleep(0.3)
+            assert not att.sprache_anfragen and not att.hoeren_bodies and not ra.letzte("sagen")
+            assert d.sprachkette.phase == "ruhe" and d.sprachkette.erkannt == "" and d.sprachkette.sagen == ""
+            # naechste Aeusserung geht wieder normal
+            ra.senden({"ev": "wach"})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
+            ra.senden({"ev": "text", "text": "Brot", "t_satzende": time.monotonic()})
+            await warte_bis(lambda: att.sprache_anfragen, was="Anfrage")
+    run(t())
+
+
+def test_kette_kein_upload_wenn_rueckfall_lokal_aus():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            assert d.sprachkette.rueckfall is False
+            ra.senden({"ev": "wach"})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
+            wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic()}, wav)
+            await warte_bis(lambda: ra.letzte("stt_lokal"), was="stt_lokal")
+            assert not att.hoeren_bodies and not att.sprache_anfragen
+    run(t())
+
+
+def test_rechner_konfig_max_s_begrenzt(tmp_path):
+    p = tmp_path / "raum.toml"
+    meldungen = []
+    for roh, soll in (("120", rmod.MAX_S_GRENZE), ("30", 30.0), ("12.5", 12.5), ("0", rmod.MAX_S_MIN), ("-5", rmod.MAX_S_MIN),
+                      ("nan", rmod.STANDARD["max_s"]), ("inf", rmod.MAX_S_GRENZE)):
+        p.write_text(f"[sprache]\nmax_s = {roh}\n")
+        meldungen.clear()
+        assert rmod.konfig_laden(str(p), log=meldungen.append)["max_s"] == soll, roh
+        assert bool(meldungen) == (roh not in ("30", "12.5")), roh
+    p.write_text("[sprache]\nmax_s = 120\n")
+    meldungen.clear()
+    rmod.konfig_laden(str(p), log=meldungen.append)
+    assert len(meldungen) == 1 and "max_s 120" in meldungen[0] and "30" in meldungen[0]
+    assert rmod.konfig_laden(str(tmp_path / "fehlt.toml"), log=meldungen.append)["max_s"] == 8.0
+    # eine Aufnahme mit der Obergrenze passt als WAV in einen Rahmen
+    assert len(rmod.wav(np.zeros(int(rmod.MAX_S_GRENZE * rahmen.PCM_RATE), dtype=np.int16))) <= rahmen.MAX[b"W"]

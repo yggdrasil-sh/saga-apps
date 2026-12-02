@@ -217,6 +217,9 @@ class Sprachkette:
                 art2, wav = await rahmen.lesen_async(reader)
                 if art2 != b"W":
                     raise rahmen.ProtokollFehler("Art")
+                if self.phase == "ruhe":                   # "Schliessen" waehrend der Erkennung: nichts mehr daraus machen
+                    self.senden({"cmd": "verwerfen"})
+                    continue
                 self._starte(self._rueckfall(wav, d))
                 continue
             try:
@@ -252,6 +255,8 @@ class Sprachkette:
                 self._phase("denkt")
         elif ev == "leer":
             self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
+        elif ev == "text" and self.phase == "ruhe":
+            pass                                           # "Schliessen" waehrend der Erkennung: Text verwerfen, nichts senden
         elif ev == "text":
             text = _s(d.get("text"), TEXT_MAX)
             alt = self._mess
@@ -290,6 +295,9 @@ class Sprachkette:
         """Spracherkennung ueber Saga (freigegeben); bei einem Fehler erkennt der Rechner selbst."""
         self._mess = {"t_satzende": info.get("t_satzende"), "stille_s": info.get("stille_s")}
         self._phase("denkt")
+        if not self.rueckfall:                  # lokal gerade aus (Freigabe zurueckgenommen): kein Upload, Rechner erkennt selbst
+            self.senden({"cmd": "stt_lokal"})
+            return
         token = await asyncio.to_thread(self.d._token)
         t0 = time.monotonic()
         try:

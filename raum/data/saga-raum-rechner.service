@@ -13,6 +13,11 @@ Sockets=saga-raum-rechner-audio.socket saga-raum-rechner-steuer.socket
 Restart=on-failure
 RestartSec=5
 Environment=HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+# onnxruntime schreibt beim Laden Warnungen (cpuinfo, Telemetrie) auf stderr, noch bevor die Logstufe wirkt: nur diese
+# Zeilen nicht ins Journal (Fehler "[E:onnxruntime" und alles andere bleibt). Braucht systemd 253 oder neuer, aeltere
+# melden nur einen unbekannten Schluessel.
+LogFilterPatterns=~Error in cpuinfo
+LogFilterPatterns=~\[W:onnxruntime
 UMask=0077
 MemoryMax=2G
 # Kein Netz, kein Token, keine Schreibstelle. Rohes Audio bleibt in diesem Prozess (und im Helfer).
@@ -33,6 +38,10 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# Der Rechner spricht nur ueber die zwei Unix-Sockets von systemd (Steuerung, Audio) und braucht weder den System-D-Bus
+# noch PipeWire. AF_UNIX bleibt erlaubt, also macht dies den Bus (/run/dbus/system_bus_socket) unerreichbar ("-": kein
+# Fehler, wenn der Pfad fehlt).
+InaccessiblePaths=-/run/dbus
 ProcSubset=pid
 RestrictNamespaces=yes
 RestrictRealtime=yes

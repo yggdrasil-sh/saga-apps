@@ -60,6 +60,8 @@ STANDARD = {
 }
 TEXT_MAX = 1000                      # Zeichen, die gesprochen werden
 WARTEN_S = 70.0                      # so lange auf saga-raum warten (Antwort), dann wieder lauschen
+MAX_S_GRENZE = 30.0                 # Obergrenze fuer max_s: laenger wird die Rueckfall-WAV zu gross (rahmen.packen wirft)
+MAX_S_MIN = 1.0
 AUFNAHME_BEHALTEN_S = 30.0           # Aufnahme fuer stt_lokal nach einem fehlgeschlagenen Rueckfall
 P_TEIL = 256 * 1024
 
@@ -68,7 +70,7 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
-def konfig_laden(pfad):
+def konfig_laden(pfad, log=log):
     k = dict(STANDARD)
     try:
         import tomllib
@@ -87,6 +89,10 @@ def konfig_laden(pfad):
     if k["sprache"] not in SPRACHEN:
         k["sprache"] = "de"
     k["schwelle"] = min(0.99, max(0.05, k["schwelle"]))
+    if not MAX_S_MIN <= k["max_s"] <= MAX_S_GRENZE:       # auch nan faellt hier heraus
+        neu = MAX_S_GRENZE if k["max_s"] > MAX_S_GRENZE else MAX_S_MIN if k["max_s"] < MAX_S_MIN else STANDARD["max_s"]
+        log(f"saga-raum-rechner: max_s {k['max_s']:g} s ausserhalb von {MAX_S_MIN:g} bis {MAX_S_GRENZE:g} s - verwende {neu:g} s")
+        k["max_s"] = neu
     return k
 
 
