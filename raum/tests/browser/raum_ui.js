@@ -418,6 +418,21 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await ctl('/zustand_extra', {});
     ok('ohne Sprache von Saga wieder raum.toml (de)', await until(async () => {
       const e = (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'einstellen').pop(); return e && e.sprache === 'de'; }));
+    // 3027: Theme aus /zustand; ohne Feld oder "hell" kein Attribut und kein Schmuck (Standard unveraendert)
+    const thema = () => page.evaluate(() => document.documentElement.dataset.theme || '');
+    ok('Ohne theme kein data-theme, Schmuck verborgen', (await thema()) === '' && await page.isHidden('.deko') && await page.isHidden('.uhr-runen'));
+    await ctl('/zustand_extra', { theme: 'saga' });
+    ok('Theme saga gesetzt', await until(async () => (await thema()) === 'saga'));
+    const sagaInfo = await page.evaluate(() => ({ deko: getComputedStyle(document.querySelector('.deko-saga')).display,
+      uhr: getComputedStyle(document.querySelector('#v-ruhe .uhr')).fontFamily }));
+    ok('Saga: Schmuck eingeblendet, Uhr in Fraunces', sagaInfo.deko === 'block' && /^"?Fraunces"?,/.test(sagaInfo.uhr), sagaInfo);
+    await ctl('/zustand_extra', { theme: 'pergament' });
+    ok('Pergament baut sich einmal auf (pg-bau)', await until(async () => (await thema()) === 'pergament' &&
+      await page.evaluate(() => document.documentElement.classList.contains('pg-bau'))));
+    ok('pg-bau danach wieder weg', await until(() => page.evaluate(() => !document.documentElement.classList.contains('pg-bau')), 8000));
+    await ctl('/zustand_extra', { theme: 'hell' });
+    ok('Theme hell: kein data-theme, Schmuck verborgen', await until(async () => (await thema()) === '') && await page.isHidden('.deko'));
+    await ctl('/zustand_extra', {});
     await ctl('/rechner_weg', {});
     ok('Punkt: Mikrofon aus ohne Rechner', await until(async () => (await page.getAttribute('#punkt', 'data-mikro')) === 'aus', 8000));
     ok('Mikro-Knopf weg', await page.isHidden('#mikro-knopf'));
