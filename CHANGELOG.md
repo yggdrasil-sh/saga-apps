@@ -8,6 +8,7 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Freigabe der Spracherkennung über Saga greift binnen 30 Sekunden (3046):** Das Display übernimmt `hoeren` aus `/zustand`. Zurückgenommene Freigabe: sofort kein Audio mehr an Saga. Neue Freigabe: eine Gegenprobe mit `GET /hoeren`, danach keine zusätzlichen Anfragen. Ältere Server ohne das Feld: wie bisher alle 10 Minuten.
 - **Raumdisplay: Folgemodus (3045):** Nach jeder KI-Antwort hört das Display etwa 5 Sekunden ohne Wake Word weiter zu, sichtbar als
   ablaufender Ring in der Zuhören-Ansicht (alle Themes). Gestartet wird erst, wenn die eigene Sprachausgabe fertig ist. Nicht nach
   Schnellweg-Antworten (Listen, Uhrzeit, Timer) und Fehlern; Stille führt still zurück in den Ruhezustand, Sprache wird normal

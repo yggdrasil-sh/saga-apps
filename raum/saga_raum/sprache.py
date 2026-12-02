@@ -101,6 +101,7 @@ class Sprachkette:
         self.gespraech_bis = 0.0
         self.rueckfall = False
         self._hoeren_naechste = 0.0
+        self._hoeren_gesehen = None      # Freigabe laut /zustand (3046): None = Server liefert sie nicht, sonst bool
         self._w = None                   # StreamWriter zum Rechner
         self._gesendet = None            # zuletzt gesendete Einstellung
         self._task = None
@@ -190,6 +191,20 @@ class Sprachkette:
     def server_folgemodus(self, v):
         """Folgemodus aus /zustand (3045): bool; fehlt er (aelterer Server) oder ist er unbrauchbar, gilt "an"."""
         self.folgemodus = v if isinstance(v, bool) else True
+
+    def server_hoeren(self, v):
+        """Freigabe der Spracherkennung ueber Saga aus /zustand (3046). False: sofort aus, kein Upload mehr (Nutzer hat die
+        Freigabe zurueckgenommen). True: erst beim Wechsel einmal GET /hoeren (Formate, Gegenprobe), danach keine
+        Anfrage mehr. Fehlt das Feld (aelterer Server): altes Verhalten, GET /hoeren alle HOEREN_PRUEFEN_S."""
+        if not isinstance(v, bool):
+            self._hoeren_gesehen = None
+            return
+        if v is False:
+            self._hoeren_gesehen = False
+            self._rueckfall_setzen(False)
+        elif self._hoeren_gesehen is not True and self.aktiv():
+            self._hoeren_gesehen = True
+            asyncio.ensure_future(self._hoeren_pruefen())
 
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""
@@ -361,6 +376,7 @@ class Sprachkette:
             self.log(f"saga-raum: Spracherkennung ueber Saga nicht moeglich ({type(ex).__name__} {ex.status}) - lokal")
             if ex.status == 403 or ex.code.startswith("raum_hoeren"):
                 self.rueckfall = False
+                self._hoeren_gesehen = None      # /zustand-Wert gilt nicht mehr als Wahrheit: neu pruefen
                 self._hoeren_naechste = time.monotonic() + HOEREN_PRUEFEN_S
                 self.lage()
             self.senden({"cmd": "stt_lokal"})
@@ -521,7 +537,7 @@ class Sprachkette:
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
             if self.phase == "antwort" and self.bis and jetzt > self.bis:
                 self._phase("ruhe", erkannt="", sagen="", karten=[], bis=0.0)
-            if self.aktiv() and time.monotonic() >= self._hoeren_naechste:
+            if self._hoeren_gesehen is None and self.aktiv() and time.monotonic() >= self._hoeren_naechste:
                 self._hoeren_naechste = time.monotonic() + HOEREN_PRUEFEN_S
                 asyncio.ensure_future(self._hoeren_pruefen())
 
@@ -533,9 +549,13 @@ class Sprachkette:
             r = await self.d._client().hoeren_status(token)
         except SagaFehler as ex:
             if isinstance(ex, Offline) and ex.status == 0:
+                if self._hoeren_gesehen is True:
+                    self._hoeren_gesehen = None          # Gegenprobe gescheitert: spaeter erneut (Uhr oder naechster /zustand)
                 self._hoeren_naechste = time.monotonic() + 60.0          # spaeter noch einmal
             elif ex.status in (403, 404):
                 self._rueckfall_setzen(False)
+            return
+        if self._hoeren_gesehen is False:                # /zustand hat inzwischen "aus" gemeldet: nicht wieder einschalten
             return
         formate = r.get("formate") if isinstance(r.get("formate"), list) else []
         self._rueckfall_setzen(r.get("an") is True and r.get("verfuegbar") is True and r.get("ziel_neu") is not True

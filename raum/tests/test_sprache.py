@@ -1255,3 +1255,59 @@ def test_zustand_bereinigen_folgemodus():
     assert zustand_bereinigen({})["folgemodus"] is True
     assert zustand_bereinigen({"folgemodus": False})["folgemodus"] is False
     assert zustand_bereinigen({"folgemodus": "nein"})["folgemodus"] is True
+
+
+def test_zustand_bereinigen_hoeren():
+    from saga_raum.dienst import zustand_bereinigen
+    assert zustand_bereinigen({})["hoeren"] is None                      # aelterer Server
+    assert zustand_bereinigen({"hoeren": True})["hoeren"] is True
+    assert zustand_bereinigen({"hoeren": False})["hoeren"] is False
+    assert zustand_bereinigen({"hoeren": "ja"})["hoeren"] is None
+
+
+def test_kette_hoeren_ueber_zustand_ein_und_aus():
+    """3046: Freigabe kommt mit /zustand (nicht erst nach 600 s); Ausschalten wirkt sofort, ohne Upload; unveraendert -> keine
+    weiteren Anfragen."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            n0 = att.hoeren_status_n
+            d.sprachkette._hoeren_naechste = time.monotonic() + 3600     # die 600-s-Uhr greift nicht
+            att.hoeren_status.update(an=True, formate=["ogg", "wav"])
+            att.zustand_extra = {"hoeren": True}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an")
+            assert att.hoeren_status_n == n0 + 1
+            # unveraendert: weitere /zustand-Runden fragen nicht noch einmal
+            for _ in range(2):
+                d.jetzt_abfragen()
+                await asyncio.sleep(0.3)
+            assert att.hoeren_status_n == n0 + 1
+            # Aufnahme geht an Saga
+            await hoert(ra, d)
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic(), "dauer": 1.0}, wav)
+            await warte_bis(lambda: att.hoeren_bodies, was="Upload")
+            await warte_bis(lambda: att.sprache_anfragen, was="sprache")
+            # Freigabe zurueckgenommen: nach dem naechsten /zustand kein Upload mehr, ohne GET /hoeren
+            att.zustand_extra = {"hoeren": False}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is False, was="Rueckfall aus")
+            n_up = len(att.hoeren_bodies)
+            await hoert(ra, d)
+            ra.senden({"ev": "aufnahme", "sprache": "de"}, wav)
+            await warte_bis(lambda: ra.letzte("stt_lokal"), was="stt_lokal")
+            assert len(att.hoeren_bodies) == n_up and att.hoeren_status_n == n0 + 1
+    run(t())
+
+
+def test_kette_hoeren_feld_fehlt_alter_server():
+    """3046: ohne Feld bleibt GET /hoeren (Uhr), /zustand allein schaltet nichts."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.hoeren_status.update(an=True, formate=["ogg", "wav"])
+            d.jetzt_abfragen()
+            await asyncio.sleep(0.4)
+            assert d.sprachkette._hoeren_gesehen is None and ra.letzte("einstellen")[-1]["rueckfall"] is False
+            d.sprachkette._hoeren_naechste = 0
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an per Uhr")
+    run(t())

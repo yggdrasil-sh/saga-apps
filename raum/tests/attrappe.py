@@ -80,6 +80,7 @@ class Attrappe:
         self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
         self.hoeren_status = {"an": False, "verfuegbar": True, "grund": None, "ziel_neu": False, "formate": [],
                               "max_s": 60, "max_bytes": 2097152, "sprachen": ["de", "en", "es", "ru", "th"]}
+        self.hoeren_status_n = 0          # 3046: Zahl der GET /hoeren
         self.hoeren_text = "wie spät ist es"
         self.hoeren_bodies = []           # (content_type, laenge, lang)
         self._tmp = tempfile.mkdtemp(prefix="attrappe-")
@@ -337,6 +338,7 @@ class Attrappe:
         g, err = self._geraet(request)
         if err:
             return err
+        self.hoeren_status_n += 1
         return web.json_response(self.hoeren_status)
 
     async def h_hoeren(self, request):
