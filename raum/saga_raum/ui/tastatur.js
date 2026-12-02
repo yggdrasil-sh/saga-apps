@@ -229,6 +229,10 @@
       this.feld = feld;
       feld.aktiv = true;
       feld.render();
+      // vom Programm geoeffnet (z. B. Dialog "+ Eintrag"): Fokus ins Feld, sonst gehoeren Enter/Leertaste der
+      // angesteckten Tastatur dem zuletzt angetippten Knopf statt dem Feld
+      const ae = document.activeElement;
+      if (ae !== feld.el && !this.el.contains(ae)) feld.el.focus({ preventScroll: true });
       if (this.el.hidden) { this.ebene = "klein"; this.umschalt = false; this.feststell = false; }
       this.bauen();
       this.el.hidden = false;

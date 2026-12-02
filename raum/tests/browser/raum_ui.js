@@ -342,6 +342,11 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Tastatur erscheint im Eintragsfeld', await until(tastaturOffen));
     const lage2 = await page.evaluate(() => ({ feld: document.getElementById('feld-eintrag').getBoundingClientRect().bottom, tastatur: document.getElementById('tastatur').getBoundingClientRect().top }));
     ok('Eintragsfeld nicht verdeckt', lage2.feld <= lage2.tastatur, lage2);
+    // vom Programm geoeffnet: Fokus im Feld, die angesteckte Tastatur tippt auch Leerzeichen (nicht erneut "+ Eintrag")
+    ok('Eintrag-Dialog: Fokus im Eintragsfeld', (await fokusId()) === 'feld-eintrag', await fokusId());
+    await page.keyboard.type('a b');
+    ok('angesteckte Tastatur im Eintrag-Dialog: Leerzeichen kommt im Feld an', (await feldWert('feld-eintrag')) === 'a b', await feldWert('feld-eintrag'));
+    await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-eintrag')).leeren());
     await tippe('Käse');
     getestet.add('feld-eintrag');
     await page.click('#eintrag-ok');
