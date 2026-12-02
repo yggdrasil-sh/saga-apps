@@ -344,7 +344,9 @@ class Sprachkette:
                     {"sagen": TEXTE["fehler"], "sprache": "de"}
         self._mess["saga_s"] = round(time.monotonic() - t0, 3)
         g = r.get("gespraech")
-        if isinstance(g, str) and 0 < len(g) <= 100:
+        if self.sprache != sprache:      # Sprache waehrend der Anfrage gewechselt (3018): das Gespraech bleibt beendet
+            self.gespraech = None
+        elif isinstance(g, str) and 0 < len(g) <= 100:
             self.gespraech, self.gespraech_bis = g, time.monotonic() + GESPRAECH_S
         elif "gespraech" in r:
             self.gespraech = None

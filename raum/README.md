@@ -136,7 +136,7 @@ cp <pfad>/th_TH-<name>.onnx <pfad>/th_TH-<name>.onnx.json stimmen/th/
 chmod -R a+rX stimmen
 sha256sum stimmen/th/th_TH-<name>.onnx stimmen/th/th_TH-<name>.onnx.json >> /etc/saga-raum/modelle.sha256
 systemctl restart saga-raum-rechner
-journalctl -u saga-raum-rechner -b | grep Stimme      # "stimme_th geladen", "Stimmen de, th"
+journalctl -u saga-raum-rechner -b | grep -i stimme   # "stimme_th geladen", "Stimmen de, th"
 ```
 
 Der Rechner lädt eine Stimme nur, wenn beide Dateien eine passende Prüfsumme haben, die `.onnx.json` ein JSON-Objekt

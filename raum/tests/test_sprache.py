@@ -865,6 +865,29 @@ def test_kette_sprache_vom_server():
     run(t())
 
 
+def test_kette_sprachwechsel_waehrend_anfrage_beendet_gespraech():
+    """3018: wechselt die Sprache, waehrend POST /sprache laeuft, uebernimmt die Antwort ihre gespraech-ID nicht."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            kette_ = d.sprachkette
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
+                       "stimmen": ["de", "th"], "zustand": "lauschen"})
+            att.zustand_extra = {"sprache": "th"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: kette_.sprache == "th", was="sprache th")
+
+            def antwort(a, b):
+                a.zustand_extra = {"sprache": "de"}  # in Saga umgestellt ...
+                kette_.server_sprache("de")          # ... und per /zustand gemeldet, waehrend die Anfrage laeuft
+                return {"sagen": "ตอนนี้เที่ยงตรง", "sprache": "th", "gespraech": "gs_alt_th"}
+            att.sprache_antworten.append(antwort)
+            ra.senden({"ev": "text", "text": "กี่โมงแล้ว"})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert kette_.sprache == "de" and kette_.gespraech is None
+            assert ra.letzte("sagen")[-1]["sprache"] == "th"             # die Antwort selbst mit ihrer Stimme
+    run(t())
+
+
 def test_zustand_bereinigen_sprache_und_name():
     from saga_raum.dienst import zustand_bereinigen
     z = zustand_bereinigen({"sprache": "ru", "assistent": "A" * 80})
