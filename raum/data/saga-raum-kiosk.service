@@ -1,0 +1,49 @@
+# Kiosk-Browser des Raumdisplays auf tty1 (Ticket 3011): eine echte Anmeldesitzung des Kiosk-Benutzers (logind-Sitzung,
+# user@<uid> mit PipeWire und saga-raum-audio), darin cage + Firefox auf http://127.0.0.1:<port>/.
+# Das RPM schaltet die Unit nicht ein. Einschalten (README, Abschnitt Kiosk):
+#   systemctl enable saga-raum-kiosk.service
+# Anderer Kiosk-Benutzer als "raum": systemctl edit saga-raum-kiosk.service -> [Service] User=<name>
+[Unit]
+Description=Saga-Raumdisplay: Kiosk-Browser auf tty1 (cage + Firefox)
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+# tty1 gehoert dem Kiosk. Konflikt mit jedem getty dort, auch ueber autovt@ (zeigt auf getty@ oder kmsconvt@):
+# Stehen beide im Boot-Auftrag, verwirft systemd den Start des getty, egal welcher in getty.target.wants steht.
+Conflicts=getty@tty1.service autovt@tty1.service kmsconvt@tty1.service
+After=getty@tty1.service autovt@tty1.service kmsconvt@tty1.service
+After=systemd-user-sessions.service plymouth-quit-wait.service systemd-logind.service
+# Die Oberflaeche kommt von saga-raum; das Warten auf den Port uebernimmt saga-raum-kiosk selbst
+Wants=saga-raum.service
+After=saga-raum.service
+# Gibt der Kiosk auf (5 Abbrueche in 5 Minuten), erscheint auf tty1 eine normale Anmeldung (ohne Autologin) zur Reparatur
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=getty@tty1.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=simple
+User=raum
+WorkingDirectory=~
+# PAM-Stapel von login: pam_systemd legt die Sitzung an (Sitz seat0, VT 1 aus TTYPath) und startet user@<uid>
+PAMName=login
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+# Die Prozesse wandern in die Sitzung (session-<n>.scope); Meldungen von Kiosk, cage und Firefox deshalb mit
+#   journalctl -b -t saga-raum-kiosk
+SyslogIdentifier=saga-raum-kiosk
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStart=/usr/libexec/saga-raum/saga-raum-kiosk
+Restart=always
+RestartSec=2
+# Neustart ohne Umweg ueber "failed": OnFailure (getty zur Reparatur) erst, wenn das Startlimit erreicht ist
+RestartMode=direct
+
+[Install]
+WantedBy=multi-user.target

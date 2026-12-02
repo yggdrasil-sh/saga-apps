@@ -27,6 +27,10 @@ Recommends:     alsa-utils
 Recommends:     pipewire-alsa
 # Sprach-Rechner (Wake Word, Whisper, Piper) als eigenes Paket
 Recommends:     saga-raum-rechner
+# Kiosk-Start (saga-raum-kiosk.service, nicht automatisch eingeschaltet) und Pegel (wpctl aus wireplumber)
+Recommends:     cage
+Recommends:     firefox
+Recommends:     wireplumber
 
 %description
 Background service of the Saga room display (kiosk tablet). It pairs the
@@ -57,6 +61,10 @@ install -Dm644 data/saga-raum.service %{buildroot}%{_unitdir}/saga-raum.service
 install -Dm644 data/saga-raum.sysusers %{buildroot}%{_sysusersdir}/saga-raum.conf
 install -Dm755 data/saga-raum-audio %{buildroot}%{_libexecdir}/saga-raum/saga-raum-audio
 install -Dm644 data/saga-raum-audio.service %{buildroot}%{_userunitdir}/saga-raum-audio.service
+install -Dm755 data/saga-raum-kiosk %{buildroot}%{_libexecdir}/saga-raum/saga-raum-kiosk
+install -Dm644 data/saga-raum-kiosk.service %{buildroot}%{_unitdir}/saga-raum-kiosk.service
+install -Dm755 data/saga-raum-pegel %{buildroot}%{_libexecdir}/saga-raum/saga-raum-pegel
+install -Dm644 data/saga-raum-pegel.service %{buildroot}%{_userunitdir}/saga-raum-pegel.service
 install -Dm644 data/modelle.sha256 %{buildroot}%{_datadir}/saga-raum/modelle.sha256
 install -Dm644 data/raum.toml.example %{buildroot}%{_sysconfdir}/saga-raum/raum.toml
 python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-raum
@@ -72,13 +80,19 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %post
 %systemd_post saga-raum.service
 %systemd_user_post saga-raum-audio.service
+%systemd_post saga-raum-kiosk.service
+%systemd_user_post saga-raum-pegel.service
 
 %preun
 %systemd_preun saga-raum.service
 %systemd_user_preun saga-raum-audio.service
+%systemd_preun saga-raum-kiosk.service
+%systemd_user_preun saga-raum-pegel.service
 
 %postun
 %systemd_postun_with_restart saga-raum.service
+# Kiosk beim Update nicht neu starten (der Bildschirm wuerde kurz schwarz); neuer Stand ab dem naechsten Start
+%systemd_postun saga-raum-kiosk.service
 
 %files
 %license LICENSE
@@ -86,7 +100,9 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %{_datadir}/saga-raum
 %{_libexecdir}/saga-raum
 %{_unitdir}/saga-raum.service
+%{_unitdir}/saga-raum-kiosk.service
 %{_userunitdir}/saga-raum-audio.service
+%{_userunitdir}/saga-raum-pegel.service
 %{_sysusersdir}/saga-raum.conf
 %dir %{_sysconfdir}/saga-raum
 %config(noreplace) %{_sysconfdir}/saga-raum/raum.toml

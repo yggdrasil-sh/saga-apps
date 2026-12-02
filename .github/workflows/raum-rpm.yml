@@ -1,0 +1,43 @@
+# Raumdisplay: RPMs saga-raum und saga-raum-rechner bauen und als Workflow-Artefakt ablegen (Bugs-DB 3011).
+# Ohne Signatur und ohne Release: Aufs Geraet kommen sie von Hand (dnf install ./...rpm) bzw. spaeter ueber die
+# Ansible-Rolle. Die Skripte bauen hier direkt, weil der Job schon in einem Wegwerf-Container (fedora:45) laeuft.
+name: Raumdisplay (RPM)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "raum/**"
+      - "tools/version-label.sh"
+      - "VERSION"
+      - ".github/workflows/raum-rpm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raum-rpm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpm:
+    name: saga-raum und saga-raum-rechner
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - run: dnf -y -q install rpm-build python3 systemd-rpm-macros python3.13 git tar rpmlint
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # Tags + Historie fuer das Versionslabel
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: sh raum/build-rpm.sh
+      - run: sh raum/build-rechner-rpm.sh
+      - run: rpm -qip raum/dist/*.rpm
+      - run: rpmlint raum/dist/saga-raum-[0-9]*.noarch.rpm || true   # nur zur Ansicht, bricht nicht ab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raum-rpm
+          path: raum/dist/*.rpm
+          if-no-files-found: error
+          retention-days: 14

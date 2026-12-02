@@ -1,0 +1,31 @@
+# systemd-User-Dienst: Pegel des Raumdisplays beim Sitzungsstart (Abschnitt [pegel] in /etc/saga-raum/raum.toml).
+# Ohne Abschnitt aendert er nichts. Nur fuer den Kiosk-Benutzer einschalten:
+#   systemctl --user -M <kiosk-benutzer>@ enable saga-raum-pegel.service
+[Unit]
+Description=Saga-Raumdisplay: Pegel setzen (Lautstaerke, Mikro-Boost, Echo-Unterdrueckung)
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+Wants=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service pipewire-pulse.service
+Before=saga-raum-audio.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/saga-raum/saga-raum-pegel
+UMask=0077
+# Kein Netz (nur Unix-Sockets zu PipeWire), schreibt keine Dateien; /dev/snd bleibt fuer amixer sichtbar
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

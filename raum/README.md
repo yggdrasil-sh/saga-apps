@@ -60,6 +60,8 @@ Token dauerhaft verloren: in Saga unter „Einstellungen › Verbindungen › Ra
 - `[geheimnisse] speicher`: `auto` (Standard), `systemd-creds` oder `datei`.
 - `[wlan] befehl`: Andockstelle für die Kiosk-Einrichtung. Das Programm bekommt die SSID als Argument und das
   Passwort auf stdin. Ohne Eintrag gibt es keinen WLAN-Schritt.
+- `[pegel]`: Lautstärken, Mikro-Boost und Echo-Unterdrückung für den User-Dienst `saga-raum-pegel` (Abschnitt
+  [Kiosk-Start und Pegel](#kiosk-start-und-pegel)). Ohne Einträge ändert er nichts.
 
 Der Kiosk-Browser öffnet `http://127.0.0.1:8790/`. Die lokale Schnittstelle nimmt nur Anfragen mit `Host`
 `127.0.0.1:<port>` bzw. `localhost:<port>` an, POST und WebSocket nur mit passendem `Origin` (Schutz gegen fremde
@@ -158,23 +160,106 @@ Einstellungen in `[sprache]` von `/etc/saga-raum/raum.toml` (Vorlage `data/raum.
 Punkt = Mikrofon bereit, pulsierend = hört zu, leerer Ring = Mikrofon aus (Grund im Tooltip: kein Rechner, kein
 Helfer, Modelle laden, nicht aktiv).
 
-## Bauen
+## Kiosk-Start und Pegel
+
+### Kiosk (`saga-raum-kiosk.service`)
+
+Die Unit startet auf tty1 eine echte Anmeldesitzung des Kiosk-Benutzers (Standard `raum`): `PAMName=login` legt über
+`pam_systemd` eine logind-Sitzung an (Sitz `seat0`, VT 1, Typ `wayland`) und startet `user@<uid>.service` mit PipeWire,
+`saga-raum-audio` und `saga-raum-pegel`. Darin wartet `saga-raum-kiosk` auf `127.0.0.1:<port>` (Port aus `raum.toml`,
+alle 30 s ein Hinweis auf tty1) und ersetzt sich dann durch
+`cage -d -- firefox --kiosk --private-window http://127.0.0.1:<port>/`.
+
+- **tty1 gehört dem Kiosk.** Die Unit steht in `Conflicts=` mit `getty@tty1`, `autovt@tty1` und `kmsconvt@tty1`. Stehen
+  beim Booten beide im Auftrag, verwirft systemd den Start des getty, egal ob `autovt@` auf `getty@` oder `kmsconvt@`
+  zeigt und was in `getty.target.wants` steht. Den Autologin-Drop-in für `getty@tty1` braucht es nicht mehr.
+- **Abstürze:** Neustart nach 2 s. Nach 5 Abbrüchen in 5 Minuten gibt die Unit auf, und auf tty1 erscheint ein
+  normales `getty@tty1` (ohne Autologin) zum Reparieren.
+- Das RPM schaltet die Unit **nicht** ein und ändert nichts in `/home`. Ein Update startet den Kiosk nicht neu (der neue
+  Stand gilt ab dem nächsten Start).
+- Anderer Kiosk-Benutzer: `systemctl edit saga-raum-kiosk.service` mit `[Service]` und `User=<name>`.
+- Nicht zusammen mit einem Display-Manager (z. B. gdm) betreiben, der tty1 ebenfalls belegt.
+
+Warum eine Unit und nicht Autologin plus `.bash_profile`: Der Autologin hängt daran, dass auf tty1 wirklich
+`getty@tty1` läuft. Genau das ist auf Fedora 45 mit `kmscon` nicht sicher (`autovt@` zeigt auf `kmsconvt@`, Bugs-DB
+3011). Die Unit belegt tty1 selbst, ist nach `saga-raum` geordnet, startet bei Abstürzen neu und braucht keine Dateien
+im Home-Verzeichnis. Eine Anmeldung von `raum` auf einer anderen Konsole oder per SSH startet keinen zweiten Kiosk.
+
+### Pegel (`saga-raum-pegel`, User-Dienst)
+
+Beim Start der Sitzung setzt `saga-raum-pegel` die Werte aus `[pegel]` in `/etc/saga-raum/raum.toml`: Wiedergabe-
+und Aufnahmelautstärke des Standardgeräts (`wpctl set-volume`, 0.0 bis 1.5), den Mikro-Boost (`amixer -c <karte> sset
+<regler> <wert>`) und die Echo-Unterdrückung (`echo_cancel`, PipeWire `module-echo-cancel` über `pactl`; braucht
+`pipewire-pulseaudio` und `pulseaudio-utils`, auf dem Gerät noch nicht erprobt). Was dort nicht steht, bleibt
+unverändert; die mitgelieferte Vorlage setzt nichts. Ungültige Werte werden gemeldet und übersprungen.
+`raum.toml` ist `%config(noreplace)`: Ein Update überschreibt eigene Werte nicht.
 
 ```
-sh raum/build-rpm.sh        # Fedora/AlmaLinux: dnf install -y rpm-build python3 systemd-rpm-macros
+systemctl --user -M raum@ enable --now saga-raum-pegel.service
+journalctl --user-unit saga-raum-pegel     # als raum bzw. root: journalctl _SYSTEMD_USER_UNIT=saga-raum-pegel.service
 ```
+
+Den Namen des Boost-Reglers zeigt `amixer -c 0 scontrols` (Standard `Mic Boost`). Findet `saga-raum-pegel` den Regler
+nicht, nennt es im Journal die Regler mit „Boost“ im Namen.
+
+### Umstieg von der Handfassung
+
+Bisher: Autologin über `/etc/systemd/system/getty@tty1.service.d/autologin.conf`, Kiosk-Start in
+`/home/raum/.bash_profile`, Pegel von Hand. Als root auf dem Gerät, am besten per SSH:
+
+```
+dnf install ./saga-raum-<v>.noarch.rpm                       # aus raum/dist oder dem CI-Artefakt, nicht auf dem Gerät gebaut
+mkdir -p /root/raum-handfassung
+cp -a /home/raum/.bash_profile /root/raum-handfassung/bash_profile
+mv /etc/systemd/system/getty@tty1.service.d/autologin.conf /root/raum-handfassung/
+# in /home/raum/.bash_profile die Zeilen mit dem Warten auf 127.0.0.1:8790 und "cage ... firefox" entfernen
+systemctl daemon-reload
+systemctl enable saga-raum-kiosk.service
+systemctl --user -M raum@ enable saga-raum-pegel.service     # nach dem Eintragen von [pegel] in /etc/saga-raum/raum.toml
+systemctl reboot
+```
+
+`getty@tty1` darf eingeschaltet bleiben (die Unit gewinnt beim Booten), ebenso der Ausschalter für
+`kmsconvt@tty1`. Prüfen nach dem Neustart: `systemctl status saga-raum-kiosk`, `loginctl` (Sitzung von `raum` auf
+`seat0`/`tty1`), `systemctl --user -M raum@ status saga-raum-audio saga-raum-pegel`. Die Meldungen von Kiosk, cage
+und Firefox stehen unter `journalctl -b -t saga-raum-kiosk` (die Prozesse laufen in der Sitzung, `-u` zeigt nur Start
+und Ende der Unit).
+
+Zurück zur Handfassung:
+
+```
+systemctl disable --now saga-raum-kiosk.service
+cp -a /root/raum-handfassung/bash_profile /home/raum/.bash_profile
+mv /root/raum-handfassung/autologin.conf /etc/systemd/system/getty@tty1.service.d/
+systemctl daemon-reload
+systemctl disable kmsconvt@tty1.service; systemctl enable getty@tty1.service
+systemctl restart getty@tty1.service                         # oder systemctl reboot
+```
+
+## Bauen
+
+**Nie auf dem Raumdisplay bauen.** `rpm-build` zieht dort Dutzende Pakete nach, darunter `yama-ptrace-enable`, das
+`kernel.yama.ptrace_scope` auf 0 setzt. Die Bau-Skripte laufen deshalb auf einem Bau-Rechner mit `podman` (oder
+`docker`) und bauen in einem Wegwerf-Container (`registry.fedoraproject.org/fedora:45`, `--rm`). Die Quellen sind dort
+nur lesbar eingehängt, auf dem Bau-Rechner landet nur das fertige RPM in `raum/dist/`:
+
+```
+sh raum/build-rpm.sh           # -> raum/dist/saga-raum-<v>-<r>.noarch.rpm
+sh raum/build-rechner-rpm.sh   # -> raum/dist/saga-raum-rechner-<v>-<r>.x86_64.rpm (laedt die Wheels aus rechner-requirements.txt, SHA-256)
+```
+
+`RAUM_BAU_IMAGE` wählt ein anderes Abbild, `RAUM_BAU_CONTAINER=docker` erzwingt docker. Läuft ein Skript schon in einem
+Container (CI-Job mit `container:`), baut es direkt dort. Außerhalb eines Containers ohne podman/docker bricht es ab.
+Die RPMs aus `main` baut auch der Workflow „Raumdisplay (RPM)“ (`.github/workflows/raum-rpm.yml`) und legt sie als
+Artefakt `raum-rpm` ab, ohne Signatur und ohne Release. Aufs Gerät kommt nur das fertige RPM (`dnf install ./….rpm`).
 
 Das RPM bringt die systemd-Unit (eigener Benutzer `saga-raum`, `ProtectSystem=strict`, `NoNewPrivileges`, einzige
 Schreibstelle `/var/lib/saga-raum`) und hängt von `python3-aiohttp`, `python3-cryptography` und `python3-qrcode` ab.
-Danach: `systemctl enable --now saga-raum`.
-
-```
-sh raum/build-rechner-rpm.sh   # x86_64, braucht zusaetzlich python3.13; laedt die Wheels aus rechner-requirements.txt (SHA-256)
-```
+Danach: `systemctl enable --now saga-raum`. Kiosk und Pegel: Abschnitt [Kiosk-Start und Pegel](#kiosk-start-und-pegel).
 
 `saga-raum-rechner` bringt die Bibliotheken (numpy, onnxruntime, ctranslate2, faster-whisper, tokenizers, piper-tts)
 unter `/usr/lib64/saga-raum-rechner/`, die Units und den Benutzer. Nicht dabei: `av`, `huggingface_hub` und das Paket
-`openwakeword` (der Rechner nutzt nur dessen Modelle). Gebaut wird in einem Container, nicht auf dem Display.
+`openwakeword` (der Rechner nutzt nur dessen Modelle).
 
 Die Vergleichssymbole (`saga_raum/ui/siegel/`, Farbe Smaragd) stammen aus dem Saga-Server (`static/siegel/`,
 eigens für Saga gestaltet, AGPL-3.0 wie Saga und diese Apps).

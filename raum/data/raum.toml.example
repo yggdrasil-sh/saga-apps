@@ -19,6 +19,22 @@ speicher = "auto"
 # bekommt (Exit 0 = verbunden). Leer: kein WLAN-Schritt am Display.
 # befehl = "/usr/libexec/saga-raum/wlan-verbinden"
 
+[pegel]
+# Pegel beim Start der Sitzung des Kiosk-Benutzers (User-Dienst saga-raum-pegel, README, Abschnitt Pegel).
+# Nichts gesetzt: nichts wird geaendert. Werte fuer das Geraet eintragen, dann in der Sitzung pruefen:
+#   systemctl --user -M <kiosk-benutzer>@ restart saga-raum-pegel; journalctl --user-unit saga-raum-pegel
+# Lautstaerke des Standard-Ausgangs bzw. -Eingangs (wpctl set-volume), 0.0 bis 1.5 (1.0 = 100 %)
+# wiedergabe = 0.8
+# aufnahme = 1.0
+# Mikro-Boost: ALSA-Regler boost_regler auf Karte karte (amixer -c <karte> sset <regler> <wert>); Stufe oder "0dB"
+# Namen der Regler: amixer -c 0 scontrols
+# mikro_boost = 0
+# boost_regler = "Mic Boost"
+# karte = 0
+# Echo-Unterdrueckung (PipeWire module-echo-cancel ueber pactl, braucht pipewire-pulseaudio und pulseaudio-utils).
+# true: Echo-Knoten laden und als Standard-Ein- und -Ausgang setzen; false: wieder entladen; fehlt: unveraendert
+# echo_cancel = false
+
 [sprache]
 # Sprachkette (Wake Word, Whisper, Piper). Braucht das Paket saga-raum-rechner, die Modelle und den Audio-Helfer in der
 # Sitzung des Kiosk-Benutzers (README, Abschnitt Sprachkette). Ohne sie bleibt das Mikrofon aus.

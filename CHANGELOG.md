@@ -33,6 +33,15 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Zeitzone des Servers, Termine, offene Listeneinträge mit Abhaken und Rückgängig, Platz für Szenen), Gesperrt, Offline.
   Eigene Bildschirmtastatur für alle Felder (Deutsch QWERTZ, Ziffern und alle ASCII-Sonderzeichen plus € § °, Umschalt,
   Feststell, Cursor, Passwort verborgen mit Anzeigen-Taste, Rücktaste löscht ein Graphem, Layouts als JSON).
+- **Raumdisplay: Kiosk-Start und Pegel aus dem RPM, Bau nur im Container (3011):** Neue Unit
+  `saga-raum-kiosk.service` (nicht automatisch an): echte Anmeldesitzung des Kiosk-Benutzers `raum` auf tty1
+  (`PAMName=login`, logind-Sitzung, `user@<uid>` mit PipeWire), wartet auf `127.0.0.1:<port>` und startet
+  `cage -d -- firefox --kiosk --private-window`. `Conflicts=` mit `getty@tty1`, `autovt@tty1` und `kmsconvt@tty1`,
+  damit kmscon tty1 nicht mehr belegt; nach dem Startlimit kommt `getty@tty1` zur Reparatur. Neuer User-Dienst
+  `saga-raum-pegel` setzt Wiedergabe- und Aufnahmelautstärke, Mikro-Boost und Echo-Unterdrückung aus `[pegel]` in
+  `raum.toml` (ohne Einträge: keine Änderung). `build-rpm.sh` und `build-rechner-rpm.sh` bauen in einem Wegwerf-Container
+  (`podman run --rm`, fedora:45) und nie mehr auf dem Display; Workflow „Raumdisplay (RPM)“ legt die RPMs als Artefakt
+  ab (ohne Signatur, ohne Release). Umstieg von der Handfassung: `raum/README.md`.
 - **Linux: echte App-Version an den Server (2881):** Die Linux-App meldete fest „Hlidskjalf-Linux/1.0“. Jetzt trägt der
   User-Agent die Version der App, dazu sendet sie den Kopf `X-Saga-App: linux/<version>`. Der Server zeigt sie nur dem Admin
   („Geräte & Apps“), damit vor der strengen 2FA-Sperre sichtbar ist, welche Geräte noch alt sind. Nur Plattform und Version,
