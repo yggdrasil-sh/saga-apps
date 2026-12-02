@@ -31,6 +31,12 @@ def _dateien(wurzel):
     return out
 
 
+def _darstellung_einsetzen(body, d):
+    """3039: gemerktes Theme schon im ersten HTML setzen (kein kurzes Hell beim Start); die Oberflaeche uebernimmt danach."""
+    attr = (' data-theme="%s"' % d["theme"] if d.get("theme") else "") + (" data-ruhig" if d.get("ruhig") else "")
+    return body.replace(b'<html lang="de">', b'<html lang="de"' + attr.encode() + b">", 1) if attr else body
+
+
 def _sicherheit(resp, port):
     h = resp.headers
     h["X-Content-Type-Options"] = "nosniff"
@@ -76,6 +82,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
             return web.Response(status=404, text="nicht gefunden")
         with open(p, "rb") as f:
             body = f.read()
+        if request.path in ("/", "/index.html"):
+            body = _darstellung_einsetzen(body, dienst.darstellung())
         return web.Response(body=body, content_type=_TYPEN[os.path.splitext(p)[1]].split(";")[0],
                             charset="utf-8" if "charset" in _TYPEN[os.path.splitext(p)[1]] else None)
 

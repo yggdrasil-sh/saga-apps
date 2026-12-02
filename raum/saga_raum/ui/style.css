@@ -114,6 +114,7 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .eintrag.nachlauf { opacity: .92; transition-property: opacity; transition-timing-function: linear; }
 .eintrag.nachlauf.verblasst { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .eintrag.nachlauf { transition: none; } }
+html[data-ruhig] .eintrag.nachlauf { transition: none; }
 .szenen-knoepfe { display: flex; flex-wrap: wrap; gap: 1.4vh; }
 .timer { display: flex; align-items: center; gap: 2.4vh; }
 .timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -180,6 +181,7 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 .sprache-ueber[data-folge="1"] .folge-lauf { animation: folge-ablauf var(--folge-s, 5s) linear forwards; animation-delay: var(--folge-vor, 0s); }
 @keyframes folge-ablauf { to { stroke-dashoffset: 100; } }
 @media (prefers-reduced-motion: reduce) { .sprache-ueber[data-folge="1"] .folge-lauf { animation-timing-function: steps(10, end); } }
+html[data-ruhig] .sprache-ueber[data-folge="1"] .folge-lauf { animation-timing-function: steps(10, end); }
 @keyframes ring-puls { 0% { transform: scale(.7); opacity: .5; } 100% { transform: scale(1.15); opacity: 0; } }
 @keyframes atmen { 50% { transform: scale(.82); } }
 .sprache-titel { font-size: 4.6vh; font-weight: 600; }
@@ -194,3 +196,4 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 .sprache-karte .kopfzeile.erledigt .text { text-decoration: line-through; color: var(--leise); }
 .timer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .ring::before, .ring .kern, .punkt { animation: none !important; } }
+html[data-ruhig] .ring::before, html[data-ruhig] .ring .kern, html[data-ruhig] .punkt { animation: none !important; }

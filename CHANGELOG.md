@@ -8,6 +8,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Themes ohne Dauerlast (3039):** Im Ruhezustand läuft keine Endlos-Animation mehr (Saga-Schimmer der Uhr,
+  Sayuri-Leuchten, Funkeln, Nebel, Blütenblätter): Die Oberfläche startet jeden Effekt nur alle paar Sekunden für einen
+  einmaligen Durchlauf, dazwischen wird nichts neu gezeichnet. Aussehen und Charakter der Themes bleiben. Die Uhr fasst die
+  Anzeige nur bei neuer Minute an. Neuer Schalter „Bewegung reduzieren“ je Display (`ruhig` aus `/zustand`, Saga ab 3039):
+  `html[data-ruhig]` wirkt wie `prefers-reduced-motion`; fehlt das Feld, gilt aus. Der Dienst merkt sich das letzte Theme
+  und `ruhig` in `einstellungen.json` und liefert beides schon im ersten HTML (kein kurzes Hell beim Start); beim Trennen
+  wird es vergessen. Messskript: `raum/tests/browser/cpu_mess.js` (`SKRIPT=cpu_mess.js sh tests/browser/lauf.sh`).
 - **Raumdisplay: Freigabe der Spracherkennung über Saga greift binnen 30 Sekunden (3046):** Das Display übernimmt `hoeren` aus `/zustand`. Zurückgenommene Freigabe: sofort kein Audio mehr an Saga. Neue Freigabe: eine Gegenprobe mit `GET /hoeren`, danach keine zusätzlichen Anfragen. Ältere Server ohne das Feld: wie bisher alle 10 Minuten.
 - **Raumdisplay: Antwort satzweise sprechen (3050):** Der Sprach-Rechner teilt die Antwort in Sätze (Abkürzungen wie „z. B.“,
   „ca.“, Zahlen und Uhrzeiten wie „3.5“ und „10.30 Uhr“ bleiben heil; Thai ohne Satzpunkt nach Leerraum bzw. Länge; sehr kurze

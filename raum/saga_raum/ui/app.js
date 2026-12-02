@@ -19,14 +19,26 @@
 
   function jetzt() { return new Date(Date.now() + versatz); }
 
+  // Uhr (3039): angezeigt wird nur hh:mm; Formatierer je Zeitzone einmal bauen und die Elemente nur anfassen, wenn sich
+  // die Minute (oder die Zeitzone) aendert. Der Sekundentakt bleibt fuer Timer, Restzeiten und erledigte Punkte.
+  let uhrFormat = null;
+  let uhrMinute = "";
   function uhr() {
     nachlaufPruefen();
     const tz = zeitzone();
     const d = jetzt();
-    const u = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
-    const dt = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: tz }).format(d);
-    document.querySelectorAll(".js-uhr").forEach((e) => { if (e.textContent !== u) e.textContent = u; });
-    document.querySelectorAll(".js-datum").forEach((e) => { if (e.textContent !== dt) e.textContent = dt; });
+    if (!uhrFormat || uhrFormat.tz !== tz) {
+      uhrFormat = { tz, zeit: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }),
+        datum: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: tz }) };
+      uhrMinute = "";
+    }
+    const u = uhrFormat.zeit.format(d);
+    if (u !== uhrMinute) {
+      const dt = uhrFormat.datum.format(d);
+      uhrMinute = u;
+      document.querySelectorAll(".js-uhr").forEach((e) => { if (e.textContent !== u) e.textContent = u; });
+      document.querySelectorAll(".js-datum").forEach((e) => { if (e.textContent !== dt) e.textContent = dt; });
+    }
     restzeiten();
   }
 
@@ -209,6 +221,7 @@
   }
 
   const WENIG_BEWEGUNG = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  const wenigBewegung = () => WENIG_BEWEGUNG.matches || document.documentElement.hasAttribute("data-ruhig");
   const VERBLASSEN_S = 30;
   // Restzeit läuft lokal weiter: in den letzten VERBLASSEN_S Sekunden sanft ausblenden (ohne Animation bei
   // prefers-reduced-motion: dann nur entfernen), danach Zeile (und leer gewordene Rubrik) entfernen
@@ -224,7 +237,7 @@
           if (r && r.classList.contains("rubrik")) r.remove();
           ul.remove();
         }
-      } else if (rest <= VERBLASSEN_S && !li.classList.contains("verblasst") && !WENIG_BEWEGUNG.matches) {
+      } else if (rest <= VERBLASSEN_S && !li.classList.contains("verblasst") && !wenigBewegung()) {
         li.style.transitionDuration = rest.toFixed(1) + "s";
         void li.offsetWidth;
         li.classList.add("verblasst");
@@ -503,10 +516,49 @@
     clearTimeout(pergamentAufbauen.t);
     pergamentAufbauen.t = setTimeout(() => h.classList.remove("pg-bau"), 3600);
   }
+  // Impulse (3039): Dauer-Animationen halten den Browser im Dauerlauf (jede laufende Animation kostet ein Neuzeichnen oder
+  // Compositing je Bild, ohne GPU viel). Die Themes animieren deshalb nichts endlos: Einmal pro Sekunde prueft impulse(), ob
+  // eine "Szene" dran ist, und setzt dann fuer alle Effekte des Themes gleichzeitig die Klasse "an" (themes.css) fuer je einen
+  // Durchlauf (endet mit animationend). alle/ab in Sekunden; anzahl = so viele Elemente der Auswahl gleichzeitig, reihum
+  // bei jeder Szene die naechsten (schritt); drehen = Winkel je Szene (Uebergang in themes.css).
+  const IMPULSE = [
+    { theme: "saga", sel: ".uhr-block > .uhr", alle: 120, ab: 8 },
+    { theme: "saga", sel: ".deko-saga > span", alle: 120, ab: 8, anzahl: 3, schritt: 3 },
+    { theme: "saga", sel: ".uhr-runen", alle: 120, ab: 8, drehen: 15 },
+    { theme: "sayuri", sel: ".uhr-block", alle: 120, ab: 8 },
+    { theme: "sayuri", sel: ".punkt[data-mikro=\"bereit\"]", alle: 120, ab: 8 },
+    { theme: "sayuri", sel: ".deko-sayuri > .nebel", alle: 120, ab: 8, anzahl: 1 },
+    { theme: "sayuri", sel: ".deko-sayuri > .blatt", alle: 120, ab: 8, anzahl: 1 },
+  ];
+  let impulsZaehler = 0;
+  function impulse() {
+    const t = document.documentElement.dataset.theme || "";
+    impulsZaehler++;
+    if (!t || document.hidden || wenigBewegung()) return;
+    IMPULSE.forEach((im) => {
+      if (im.theme !== t || impulsZaehler < im.ab || (impulsZaehler - im.ab) % im.alle !== 0) return;
+      const liste = document.querySelectorAll(im.sel);
+      if (!liste.length) return;
+      const n = Math.floor((impulsZaehler - im.ab) / im.alle);
+      if (im.drehen) { liste[0].style.setProperty("--winkel", (n + 1) * im.drehen + "deg"); return; }
+      for (let k = 0; k < (im.anzahl || 1); k++) {
+        const e = im.anzahl ? liste[(n * (im.schritt || im.anzahl) + k) % liste.length] : liste[0];
+        if (e.classList.contains("an")) continue;
+        e.classList.add("an");
+        e.addEventListener("animationend", () => e.classList.remove("an"), { once: true });
+        e.addEventListener("animationcancel", () => e.classList.remove("an"), { once: true });
+      }
+    });
+  }
+
+  // Darstellung aus /zustand: Theme und "Bewegung reduzieren" (ruhig). Bis zum ersten /zustand gilt der Wert, den der Dienst
+  // vom letzten Lauf gemerkt hat (s.darstellung), damit beim Start nicht kurz Hell erscheint.
   function themaSetzen(s, a) {
-    if (s.zustand && typeof s.zustand.theme === "string") thema = THEMES.includes(s.zustand.theme) ? s.zustand.theme : "";
-    const t = THEMA_ANSICHTEN.includes(a) ? thema : "";
+    const dz = s.zustand || s.darstellung;
+    if (dz && typeof dz.theme === "string") thema = THEMES.includes(dz.theme) ? dz.theme : "";
     const h = document.documentElement;
+    if (dz && dz.ruhig === true) h.setAttribute("data-ruhig", ""); else h.removeAttribute("data-ruhig");
+    const t = THEMA_ANSICHTEN.includes(a) || (a === "start" && !s.zustand && s.darstellung && s.darstellung.theme) ? thema : "";
     const vorher = h.dataset.theme || "";
     if (t) h.dataset.theme = t; else delete h.dataset.theme;
     if (t !== "pergament") { h.classList.remove("pg-bau"); pgSchluessel = null; return; }
@@ -636,7 +688,7 @@
     knoepfe();
     await Tastatur.init($("tastatur"));
     uhr();
-    setInterval(uhr, 1000);
+    setInterval(() => { uhr(); impulse(); }, 1000);
     verbinden();
   }
 

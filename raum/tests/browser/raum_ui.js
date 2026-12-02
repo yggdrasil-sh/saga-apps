@@ -591,6 +591,28 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     const sagaInfo = await page.evaluate(() => ({ deko: getComputedStyle(document.querySelector('.deko-saga')).display,
       uhr: getComputedStyle(document.querySelector('#v-ruhe .uhr')).fontFamily }));
     ok('Saga: Schmuck eingeblendet, Uhr in Fraunces', sagaInfo.deko === 'block' && /^"?Fraunces"?,/.test(sagaInfo.uhr), sagaInfo);
+    // 3039: keine Endlos-Animation im Ruhezustand; Effekte laufen nur als Durchlauf (Klasse "an"); ruhig schaltet sie ab
+    const endlos = () => page.evaluate(() => document.getAnimations().filter((x) => x.effect && x.effect.getComputedTiming().iterations === Infinity).length);
+    ok('Saga: keine Endlos-Animation im Ruhezustand', (await endlos()) === 0, await endlos());
+    await page.evaluate(() => document.querySelector('.deko-saga > span').classList.add('an'));
+    ok('Saga: ein Durchlauf laeuft (Klasse an)', await until(() => page.evaluate(() => document.getAnimations().length > 0), 3000));
+    ok('Saga: Durchlauf endet von selbst (kein Endlos-Lauf)', await until(() => page.evaluate(() => document.getAnimations().length === 0), 8000));
+    await page.evaluate(() => document.querySelectorAll('.an').forEach((e) => e.classList.remove('an')));   // von Hand gesetzt, kein Zuhoerer von impulse()
+    await ctl('/zustand_extra', { theme: 'sayuri' });
+    ok('Sayuri: keine Endlos-Animation im Ruhezustand', await until(async () => (await thema()) === 'sayuri') && (await endlos()) === 0, await endlos());
+    ok('ohne ruhig kein data-ruhig', !(await page.evaluate(() => document.documentElement.hasAttribute('data-ruhig'))));
+    await ctl('/zustand_extra', { theme: 'sayuri', ruhig: true });
+    ok('ruhig: data-ruhig gesetzt', await until(() => page.evaluate(() => document.documentElement.hasAttribute('data-ruhig'))));
+    await page.evaluate(() => document.querySelectorAll('.deko-sayuri > .nebel, .deko-sayuri > .blatt, .uhr-block').forEach((e) => e.classList.add('an')));
+    await sleep(300);
+    const ruhigInfo = await page.evaluate(() => ({ anim: document.getAnimations().length,
+      nebel: getComputedStyle(document.querySelector('.deko-sayuri > .n1')).animationName, blatt: getComputedStyle(document.querySelector('.deko-sayuri > .b1')).display }));
+    ok('ruhig: keine Animation trotz Klasse an, Blaetter ausgeblendet', ruhigInfo.anim === 0 && ruhigInfo.nebel === 'none' && ruhigInfo.blatt === 'none', ruhigInfo);
+    await page.evaluate(() => document.querySelectorAll('.an').forEach((e) => e.classList.remove('an')));
+    await ctl('/zustand_extra', { theme: 'sayuri', ruhig: false });
+    ok('ruhig false: data-ruhig weg', await until(() => page.evaluate(() => !document.documentElement.hasAttribute('data-ruhig'))));
+    await ctl('/zustand_extra', { theme: 'saga' });
+    await until(async () => (await thema()) === 'saga');
     await ctl('/zustand_extra', { theme: 'pergament' });
     ok('Pergament baut sich einmal auf (pg-bau)', await until(async () => (await thema()) === 'pergament' &&
       await page.evaluate(() => document.documentElement.classList.contains('pg-bau'))));

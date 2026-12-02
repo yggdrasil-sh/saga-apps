@@ -1,7 +1,10 @@
 /* Raumdisplay-Themes (Bugs-DB 3027): Saga, Sayuri, Pergament und erzwungenes Dunkel fuer Ruhezustand und Zuhoeren.
    Aktiv nur mit html[data-theme] (app.js setzt es aus /zustand "theme", nur in Ruhe/Offline/Gesperrt und beim Zuhoeren).
    Ohne Attribut ("hell", Standard und aeltere Server) gilt style.css unveraendert. Schriften liegen lokal (OFL, schriften/; IM Fell English unveraendert als TTF wegen Reserved Font Name),
-   kein Abruf aus dem Netz. Nur CSS/SVG-Animationen; prefers-reduced-motion schaltet alle ab. */
+   kein Abruf aus dem Netz. Nur CSS/SVG-Animationen; prefers-reduced-motion und html[data-ruhig] (Schalter je Display) schalten alle ab.
+   CPU (3039): Im Ruhezustand laeuft keine Dauer-Animation. app.js (impulse) startet alle 2 Minuten eine kurze
+   "Szene": alle Effekte des Themes gleichzeitig, je einmal (Klasse "an", endet mit animationend). Dazwischen steht alles
+   still und es wird nichts neu gezeichnet. Jede laufende Animation kostet ohne GPU-Compositing ein Neuzeichnen je Bild. */
 @font-face { font-family: "Fraunces"; src: url("/schriften/fraunces.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Noto Sans Runic"; src: url("/schriften/noto-sans-runic.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: "Cormorant Garamond"; src: url("/schriften/cormorant-garamond.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
@@ -34,25 +37,26 @@ html[data-theme="saga"] .uhr {
   font-family: "Fraunces", Georgia, serif; letter-spacing: -.02em;
   background: linear-gradient(100deg, #c9a45c 15%, #f6e3ae 35%, #c9a45c 55%, #e9c77e 75%, #c9a45c 95%);
   background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: sg-schimmer 14s linear infinite;
 }
+html[data-theme="saga"] .uhr.an { animation: sg-schimmer 6s steps(24) 1; }
 html[data-theme="saga"] .timer .zeit, html[data-theme="saga"] .sprache-titel, html[data-theme="saga"] .sagen { font-family: "Fraunces", Georgia, serif; }
 html[data-theme="saga"] .zeilen li.tag, html[data-theme="saga"] .rubrik { color: var(--blau); }
 html[data-theme="saga"] .deko, html[data-theme="saga"] .deko-saga { display: block; }
 html[data-theme="saga"] .deko-saga > span { position: absolute; font-family: "Noto Sans Runic", sans-serif; color: rgba(240, 207, 134, .7);
-  opacity: .12; animation: sg-funkeln 6s ease-in-out infinite; }
+  opacity: .12; }
+html[data-theme="saga"] .deko-saga > span.an { animation: sg-funkeln 4s ease-in-out 1; }
 html[data-theme="saga"] .deko-saga > span.stern { width: .4vh; height: .4vh; border-radius: 50%; background: #f0cf86; }
 html[data-theme="saga"] .deko-saga > .r1 { left: 7%; top: 14%; font-size: 2.2vh; }
-html[data-theme="saga"] .deko-saga > .r2 { left: 44%; top: 8%; font-size: 1.8vh; animation-duration: 7s; animation-delay: 1.5s; }
-html[data-theme="saga"] .deko-saga > .r3 { left: 58%; top: 88%; font-size: 2vh; animation-delay: 3s; }
-html[data-theme="saga"] .deko-saga > .r4 { left: 92%; top: 62%; font-size: 2.5vh; animation-duration: 8s; animation-delay: .8s; }
-html[data-theme="saga"] .deko-saga > .r5 { left: 3%; top: 78%; font-size: 1.9vh; animation-duration: 6.5s; animation-delay: 2.2s; }
-html[data-theme="saga"] .deko-saga > .s1 { left: 36%; top: 52%; animation-duration: 4s; animation-delay: 1s; }
-html[data-theme="saga"] .deko-saga > .s2 { left: 70%; top: 22%; animation-duration: 5.5s; animation-delay: 2.6s; }
-html[data-theme="saga"] .deko-saga > .s3 { left: 82%; top: 92%; background: #7fa7d9; animation-delay: .4s; }
+html[data-theme="saga"] .deko-saga > .r2 { left: 44%; top: 8%; font-size: 1.8vh; }
+html[data-theme="saga"] .deko-saga > .r3 { left: 58%; top: 88%; font-size: 2vh; }
+html[data-theme="saga"] .deko-saga > .r4 { left: 92%; top: 62%; font-size: 2.5vh; }
+html[data-theme="saga"] .deko-saga > .r5 { left: 3%; top: 78%; font-size: 1.9vh; }
+html[data-theme="saga"] .deko-saga > .s1 { left: 36%; top: 52%; }
+html[data-theme="saga"] .deko-saga > .s2 { left: 70%; top: 22%; }
+html[data-theme="saga"] .deko-saga > .s3 { left: 82%; top: 92%; background: #7fa7d9; }
 html[data-theme="saga"] .uhr-block { position: relative; }
 html[data-theme="saga"] .uhr-runen { display: block; position: absolute; width: 36vh; height: 36vh; left: 10vh; top: 50%;
-  margin-top: -20vh; pointer-events: none; animation: sg-drehen 90s linear infinite; }
+  margin-top: -20vh; pointer-events: none; transform: rotate(var(--winkel, 0deg)); transition: transform 6s ease-in-out; }
 html[data-theme="saga"] .uhr-block > .uhr, html[data-theme="saga"] .uhr-block > .datum { position: relative; }
 .uhr-runen text, .ring-runen text { font-family: "Noto Sans Runic", sans-serif; font-size: 15px; letter-spacing: 9px; }
 html[data-theme="saga"] .sprache-ueber { background: radial-gradient(120vw 90vh at 30% 30%, rgba(19, 32, 47, .97) 0%, rgba(12, 18, 25, .97) 62%); }
@@ -71,7 +75,13 @@ html[data-theme="sayuri"] {
 }
 html[data-theme="sayuri"] .karte { background: rgba(21, 18, 30, .85); border: 1px solid var(--linie); }
 html[data-theme="sayuri"] .uhr { font-family: "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums tabular-nums; color: var(--akzent); letter-spacing: 0;
-  animation: sy-atmen 7s ease-in-out infinite; }
+  text-shadow: 0 0 2.5vh rgba(196, 163, 90, .18); }
+/* Leuchten: ein Schein hinter der Uhr, dessen Deckkraft einmal pro Durchlauf atmet (statt Schatten mit Unschaerfe zu animieren) */
+html[data-theme="sayuri"] .uhr-block { position: relative; }
+html[data-theme="sayuri"] .uhr-block > * { position: relative; }
+html[data-theme="sayuri"] .uhr-block::before { content: ""; position: absolute; left: -4vh; top: -2vh; width: 64vh; height: 28vh; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(196, 163, 90, .20), rgba(196, 163, 90, 0)); opacity: .4; }
+html[data-theme="sayuri"] .uhr-block.an::before { animation: sy-atmen 5s ease-in-out 1; }
 html[data-theme="sayuri"] .datum { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-size: 3.8vh; color: var(--leise); }
 html[data-theme="sayuri"] .titel { font-family: "Cormorant Garamond", Georgia, serif; text-transform: none; letter-spacing: 0;
   font-size: 3.2vh; font-weight: 600; color: var(--text); }
@@ -80,18 +90,22 @@ html[data-theme="sayuri"] .timer .zeit { font-variant-numeric: lining-nums tabul
 html[data-theme="sayuri"] .timer .zeit, html[data-theme="sayuri"] .sprache-titel, html[data-theme="sayuri"] .sagen,
 html[data-theme="sayuri"] .ort { font-family: "Cormorant Garamond", Georgia, serif; }
 html[data-theme="sayuri"] .ort { font-size: 3vh; font-weight: 600; letter-spacing: .3vh; text-transform: uppercase; color: var(--text); }
-html[data-theme="sayuri"] .punkt[data-mikro="bereit"] { background: var(--violett); animation: sy-puls 2.6s ease-in-out infinite; }
+html[data-theme="sayuri"] .punkt[data-mikro="bereit"] { background: var(--violett); }
+html[data-theme="sayuri"] .punkt[data-mikro="bereit"].an { animation: sy-puls 2.6s ease-in-out 1; }
 html[data-theme="sayuri"] .deko, html[data-theme="sayuri"] .deko-sayuri { display: block; }
 html[data-theme="sayuri"] .deko-sayuri > .nebel { position: absolute; border-radius: 50%; }
 html[data-theme="sayuri"] .deko-sayuri > .n1 { left: -14vw; top: -15vh; width: 52vw; height: 52vw;
-  background: radial-gradient(circle, rgba(139, 95, 214, .30) 0%, rgba(139, 95, 214, 0) 65%); animation: sy-treiben1 26s ease-in-out infinite; }
+  background: radial-gradient(circle, rgba(139, 95, 214, .30) 0%, rgba(139, 95, 214, 0) 65%); }
 html[data-theme="sayuri"] .deko-sayuri > .n2 { right: -17vw; bottom: -28vh; width: 58vw; height: 58vw;
-  background: radial-gradient(circle, rgba(178, 83, 107, .20) 0%, rgba(178, 83, 107, 0) 62%); animation: sy-treiben2 32s ease-in-out infinite; }
+  background: radial-gradient(circle, rgba(178, 83, 107, .20) 0%, rgba(178, 83, 107, 0) 62%); }
+html[data-theme="sayuri"] .deko-sayuri > .n1.an { animation: sy-treiben1 6s ease-in-out 1; }
+html[data-theme="sayuri"] .deko-sayuri > .n2.an { animation: sy-treiben2 6s ease-in-out 1; }
 html[data-theme="sayuri"] .deko-sayuri > .blatt { position: absolute; top: 0; width: 1.2vh; height: 1.7vh; border-radius: 1.2vh 0 1.2vh 0;
-  opacity: 0; animation: sy-blatt 21s linear infinite; }
-html[data-theme="sayuri"] .deko-sayuri > .b1 { left: 62%; background: rgba(178, 83, 107, .55); animation-duration: 19s; }
-html[data-theme="sayuri"] .deko-sayuri > .b2 { left: 30%; background: rgba(196, 163, 90, .45); animation-duration: 24s; animation-delay: 7s; }
-html[data-theme="sayuri"] .deko-sayuri > .b3 { left: 88%; background: rgba(139, 95, 214, .5); animation-delay: 13s; }
+  opacity: 0; }
+html[data-theme="sayuri"] .deko-sayuri > .blatt.an { animation: sy-blatt 6s linear 1; }
+html[data-theme="sayuri"] .deko-sayuri > .b1 { left: 62%; background: rgba(178, 83, 107, .55); }
+html[data-theme="sayuri"] .deko-sayuri > .b2 { left: 30%; background: rgba(196, 163, 90, .45); }
+html[data-theme="sayuri"] .deko-sayuri > .b3 { left: 88%; background: rgba(139, 95, 214, .5); }
 html[data-theme="sayuri"] .uhr-zier { display: block; width: min(52vh, 90%); height: 2vh; margin: .6vh 0 0; }
 .uhr-zier path { stroke-dasharray: 420; }
 html[data-theme="sayuri"] .uhr-zier path { animation: sy-zeichnen 4s ease-out 1 both; }
@@ -99,7 +113,7 @@ html[data-theme="sayuri"] .sprache-ueber { background: rgba(13, 11, 20, .95); }
 html[data-theme="sayuri"] .ring::before { border-color: var(--akzent); }
 html[data-theme="sayuri"] .ring .kern { background: radial-gradient(circle at 35% 30%, #a27ce6, #8b5fd6 55%, #4b3575);
   box-shadow: 0 0 8vh rgba(139, 95, 214, .45); }
-@keyframes sy-atmen { 0%, 100% { text-shadow: 0 0 2vh rgba(196, 163, 90, .10); } 50% { text-shadow: 0 0 4vh rgba(196, 163, 90, .38); } }
+@keyframes sy-atmen { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
 @keyframes sy-puls { 0%, 100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
 @keyframes sy-treiben1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(10vw, 7vh) scale(1.15); } }
 @keyframes sy-treiben2 { 0%, 100% { transform: translate(0, 0) scale(1.1); } 50% { transform: translate(-12vw, -6vh) scale(.95); } }
@@ -149,8 +163,11 @@ html[data-theme="pergament"].pg-bau #listen { animation: pg-schreiben 2s ease-in
 @keyframes pg-schreiben { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes pg-rahmen { from { border-color: transparent; } to { border-color: #3a2a1a; } }
 
-/* Bewegung reduzieren: alles Thema-Eigene steht still und ist sofort vollstaendig sichtbar */
+/* Bewegung reduzieren: alles Thema-Eigene steht still und ist sofort vollstaendig sichtbar. Gilt bei der Systemvorgabe
+   und beim Schalter je Display (html[data-ruhig], 3039) - beide Regeln muessen gleich bleiben. */
 @media (prefers-reduced-motion: reduce) {
   html[data-theme] *, html[data-theme] *::before { animation: none !important; transition: none !important; }
   html[data-theme] .deko-sayuri > .blatt { display: none; }
 }
+html[data-ruhig][data-theme] *, html[data-ruhig][data-theme] *::before { animation: none !important; transition: none !important; }
+html[data-ruhig][data-theme] .deko-sayuri > .blatt { display: none; }

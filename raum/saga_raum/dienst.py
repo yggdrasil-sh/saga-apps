@@ -159,6 +159,8 @@ def zustand_bereinigen(z):
             "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30],
             # 3027: Theme des Displays (aeltere Server: fehlt -> "" = Hell wie bisher)
             "theme": z.get("theme") if z.get("theme") in THEMES else "",
+            # 3039: "Bewegung reduzieren" je Display (aeltere Server: fehlt -> aus, es gilt nur die Systemvorgabe)
+            "ruhig": z.get("ruhig") is True,
             # 3045: Folgemodus (aeltere Server: fehlt -> an)
             "folgemodus": z["folgemodus"] if isinstance(z.get("folgemodus"), bool) else True,
             # 3046: Freigabe "Spracherkennung ueber Saga" (aeltere Server: fehlt -> None, dann GET /hoeren alle 10 Minuten)
@@ -253,12 +255,28 @@ class Dienst:
             return "offline"
         return "ruhe"
 
+    def darstellung(self):
+        """3039: Theme und "Bewegung reduzieren": aus dem letzten /zustand, davor aus dem gemerkten Wert (einstellungen.json),
+        damit die Oberflaeche beim Start nicht kurz Hell zeigt. Hell steht als leerer Text."""
+        z = self.zustand if self.zustand is not None else self.einst.werte
+        t = z.get("theme")
+        return {"theme": t if t in THEMES and t != "hell" else "", "ruhig": z.get("ruhig") is True}
+
+    def _darstellung_merken(self, z):
+        neu = {"theme": z.get("theme") if z.get("theme") in THEMES and z.get("theme") != "hell" else "", "ruhig": z.get("ruhig") is True}
+        if neu == {"theme": self.einst.get("theme", ""), "ruhig": self.einst.get("ruhig", False)}:
+            return
+        try:
+            self.einst.setzen(**neu)
+        except OSError as ex:
+            self.log(f"saga-raum: Darstellung nicht gemerkt ({type(ex).__name__})")
+
     def schnappschuss(self):
         return {"v": 1, "version": self.version, "ansicht": self.ansicht(), "jetzt": time.time(),
                 "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
                 "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis,
-                "start_hinweis": self.start_hinweis,
+                "start_hinweis": self.start_hinweis, "darstellung": self.darstellung(),
                 "sprache": self.sprachkette.schnappschuss()}
 
     def beobachten(self, fn):
@@ -399,6 +417,7 @@ class Dienst:
         self.offline_info = None
         self.bestaetigung_bis = 0.0
         self._undo.clear()
+        self._darstellung_merken({"theme": "", "ruhig": False})       # 3039: ohne Konto kein gemerktes Theme
 
     # --- Kopplung ------------------------------------------------------------------------------------------------
     def _link(self, r, code):
@@ -617,6 +636,7 @@ class Dienst:
             self.sperre = None
             self.offline_info = None
             self.zustand = zustand_bereinigen(z)
+            self._darstellung_merken(self.zustand)
             self.sprachkette.server_sprache(self.zustand["sprache"])
             self.sprachkette.server_folgemodus(self.zustand["folgemodus"])
             self.sprachkette.server_hoeren(self.zustand["hoeren"])

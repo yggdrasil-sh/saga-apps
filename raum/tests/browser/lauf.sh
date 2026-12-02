@@ -1,6 +1,7 @@
 #!/bin/sh
 # Browser-Tests der Oberflaeche: Buehne (Attrappe + saga-raum) starten, Playwright-Test, Buehne beenden.
 #   PYTHONPATH=<aiohttp, qrcode> SHOTS=<ordner> sh tests/browser/lauf.sh
+#   SKRIPT=cpu_mess.js statt des Tests: CPU-Messung der Themes
 # Ports (nur 127.0.0.1): RAUM_ATT_PORT 9024, RAUM_UI_PORT 9025, RAUM_CTL_PORT 9026
 set -u
 cd "$(dirname "$0")"
@@ -13,7 +14,7 @@ until curl -fs "$CTL/status" >/dev/null 2>&1; do
   i=$((i + 1)); [ $i -gt 100 ] && { echo "Buehne startet nicht"; kill $P; exit 1; }
   sleep 0.2
 done
-RAUM_UI=http://127.0.0.1:$RAUM_UI_PORT RAUM_CTL=$CTL node raum_ui.js
+RAUM_UI=http://127.0.0.1:$RAUM_UI_PORT RAUM_CTL=$CTL node ${SKRIPT:-raum_ui.js}
 RC=$?
 curl -fs -X POST "$CTL/ende" >/dev/null 2>&1 || kill $P
 wait $P

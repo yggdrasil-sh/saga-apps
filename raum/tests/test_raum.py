@@ -653,6 +653,56 @@ def test_zustand_bereinigen():
     assert z["aktionen"] == [{"id": "s1", "name": "Abend"}] and "fremd" not in z
 
 
+def test_zustand_bereinigen_ruhig():
+    assert zustand_bereinigen({})["ruhig"] is False                       # aeltere Server: aus
+    assert zustand_bereinigen({"ruhig": True})["ruhig"] is True
+    assert zustand_bereinigen({"ruhig": "ja"})["ruhig"] is False and zustand_bereinigen({"ruhig": 1})["ruhig"] is False
+
+
+def test_darstellung_wird_gemerkt_und_beim_start_sofort_geliefert():
+    """3039: Theme und "Bewegung reduzieren" ueberleben den Neustart (einstellungen.json), die Oberflaeche bekommt sie vor
+    dem ersten /zustand - im Schnappschuss und schon im ersten HTML (kein kurzes Hell); Entkoppeln vergisst sie."""
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            assert d.darstellung() == {"theme": "", "ruhig": False}
+            att.zustand_extra = {"theme": "sayuri", "ruhig": True}
+            d.starten()
+            await warte_bis(lambda: d.zustand is not None, was="zustand")
+            assert d.darstellung() == {"theme": "sayuri", "ruhig": True}
+            assert d.schnappschuss()["darstellung"] == {"theme": "sayuri", "ruhig": True}
+            # frischer Dienst (Neustart), noch ohne /zustand: Wert aus der Datei
+            d2 = Dienst(d.k, sp, Einstellungen(tmp), "raum/9.9.9-test", ssl_kontext=att.client_ssl(), log=logs.append)
+            assert d2.zustand is None and d2.darstellung() == {"theme": "sayuri", "ruhig": True}
+            assert d2.schnappschuss()["darstellung"] == {"theme": "sayuri", "ruhig": True}
+            r2 = web.AppRunner(app_bauen(d2, P_UI + 7), access_log=None)
+            await r2.setup()
+            await web.TCPSite(r2, "127.0.0.1", P_UI + 7).start()
+            try:
+                async with aiohttp.ClientSession() as cs:
+                    async with cs.get(f"http://127.0.0.1:{P_UI + 7}/") as r:
+                        html = await r.text()
+                assert '<html lang="de" data-theme="sayuri" data-ruhig>' in html
+            finally:
+                await r2.cleanup()
+            # Hell steht als leerer Wert: kein Attribut
+            att.zustand_extra = {"theme": "hell"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.darstellung() == {"theme": "", "ruhig": False}, was="hell")
+            assert Einstellungen(tmp).get("theme") == "" and Einstellungen(tmp).get("ruhig") is False
+            async with aiohttp.ClientSession() as cs:
+                async with cs.get(UI + "/") as r:
+                    assert '<html lang="de">' in await r.text()
+            # Entkoppeln: gemerktes Theme weg
+            att.zustand_extra = {"theme": "saga", "ruhig": True}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.darstellung()["theme"] == "saga", was="saga")
+            await d.trennen()
+            assert Einstellungen(tmp).get("theme") == "" and Einstellungen(tmp).get("ruhig") is False
+            assert d.darstellung() == {"theme": "", "ruhig": False}
+    run(t())
+
+
 def test_zustand_bereinigen_checklisten_seite():
     """3044: Checklisten-Seite mit Rubriken; Gruppen nur mit Eintraegen der flachen Liste, Rest ohne Titel am Ende;
     Datenbank-Listen ohne gruppen; bis 20 Listen (10 Datenbanken + 10 Seiten)."""
