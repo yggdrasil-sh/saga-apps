@@ -6,9 +6,11 @@ geht nur an POST /api/raum/v1/hoeren). Der Rechner (saga_raum.rechner, eigener D
 Pegel und den erkannten Text ueber /run/saga-raum-rechner/steuer.sock.
 
 Ablauf je Aeusserung: text -> POST /sprache {text, sprache, gespraech} -> Karten und Timer uebernehmen, "sagen" an den
-Rechner (Piper) -> bei weiter_zuhoeren hoert der Rechner ohne Wake Word weiter, die naechste Aeusserung geht mit
-derselben gespraech-ID (gilt beim Server 90 s). Fehler von Saga werden ausgesprochen (Feld "sagen" der Antwort oder ein
-eigener kurzer Satz); die Oberflaeche bleibt bedienbar.
+Rechner (Piper) -> im Folgemodus (3045, je Display abschaltbar, Standard an) hoert der Rechner nach jeder KI-Antwort
+("ki": true in der Antwort; nicht nach Schnellweg und Fehlern) ca. 5 s ohne Wake Word weiter, erst wenn Piper fertig ist;
+die naechste Aeusserung geht mit derselben gespraech-ID (gilt beim Server 90 s). Hoechstens FOLGE_MAX Aeusserungen
+hintereinander ohne Wake Word. Aelterer Server ohne "ki": wie frueher nur bei weiter_zuhoeren (Frage mit "?").
+Fehler von Saga werden ausgesprochen (Feld "sagen" der Antwort oder ein eigener kurzer Satz); die Oberflaeche bleibt bedienbar.
 
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
 Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen."""
@@ -31,6 +33,7 @@ ANTWORT_ZEIGEN_S = 8.0            # Antwort nach dem Sprechen noch so lange zeig
 ANTWORT_UNDO_S = 20.0             # ... mit Rueckgaengig-Knopf laenger
 ANTWORT_TEXT_S = 30.0             # ... nur als Text (keine Stimme fuer die Sprache, 3022) - zum Lesen
 KARTEN_MAX = 6
+FOLGE_MAX = 5                     # so viele Aeusserungen hintereinander ohne Wake Word, dann wieder Wake Word (3045)
 
 TEXTE = {
     "offline": "Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal.",
@@ -71,6 +74,12 @@ class Sprachkette:
         self.rechner = None              # letzter Status des Rechners
         self.phase = "ruhe"              # ruhe | hoert | denkt | antwort
         self.folge = False
+        self.folge_s = 0.0               # Dauer des Zuhoerens ohne Wake Word (Ring), 0 = nicht im Folgemodus
+        self.folge_seit = 0.0            # Beginn dieses Zuhoerens (Unix-Zeit, fuer den Ring)
+        self.stimme = False              # im Folgemodus: es wird schon gesprochen (Ring ausblenden)
+        self.folgemodus = True           # aus /zustand (je Display); fehlt es (aelterer Server): an
+        self._aufn_folge = False         # laeuft/lief die Aufnahme ohne Wake Word?
+        self._kette = 0                  # Aeusserungen hintereinander ohne Wake Word
         self.pegel = 0.0
         self.erkannt = ""
         self.sagen = ""
@@ -108,11 +117,14 @@ class Sprachkette:
         m, grund = self.mikro()
         r = self.rechner or {}
         return {"mikro": m, "grund": grund, "grund_text": MIKRO_GRUENDE.get(grund, ""), "wachwort": bool(r.get("wach")),
-                "phase": self.phase, "folge": self.folge, "pegel": self.pegel, "erkannt": self.erkannt, "sagen": self.sagen,
+                "phase": self.phase, "folge": self.folge, "folge_s": self.folge_s, "folge_seit": self.folge_seit,
+                "stimme": self.stimme, "pegel": self.pegel, "erkannt": self.erkannt, "sagen": self.sagen,
                 "sagen_sprache": self.sagen_sprache, "nur_text": self.nur_text, "karten": self.karten, "bis": self.bis}
 
     def _phase(self, p, **kw):
         self.phase = p
+        if not (p == "hoert" and kw.get("folge")):
+            self.folge_s, self.stimme = 0.0, False
         for k, v in kw.items():
             setattr(self, k, v)
         self.d.melden()
@@ -165,13 +177,17 @@ class Sprachkette:
         self.gespraech = None
         self.lage()
 
+    def server_folgemodus(self, v):
+        """Folgemodus aus /zustand (3045): bool; fehlt er (aelterer Server) oder ist er unbrauchbar, gilt "an"."""
+        self.folgemodus = v if isinstance(v, bool) else True
+
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""
         e = {"cmd": "einstellen", "aktiv": self.aktiv(), "sprache": self.sprache, "rueckfall": self.rueckfall}
         if self._w is not None and e != self._gesendet and self.senden(e):
             self._gesendet = e
             if not e["aktiv"] and self.phase != "ruhe":
-                self.phase, self.folge = "ruhe", False
+                self.phase, self.folge, self.folge_s = "ruhe", False, 0.0
 
     async def _lauf(self):
         pause = 1.0
@@ -241,14 +257,20 @@ class Sprachkette:
             self.d.melden()
         elif ev in ("wach", "zuhoeren"):
             folge = ev == "zuhoeren" and d.get("folge") is True
-            if ev == "wach" or not folge:
+            self._aufn_folge = folge
+            if not folge:
+                self._kette = 0
                 self._phase("hoert", folge=False, pegel=0.0, erkannt="", sagen="", karten=[], bis=0.0, nur_text=False)
             else:
-                self._phase("hoert", folge=True, pegel=0.0, erkannt="", bis=0.0)
+                fs = d.get("frist_s")
+                fs = float(fs) if isinstance(fs, (int, float)) and not isinstance(fs, bool) and 0 < fs <= 30 else 0.0
+                self._phase("hoert", folge=True, pegel=0.0, erkannt="", bis=0.0, folge_s=fs, folge_seit=time.time())
         elif ev == "pegel":
             v = d.get("v")
             if self.phase == "hoert" and isinstance(v, (int, float)):
                 self.pegel = max(0.0, min(1.0, float(v)))
+                if self.folge and d.get("stimme") is True:
+                    self.stimme = True
                 self.d.melden()
         elif ev == "erkenne":
             if self.phase == "hoert":
@@ -261,7 +283,10 @@ class Sprachkette:
             text = _s(d.get("text"), TEXT_MAX)
             alt = self._mess
             self._mess = {k: d.get(k) if d.get(k) is not None else alt.get(k) for k in ("t_satzende", "stt_s", "stille_s")}
-            if not text:
+            if not text and self._aufn_folge:                  # Folgemodus: nichts erkannt (Rauschen) -> still zurueck (3045)
+                self.senden({"cmd": "abbrechen"})
+                self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
+            elif not text:
                 self._starte(self._lokal_sagen(TEXTE["stt"] if d.get("fehler") == "stt" else TEXTE["leer"]))
             else:
                 self._starte(self._antworten(text))
@@ -314,21 +339,28 @@ class Sprachkette:
         self._mess["stt_s"] = round(time.monotonic() - t0, 3)
         text = _s(r.get("text"), TEXT_MAX)
         if not text:
-            await self._lokal_sagen(TEXTE["leer"])
+            if self._aufn_folge:
+                self.senden({"cmd": "abbrechen"})
+                self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
+            else:
+                await self._lokal_sagen(TEXTE["leer"])
             return
         await self._antworten(text)
 
     async def _antworten(self, text):
         self._phase("denkt", erkannt=text)
+        self._kette = self._kette + 1 if self._aufn_folge else 0
         d = self.d
         token = await asyncio.to_thread(d._token)
         gid = self.gespraech if self.gespraech and time.monotonic() < self.gespraech_bis else None
         sprache = self.sprache           # Saga antwortet in der Sprache des Displays, auch ohne Stimme dafuer (3022)
         t0 = time.monotonic()
+        ki, alt_frage = None, False
         try:
             if token is None:
                 raise Gesperrt(0, "nicht_gekoppelt")
             r = await d._client().sprache(token, text, sprache, gid)
+            ki, alt_frage = r.get("ki"), r.get("weiter_zuhoeren") is True
         except (Entkoppelt, Gesperrt, NichtAngemeldet) as ex:
             self._fehler_melden(ex)
             d.jetzt_abfragen()
@@ -364,7 +396,12 @@ class Sprachkette:
         antwort_sprache = r.get("sprache") if r.get("sprache") in SPRACHEN else sprache
         if not sagen:
             sagen, antwort_sprache = TEXTE["fehler"], "de"
-        weiter = r.get("weiter_zuhoeren") is True
+        # 3045: Folgemodus nur nach einer echten KI-Antwort ("ki": true; nicht Schnellweg, nicht Fehler) und mit Grenze;
+        # aelterer Server ohne "ki": wie bisher nur bei einer Frage ("?"), und nur, wenn der Folgemodus nicht aus ist
+        if isinstance(ki, bool):
+            weiter = ki and self.folgemodus and self._kette < FOLGE_MAX
+        else:
+            weiter = alt_frage and self.folgemodus and self._kette < FOLGE_MAX
         danach = "zuhoeren" if weiter else "ruhe"
         nur_text = not self.stimme_da(antwort_sprache) and antwort_sprache != "de"
         self._phase("antwort", sagen=sagen, karten=karten, folge=False, bis=0.0, nur_text=nur_text,
@@ -450,6 +487,8 @@ class Sprachkette:
                     self.senden({"cmd": "sagen", "ton": "wecker", "sprache": "de", "danach": "ruhe",
                                  "text": f"Der Timer {name} ist abgelaufen." if name else "Dein Timer ist abgelaufen."})
                 self.d.melden()
+            if self.phase == "hoert" and ab:                # Wecker bricht die Aufnahme im Rechner ab (auch das Folge-Zuhoeren)
+                self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
             if self.phase == "antwort" and self.bis and jetzt > self.bis:
                 self._phase("ruhe", erkannt="", sagen="", karten=[], bis=0.0)
             if self.aktiv() and time.monotonic() >= self._hoeren_naechste:

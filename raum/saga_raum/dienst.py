@@ -107,7 +107,9 @@ def zustand_bereinigen(z):
             # 3018: wirksame Sprache und Name des Assistenten (aeltere Server: fehlen -> "" bzw. raum.toml)
             "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30],
             # 3027: Theme des Displays (aeltere Server: fehlt -> "" = Hell wie bisher)
-            "theme": z.get("theme") if z.get("theme") in THEMES else ""}
+            "theme": z.get("theme") if z.get("theme") in THEMES else "",
+            # 3045: Folgemodus (aeltere Server: fehlt -> an)
+            "folgemodus": z["folgemodus"] if isinstance(z.get("folgemodus"), bool) else True}
 
 
 async def _thread_ganz(fn, *args):
@@ -563,6 +565,7 @@ class Dienst:
             self.offline_info = None
             self.zustand = zustand_bereinigen(z)
             self.sprachkette.server_sprache(self.zustand["sprache"])
+            self.sprachkette.server_folgemodus(self.zustand["folgemodus"])
             self.melden()
             await self._warten(self.zustand_s)
 

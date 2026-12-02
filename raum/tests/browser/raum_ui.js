@@ -418,6 +418,28 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await ctl('/zustand_extra', {});
     ok('ohne Sprache von Saga wieder raum.toml (de)', await until(async () => {
       const e = (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'einstellen').pop(); return e && e.sprache === 'de'; }));
+    // 3045: Folgemodus - Ring laeuft ab, in allen Themes sichtbar (Kontrast), weg sobald gesprochen wird
+    const ringInfo = () => page.evaluate(() => { const l = document.querySelector('.folge-lauf'), b = document.querySelector('.folge-bahn');
+      const r = document.querySelector('.folge-ring'); const cs = getComputedStyle(l);
+      return { an: getComputedStyle(r).display !== 'none', dauer: cs.animationDuration, lauf: cs.stroke, bahn: getComputedStyle(b).stroke,
+        titel: document.getElementById('sprache-titel').textContent, folge: document.getElementById('sprache').dataset.folge }; });
+    const nSagen = async () => (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'sagen').length;
+    const sagen0 = await nSagen();
+    for (const th of ['', 'dunkel', 'saga', 'sayuri', 'pergament']) {
+      await ctl('/zustand_extra', th ? { theme: th } : {});
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
+      await ctl('/rechner_ev', { ev: 'zuhoeren', folge: true, frist_s: 5 });
+      ok('Folgemodus sichtbar (' + (th || 'hell') + ')', await until(async () => (await ringInfo()).an));
+      const ri = await ringInfo();
+      ok('Ring: 5 s, Text "weiter zu", Farben gesetzt (' + (th || 'hell') + ')', ri.dauer === '5s' && /weiter zu/.test(ri.titel) && ri.lauf !== ri.bahn && ri.folge === '1', ri);
+      if (th === 'saga' || th === '') await shot('raum-folge-' + (th || 'hell') + '.png');
+      await ctl('/rechner_ev', { ev: 'pegel', v: 0.7, stimme: true });
+      ok('Ring weg sobald gesprochen wird (' + (th || 'hell') + ')', await until(async () => !(await ringInfo()).an));
+      await ctl('/rechner_ev', { ev: 'leer' });
+      ok('Stille im Folgemodus: zurueck in Ruhe, nichts gesagt (' + (th || 'hell') + ')', await until(() => page.isHidden('#sprache')) &&
+        (await nSagen()) === sagen0);
+    }
+    await ctl('/zustand_extra', {});
     // 3027: Theme aus /zustand; ohne Feld oder "hell" kein Attribut und kein Schmuck (Standard unveraendert)
     const thema = () => page.evaluate(() => document.documentElement.dataset.theme || '');
     ok('Ohne theme kein data-theme, Schmuck verborgen', (await thema()) === '' && await page.isHidden('.deko') && await page.isHidden('.uhr-runen'));

@@ -159,6 +159,17 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 .sprache-ueber[data-phase="denkt"] .ring::before { animation: none; opacity: .2; }
 .sprache-ueber[data-phase="denkt"] .ring .kern { animation: atmen 1.4s ease-in-out infinite; opacity: .75; }
 .sprache-ueber[data-phase="antwort"] .ring { display: none; }
+/* Folgemodus (3045): Ring laeuft in --folge-s Sekunden ab (Zuhoeren ohne Wake Word); weg, sobald jemand spricht */
+.folge-ring { display: none; position: absolute; inset: -2.4vh; width: calc(100% + 4.8vh); height: calc(100% + 4.8vh);
+  transform: rotate(-90deg); pointer-events: none; }
+.folge-bahn, .folge-lauf { fill: none; stroke-width: 3; }
+.folge-bahn { stroke: var(--rand); opacity: .55; }
+.folge-lauf { stroke: var(--akzent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 0; }
+.sprache-ueber[data-phase="hoert"][data-folge="1"] .folge-ring { display: block; }
+.sprache-ueber[data-stimme="1"] .folge-ring { display: none !important; }
+.sprache-ueber[data-folge="1"] .folge-lauf { animation: folge-ablauf var(--folge-s, 5s) linear forwards; animation-delay: var(--folge-vor, 0s); }
+@keyframes folge-ablauf { to { stroke-dashoffset: 100; } }
+@media (prefers-reduced-motion: reduce) { .sprache-ueber[data-folge="1"] .folge-lauf { animation-timing-function: steps(10, end); } }
 @keyframes ring-puls { 0% { transform: scale(.7); opacity: .5; } 100% { transform: scale(1.15); opacity: 0; } }
 @keyframes atmen { 50% { transform: scale(.82); } }
 .sprache-titel { font-size: 4.6vh; font-weight: 600; }

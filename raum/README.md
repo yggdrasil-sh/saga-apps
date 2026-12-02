@@ -100,6 +100,12 @@ Saga …, Ausgabe …)`), nie Text.
 schickt `saga-raum` die Aufnahme als WAV an `POST /api/raum/v1/hoeren` statt sie lokal zu erkennen. Scheitert das,
 erkennt der Rechner lokal.
 
+**Folgemodus (3045):** Nach jeder KI-Antwort (Feld `ki` der Antwort; nicht Schnellweg, nicht Fehler) hört der Rechner nach dem Ende der
+Sprachausgabe `folge_start_s` (5 s) ohne Wake Word weiter zu; die Oberfläche zeigt dazu einen ablaufenden Ring (Ereignis `zuhoeren`
+mit `frist_s`, Ereignis `pegel` mit `stimme`). Ohne Sprache geht es still zurück zum Wake Word, nichts wird erkannt oder gesendet;
+mit Sprache läuft die normale Kette, höchstens 5 Äußerungen hintereinander. Je Display abschaltbar (`/zustand`-Feld `folgemodus`,
+Standard an, fehlt es: an; aus = nie ohne Wake Word).
+
 **Selbsthören:** Während der eigenen Ausgabe und 0,3 s danach verwirft der Rechner das Mikrofon und setzt das Wake Word
 danach zurück. Echo-Unterdrückung (PipeWire echo-cancel) ist nicht eingerichtet; Reden während der Ausgabe
 unterbricht sie deshalb nicht.

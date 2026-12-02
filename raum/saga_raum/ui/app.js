@@ -324,6 +324,23 @@
     return box;
   }
 
+  // Folgemodus (3045): Ring laeuft ab (CSS-Animation, Dauer und Fortschritt aus dem Zustand); neu gestartet nur bei neuem Zuhoeren
+  let folgeMarke = "";
+  function folgeRing(o, sp, aktiv) {
+    const an = aktiv && sp.phase === "hoert" && sp.folge === true && sp.folge_s > 0;
+    o.dataset.folge = an ? "1" : "0";
+    o.dataset.stimme = an && sp.stimme === true ? "1" : "0";
+    const marke = an ? String(sp.folge_seit) : "";
+    if (marke === folgeMarke) return;
+    folgeMarke = marke;
+    if (!an) return;
+    const vor = Math.min(sp.folge_s, Math.max(0, (Date.now() / 1000) - (sp.folge_seit || 0)));
+    o.style.setProperty("--folge-s", sp.folge_s + "s");
+    o.style.setProperty("--folge-vor", "-" + vor.toFixed(2) + "s");
+    const l = o.querySelector(".folge-lauf");           // Animation neu starten
+    l.style.animation = "none"; void l.getBoundingClientRect(); l.style.animation = "";
+  }
+
   function spracheZeichnen(s) {
     const sp = s.sprache || { mikro: "aus", phase: "ruhe" };
     const o = $("sprache");
@@ -331,6 +348,7 @@
     o.hidden = !aktiv;
     o.dataset.phase = sp.phase || "ruhe";
     $("sprache-ring").style.setProperty("--pegel", String(sp.pegel || 0));
+    folgeRing(o, sp, aktiv);
     if (!aktiv) { o.dataset.marke = ""; return; }
     const titel = sp.phase === "hoert" ? (sp.folge ? "Ich höre weiter zu …" : "Ich höre zu …")
       : sp.phase === "denkt" ? "Einen Moment …" : "";

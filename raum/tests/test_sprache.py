@@ -237,9 +237,13 @@ def test_rechner_weiter_zuhoeren_ohne_wake_word():
         r.befehl({"cmd": "sagen", "text": "Auf welche Liste?", "sprache": "de", "danach": "zuhoeren"})
         fertig_melden(r, helfer)
         assert r.zustand == "aufnahme" and steuer.evs("zuhoeren")[-1]["folge"] is True
+        assert steuer.evs("zuhoeren")[-1]["frist_s"] == 5.0           # 3045: Ring im Display
         uhr.t += 0.5
-        speisen(r, uhr, [block()] * int(6.5 / rmod.BLOCK_S))          # keine Antwort -> nach 6 s leer
+        speisen(r, uhr, [block()] * int(4.0 / rmod.BLOCK_S))
+        assert not steuer.evs("leer") and r.zustand == "aufnahme"     # noch innerhalb der 5 s
+        speisen(r, uhr, [block()] * int(1.5 / rmod.BLOCK_S))          # keine Antwort -> nach 5 s leer
         assert steuer.evs("leer") and r.zustand == "lauschen"
+        assert not steuer.evs("text") and not steuer.evs("aufnahme")  # nichts erkannt, nichts verschickt
 
 
 def test_rechner_ohne_stimme_und_ohne_erkennung():
@@ -1106,3 +1110,101 @@ def test_echter_rechner_meldet_vor_jeder_aeusserung_wach_oder_zuhoeren():
             with contextlib.suppress(asyncio.CancelledError):
                 await lesen
     run(t())
+
+
+# --- Folgemodus (3045) ------------------------------------------------------------------
+async def frage(att, d, ra, antwort, folge=False, text="frage"):
+    """Eine Aeusserung (nach Wake Word oder im Folgemodus) mit der gegebenen Antwort des Servers; liefert das sagen-Kommando."""
+    n = len(ra.letzte("sagen"))
+    att.sprache_antworten.append(antwort)
+    ra.senden({"ev": "zuhoeren", "folge": True, "frist_s": 5.0} if folge else {"ev": "wach"})
+    await warte_bis(lambda: d.sprachkette.phase == "hoert" and d.sprachkette.folge == folge, was="hoert")
+    ra.senden({"ev": "text", "text": text})
+    await warte_bis(lambda: len(ra.letzte("sagen")) > n, was="sagen")
+    return ra.letzte("sagen")[-1]
+
+
+def test_folgemodus_nur_nach_ki_antwort():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            assert d.sprachkette.folgemodus is True                      # fehlt in /zustand -> an
+            ki = {"sagen": "Antwort.", "sprache": "de", "ki": True, "weiter_zuhoeren": False}
+            assert (await frage(att, d, ra, dict(ki), text="a"))["danach"] == "zuhoeren"
+            schnell = {"sagen": "Zwei Eintraege.", "sprache": "de", "ki": False, "schnellweg": True, "weiter_zuhoeren": False}
+            assert (await frage(att, d, ra, schnell, text="b"))["danach"] == "ruhe"
+            assert (await frage(att, d, ra, (502, {"sagen": "Fehler.", "karten": [], "client_actions": []}, {}), text="c"))["danach"] == "ruhe"
+            assert (await frage(att, d, ra, (429, {"sagen": "Zu viele."}, {}), text="d"))["danach"] == "ruhe"
+            ablehnung = {"sagen": "Dabei kann ich nicht helfen.", "sprache": "de", "ki": False}
+            assert (await frage(att, d, ra, ablehnung, text="e"))["danach"] == "ruhe"
+            # aelterer Server ohne "ki": wie frueher nur bei einer Frage
+            assert (await frage(att, d, ra, {"sagen": "Welche?", "sprache": "de", "weiter_zuhoeren": True}, text="f"))["danach"] == "zuhoeren"
+            assert (await frage(att, d, ra, {"sagen": "Okay.", "sprache": "de"}, text="g"))["danach"] == "ruhe"
+    run(t())
+
+
+def test_folgemodus_aus_und_kette_begrenzt():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ki = lambda: {"sagen": "Antwort.", "sprache": "de", "ki": True}  # noqa: E731
+            att.zustand_extra = {"folgemodus": False}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.sprachkette.folgemodus is False, was="aus")
+            assert (await frage(att, d, ra, ki(), text="a"))["danach"] == "ruhe"
+            # auch bei einer Frage ("?") ohne Folgemodus nie ohne Wake Word
+            assert (await frage(att, d, ra, {"sagen": "Welche?", "sprache": "de", "ki": True, "weiter_zuhoeren": True}, text="b"))["danach"] == "ruhe"
+            att.zustand_extra = {"folgemodus": "ja"}                      # unbrauchbar -> an
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.sprachkette.folgemodus is True, was="an")
+            # Kette: nach dem Wake Word hoechstens FOLGE_MAX Aeusserungen ohne Wake Word
+            from saga_raum.sprache import FOLGE_MAX
+            assert (await frage(att, d, ra, ki(), text="w"))["danach"] == "zuhoeren"
+            for i in range(FOLGE_MAX - 1):
+                assert (await frage(att, d, ra, ki(), folge=True, text=f"f{i}"))["danach"] == "zuhoeren", i
+            assert (await frage(att, d, ra, ki(), folge=True, text="letzte"))["danach"] == "ruhe"
+            # neues Wake Word beginnt die Kette neu
+            assert (await frage(att, d, ra, ki(), text="neu"))["danach"] == "zuhoeren"
+    run(t())
+
+
+def test_folge_ring_zustand_stille_und_stimme():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ra.senden({"ev": "zuhoeren", "folge": True, "frist_s": 5.0})
+            await warte_bis(lambda: d.sprachkette.folge, was="folge")
+            sp = d.schnappschuss()["sprache"]
+            assert sp["folge_s"] == 5.0 and abs(sp["folge_seit"] - time.time()) < 3 and sp["stimme"] is False
+            ra.senden({"ev": "pegel", "v": 0.6, "stimme": True})
+            await warte_bis(lambda: d.sprachkette.stimme, was="stimme")
+            ra.senden({"ev": "leer"})                                    # Stille im Folgemodus: still zurueck
+            await warte_bis(lambda: d.sprachkette.phase == "ruhe", was="ruhe")
+            await asyncio.sleep(0.2)
+            sp = d.schnappschuss()["sprache"]
+            assert sp["folge_s"] == 0.0 and sp["stimme"] is False and not ra.letzte("sagen") and sp["sagen"] == ""
+            # frist_s unsinnig -> kein Ring
+            ra.senden({"ev": "zuhoeren", "folge": True, "frist_s": -3})
+            await warte_bis(lambda: d.sprachkette.folge, was="folge")
+            assert d.sprachkette.folge_s == 0.0
+            # Wecker bricht das Zuhoeren ab: Anzeige geht in Ruhe
+            d.timer.append({"id": "x", "name": "", "ende": time.time() + 0.1, "dauer": 1})
+            await warte_bis(lambda: d.sprachkette.phase == "ruhe", timeout=5, was="Wecker")
+            assert [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"]
+    run(t())
+
+
+def test_folge_leerer_text_still():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ra.senden({"ev": "zuhoeren", "folge": True, "frist_s": 5.0})
+            await warte_bis(lambda: d.sprachkette.folge, was="folge")
+            ra.senden({"ev": "text", "text": ""})
+            await warte_bis(lambda: ra.letzte("abbrechen"), was="abbrechen")
+            await warte_bis(lambda: d.sprachkette.phase == "ruhe", was="ruhe")
+            assert not ra.letzte("sagen") and not att.sprache_anfragen
+    run(t())
+
+
+def test_zustand_bereinigen_folgemodus():
+    from saga_raum.dienst import zustand_bereinigen
+    assert zustand_bereinigen({})["folgemodus"] is True
+    assert zustand_bereinigen({"folgemodus": False})["folgemodus"] is False
+    assert zustand_bereinigen({"folgemodus": "nein"})["folgemodus"] is True

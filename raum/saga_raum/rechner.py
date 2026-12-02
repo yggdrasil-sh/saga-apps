@@ -17,7 +17,7 @@ zurueckgesetzt - das Display hoert sich so nicht selbst.
 
 Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
 hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
-Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgefrage 6 s)."""
+Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgemodus ohne Wake Word 5 s, Ticket 3045)."""
 import argparse
 import io
 import os
@@ -53,7 +53,7 @@ STANDARD = {
     "ruhe_s": 0.3,
     "max_s": 8.0,
     "start_s": 4.0,
-    "folge_start_s": 6.0,
+    "folge_start_s": 5.0,
     "nachlauf_s": 0.3,
     "steuer_benutzer": "saga-raum",
     "audio_gruppe": "saga-raum-audio",
@@ -347,7 +347,7 @@ class Rechner:
         self._auf = {"start": None, "bloecke": [], "ruhe": [], "schwelle": None, "gesprochen": False, "leise": 0.0,
                      "stimme_t": None, "folge": folge, "n": 0, "frist": self.uhr() + self.k["max_s"] + 3.0}
         self._setze("aufnahme")
-        self.melden({"ev": "zuhoeren", "folge": folge})
+        self.melden({"ev": "zuhoeren", "folge": folge, **({"frist_s": self.k["folge_start_s"]} if folge else {})})
 
     # --- Audio -------------------------------------------------------------------------------------------------------
     def audio(self, b, t):
@@ -400,7 +400,7 @@ class Rechner:
         else:
             a["leise"] += BLOCK_S
         if a["n"] % 2 == 0:
-            self.melden({"ev": "pegel", "v": round(min(1.0, rms / (a["schwelle"] * 4)), 2)})
+            self.melden({"ev": "pegel", "v": round(min(1.0, rms / (a["schwelle"] * 4)), 2), "stimme": a["gesprochen"]})
         start_s = k["folge_start_s"] if a["folge"] else k["start_s"]
         if a["gesprochen"] and (a["leise"] + 1e-9 >= k["stille_s"] or seit >= k["max_s"]):
             self._aufnahme_fertig()
