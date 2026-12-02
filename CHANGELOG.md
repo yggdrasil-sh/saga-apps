@@ -57,6 +57,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   ein Hinweis in der Startansicht. Ein Fehler beim Sichern des Verzeichnisses (Dateisystem ohne fsync für Verzeichnisse) lässt das
   Speichern nicht mehr scheitern. Die gespeicherte Saga-Adresse wird beim Laden erneut geprüft. Der Kopplungs-Link wird mit
   IDN und Punycode gleich verglichen; die Log-Warnung nennt Saga-Adresse des Displays und `BASE_URL`.
+- **Raumdisplay: keine fremde Sprache mit deutscher Stimme mehr (3029):** Fehlertexte, die Saga ohne `sagen`/`sprache` schickt
+  (älterer Server: 429 zu viele Anfragen, 500), liest das Display nicht mehr vor, denn sie stehen in der Sprache des Kontos;
+  es nimmt einen eigenen deutschen Satz. Der Timer-Name wird nur vorgelesen, wenn er in lateinischer Schrift steht; ein
+  Thai- oder russischer Name erscheint im Hinweis, gesprochen wird „Dein Timer ist abgelaufen.“
 - **Raumdisplay: Bildschirmtastatur und Felder barrierefrei (3005):** Felder mit Rolle, Namen, Fehlerbeschreibung und Ansage für Screenreader
   (Passwort verborgen), Tastatur per Pfeiltasten, Enter und Leertaste bedienbar (Roving Tabindex), Fokusring nur bei Tastaturbedienung,
   Kontraste nach WCAG AA, Ziele mindestens 44 px. Touch-Verhalten unverändert.

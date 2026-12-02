@@ -697,6 +697,51 @@ def test_kette_fehler_werden_gesagt(fall):
     run(t())
 
 
+def test_kette_fehler_ohne_sagen_nie_fremde_sprache_mit_deutscher_stimme():
+    """3029: aelterer Server liefert 429/500 nur mit "error" in der Kontosprache (hier Thai): eigener deutscher Satz mit
+    sprache de, nie der fremde Text; liefert der Server sagen + sprache, gilt das (ohne Stimme nur als Text)."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.sprache_antworten.append((429, {"code": "raum_zu_viele", "error": "คำขอมากเกินไป – โปรดรอสักครู่"}, {"Retry-After": "5"}))
+            att.sprache_antworten.append((500, {"code": "raum_ki_fehler", "grund": "intern", "error": "เกิดข้อผิดพลาด"}, {}))
+            att.sprache_antworten.append((429, {"code": "raum_zu_viele", "error": "คำขอมากเกินไป", "sagen": "คำขอมากเกินไป", "sprache": "th"},
+                                          {"Retry-After": "5"}))
+            erwartet = [("Zu viele Anfragen – bitte kurz warten.", "de"), ("Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal.", "de")]
+            for text, sp in erwartet:
+                await hoert(ra, d)
+                n = len(ra.letzte("sagen"))
+                ra.senden({"ev": "text", "text": "hallo", "t_satzende": time.monotonic()})
+                await warte_bis(lambda: len(ra.letzte("sagen")) > n, was="sagen")
+                c = ra.letzte("sagen")[-1]
+                assert c["text"] == text and c["sprache"] == sp, c
+                assert d.sprachkette.sagen_sprache == "de" and d.sprachkette.nur_text is False
+                ra.senden({"ev": "gesprochen"})
+                await d.sprachkette.schliessen()
+            # neuer Server: sagen + sprache th, keine Thai-Stimme -> deutsche Ansage, Antwort als Text
+            await hoert(ra, d)
+            n = len(ra.letzte("sagen"))
+            ra.senden({"ev": "text", "text": "hallo", "t_satzende": time.monotonic()})
+            await warte_bis(lambda: len(ra.letzte("sagen")) > n, was="sagen")
+            c = ra.letzte("sagen")[-1]
+            assert c["sprache"] == "de" and "Thai" in c["text"] and d.sprachkette.nur_text is True, c
+            assert d.sprachkette.sagen == "คำขอมากเกินไป" and d.sprachkette.sagen_sprache == "th"
+    run(t())
+
+
+@pytest.mark.parametrize("name,vorgelesen", [("Ei", True), ("Äpfel 2", True), ("ชา", False), ("Чай", False), ("Tee ชา", False)])
+def test_kette_timer_name_in_fremder_schrift_wird_nicht_vorgelesen(name, vorgelesen):
+    """3029: ein Timer-Name in Thai/Kyrillisch wird von der deutschen Stimme nicht gelesen; er steht im Hinweis als Text."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            d.timer.append({"id": "x", "name": name, "ende": time.time() + 0.1, "dauer": 1})
+            await warte_bis(lambda: [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"], timeout=5, was="Wecker")
+            c = [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"][-1]
+            assert c["sprache"] == "de"
+            assert c["text"] == (f"Der Timer {name} ist abgelaufen." if vorgelesen else "Dein Timer ist abgelaufen."), c
+            assert name in d.hinweis
+    run(t())
+
+
 def test_kette_502_behaelt_karten_und_timer():
     """raum_ki_fehler (502) nach schon gelaufenen Werkzeugen: Karte mit Rueckgaengig und Timer bleiben erhalten."""
     async def t():

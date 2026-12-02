@@ -18,6 +18,7 @@ Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schli
 import asyncio
 import secrets
 import time
+import unicodedata
 
 from saga_raum import rahmen
 from saga_raum.saga_api import Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaFehler
@@ -43,6 +44,7 @@ TEXTE = {
     "fehler": "Das hat gerade nicht geklappt. Bitte versuch es gleich noch einmal.",
     "stt": "Ich kann gerade keine Sprache erkennen.",
     "leer": "Das habe ich leider nicht verstanden.",
+    "zu_viele": "Zu viele Anfragen – bitte kurz warten.",
 }
 # 3047: nach dem Wake Word nichts erkannt - kurz in der Sprache des Displays (Stimme nur, wenn es eine fuer die Sprache gibt)
 NICHT_VERSTANDEN = {
@@ -67,6 +69,15 @@ MIKRO_GRUENDE = {
 
 def _s(v, n):
     return " ".join(v.split())[:n] if isinstance(v, str) else ""
+
+
+def _name_passt_zur_stimme(name):
+    """Timer-Name darf die deutsche Stimme nur lesen, wenn er in lateinischer Schrift steht (kein Thai, Kyrillisch, ...):
+    sonst liest sie Zeichen, die sie nicht kennt (3029). Der Name steht immer auch als Text auf dem Display."""
+    for ch in name:
+        if ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN"):
+            return False
+    return True
 
 
 def _int(v):
@@ -438,10 +449,9 @@ class Sprachkette:
             self._fehler_melden(ex)
             r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX), "sprache": ex.daten.get("sprache")}
             if not r["sagen"]:
-                # "error" ohne "sagen" (z. B. 429 raum_zu_viele): Text in der Sprache des Kontos - Sprache unbekannt
-                err = ex.daten.get("error")
-                r = {"sagen": _s(err, SAGEN_MAX), "sprache": None} if isinstance(err, str) and err.strip() else \
-                    {"sagen": TEXTE["fehler"], "sprache": "de"}
+                # "error" ohne "sagen" (aelterer Server, z. B. 429 raum_zu_viele): der Text steht in der Sprache des Kontos,
+                # nicht des Displays - nie vorlesen (3029), sondern einen eigenen deutschen Satz nehmen
+                r = {"sagen": TEXTE["zu_viele"] if ex.code == "raum_zu_viele" else TEXTE["fehler"], "sprache": "de"}
         self._mess["saga_s"] = round(time.monotonic() - t0, 3)
         g = r.get("gespraech")
         if self.sprache != sprache:      # Sprache waehrend der Anfrage gewechselt (3018): das Gespraech bleibt beendet
@@ -544,8 +554,10 @@ class Sprachkette:
                 for x in ab:
                     name = x.get("name") or ""
                     self.d.hinweis = f"Timer „{name}“ ist abgelaufen." if name else "Der Timer ist abgelaufen."
+                    # 3029: ein Name in fremder Schrift wird nicht vorgelesen (deutsche Stimme), er steht im Hinweis als Text
+                    vorlesen = bool(name) and _name_passt_zur_stimme(name)
                     self.senden({"cmd": "sagen", "ton": "wecker", "sprache": "de", "danach": "ruhe",
-                                 "text": f"Der Timer {name} ist abgelaufen." if name else "Dein Timer ist abgelaufen."})
+                                 "text": f"Der Timer {name} ist abgelaufen." if vorlesen else "Dein Timer ist abgelaufen."})
                 self.d.melden()
             if self.phase == "hoert" and ab:                # Wecker bricht die Aufnahme im Rechner ab (auch das Folge-Zuhoeren)
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
