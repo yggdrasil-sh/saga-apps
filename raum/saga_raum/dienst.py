@@ -75,6 +75,31 @@ def _int(v):
 
 
 THEMES = ("hell", "dunkel", "saga", "sayuri", "pergament")
+LISTEN_MAX = 20                 # 10 Datenbank-Listen + 10 Checklisten-Seiten (3044)
+GRUPPEN_MAX = 40
+
+
+def _gruppen(roh, eintraege):
+    """3044: Checklisten-Seite -> Rubriken [{titel, eintraege}] nur mit Eintraegen aus der flachen Liste (die bleibt
+    massgeblich: abhaken und zaehlen laufen darueber). Eintraege ohne Rubrik der Antwort (z. B. aelterer Stand der
+    Attrappe) kommen in eine Gruppe ohne Titel am Ende - nichts geht verloren."""
+    nach_id = {e["id"]: e for e in eintraege}
+    out, gesehen = [], set()
+    for g in roh if isinstance(roh, list) else []:
+        if not isinstance(g, dict) or len(out) >= GRUPPEN_MAX:
+            continue
+        es = []
+        for e in g.get("eintraege") if isinstance(g.get("eintraege"), list) else []:
+            i = e.get("id") if isinstance(e, dict) else None
+            if _int(i) is not None and i in nach_id and i not in gesehen:
+                gesehen.add(i)
+                es.append(nach_id[i])
+        if es:
+            out.append({"titel": _s(g.get("titel"), 120), "eintraege": es})
+    rest = [e for e in eintraege if e["id"] not in gesehen]
+    if rest:
+        out.append({"titel": "", "eintraege": rest})
+    return out
 
 
 def zustand_bereinigen(z):
@@ -89,13 +114,17 @@ def zustand_bereinigen(z):
                             "ganztag": t.get("ganztag") is True})
     listen = []
     for li in z.get("listen") if isinstance(z.get("listen"), list) else []:
-        if not isinstance(li, dict) or _int(li.get("id")) is None or len(listen) >= 10:
+        if not isinstance(li, dict) or _int(li.get("id")) is None or len(listen) >= LISTEN_MAX:
             continue
         eintraege = [{"id": e["id"], "text": _s(e.get("text"), TEXT_MAX)}
                      for e in (li.get("eintraege") if isinstance(li.get("eintraege"), list) else [])
                      if isinstance(e, dict) and _int(e.get("id")) is not None][:50]
-        listen.append({"id": li["id"], "titel": _s(li.get("titel"), 120), "icon": _s(li.get("icon"), 16),
-                       "bearbeiten": li.get("bearbeiten") is True, "eintraege": eintraege, "mehr": li.get("mehr") is True})
+        x = {"id": li["id"], "titel": _s(li.get("titel"), 120), "icon": _s(li.get("icon"), 16),
+             "bearbeiten": li.get("bearbeiten") is True, "eintraege": eintraege, "mehr": li.get("mehr") is True}
+        if li.get("art") == "seite":
+            x["art"] = "seite"
+            x["gruppen"] = _gruppen(li.get("gruppen"), eintraege)
+        listen.append(x)
     aktionen = []
     for a in z.get("aktionen") if isinstance(z.get("aktionen"), list) else []:
         if isinstance(a, dict) and isinstance(a.get("id"), (str, int)) and len(aktionen) < 12:

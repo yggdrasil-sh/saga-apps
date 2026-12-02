@@ -37,7 +37,7 @@ html[data-theme="saga"] .uhr {
   animation: sg-schimmer 14s linear infinite;
 }
 html[data-theme="saga"] .timer .zeit, html[data-theme="saga"] .sprache-titel, html[data-theme="saga"] .sagen { font-family: "Fraunces", Georgia, serif; }
-html[data-theme="saga"] .zeilen li.tag { color: var(--blau); }
+html[data-theme="saga"] .zeilen li.tag, html[data-theme="saga"] .rubrik { color: var(--blau); }
 html[data-theme="saga"] .deko, html[data-theme="saga"] .deko-saga { display: block; }
 html[data-theme="saga"] .deko-saga > span { position: absolute; font-family: "Noto Sans Runic", sans-serif; color: rgba(240, 207, 134, .7);
   opacity: .12; animation: sg-funkeln 6s ease-in-out infinite; }
@@ -75,7 +75,7 @@ html[data-theme="sayuri"] .uhr { font-family: "Cormorant Garamond", Georgia, ser
 html[data-theme="sayuri"] .datum { font-family: "Cormorant Garamond", Georgia, serif; font-style: italic; font-size: 3.8vh; color: var(--leise); }
 html[data-theme="sayuri"] .titel { font-family: "Cormorant Garamond", Georgia, serif; text-transform: none; letter-spacing: 0;
   font-size: 3.2vh; font-weight: 600; color: var(--text); }
-html[data-theme="sayuri"] .zeilen li.tag { color: var(--akzent); letter-spacing: .4vh; }
+html[data-theme="sayuri"] .zeilen li.tag, html[data-theme="sayuri"] .rubrik { color: var(--akzent); letter-spacing: .4vh; }
 html[data-theme="sayuri"] .timer .zeit { font-variant-numeric: lining-nums tabular-nums; }
 html[data-theme="sayuri"] .timer .zeit, html[data-theme="sayuri"] .sprache-titel, html[data-theme="sayuri"] .sagen,
 html[data-theme="sayuri"] .ort { font-family: "Cormorant Garamond", Georgia, serif; }
@@ -122,7 +122,7 @@ html[data-theme="pergament"] .uhr { font-family: "IM Fell English", Georgia, ser
 html[data-theme="pergament"] .datum { font-style: italic; }
 html[data-theme="pergament"] .zeilen { font-family: "Caveat", cursive; font-size: 3.8vh; font-weight: 600; }
 html[data-theme="pergament"] .zeilen .text { padding-right: .4em; }
-html[data-theme="pergament"] .zeilen li.tag, html[data-theme="pergament"] .termin .zeit { font-family: "IM Fell English", Georgia, serif;
+html[data-theme="pergament"] .zeilen li.tag, html[data-theme="pergament"] .rubrik, html[data-theme="pergament"] .termin .zeit { font-family: "IM Fell English", Georgia, serif;
   font-weight: 400; font-style: italic; font-size: 2.4vh; text-transform: none; letter-spacing: 0; }
 html[data-theme="pergament"] .haken { border-color: #3a2a1a; border-radius: .6vh; }
 html[data-theme="pergament"] .eintrag.erledigt .haken { background: #3a2a1a; border-color: #3a2a1a; }

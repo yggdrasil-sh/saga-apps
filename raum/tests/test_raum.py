@@ -653,6 +653,53 @@ def test_zustand_bereinigen():
     assert z["aktionen"] == [{"id": "s1", "name": "Abend"}] and "fremd" not in z
 
 
+def test_zustand_bereinigen_checklisten_seite():
+    """3044: Checklisten-Seite mit Rubriken; Gruppen nur mit Eintraegen der flachen Liste, Rest ohne Titel am Ende;
+    Datenbank-Listen ohne gruppen; bis 20 Listen (10 Datenbanken + 10 Seiten)."""
+    seite = {"id": 7, "art": "seite", "titel": "Einkauf", "bearbeiten": True,
+             "eintraege": [{"id": 1, "text": "Äpfel"}, {"id": 2, "text": "Brot"}, {"id": 3, "text": "Neu"}],
+             "gruppen": [{"titel": "Obst & Gemüse", "eintraege": [{"id": 1, "text": "anders"}, {"id": 99, "text": "fremd"}]},
+                         {"titel": "B" * 300, "eintraege": [{"id": 2}, {"id": 1}]}, {"titel": "leer", "eintraege": []},
+                         "kaputt", {"titel": "x", "eintraege": "kaputt"}]}
+    z = zustand_bereinigen({"listen": [seite, {"id": 5, "titel": "DB", "eintraege": [{"id": 1, "text": "x"}], "gruppen": [{"titel": "t"}]}]
+                           + [{"id": 100 + i, "titel": str(i)} for i in range(30)]})
+    s, db = z["listen"][0], z["listen"][1]
+    assert s["art"] == "seite" and s["eintraege"] == seite["eintraege"]
+    assert s["gruppen"] == [{"titel": "Obst & Gemüse", "eintraege": [{"id": 1, "text": "Äpfel"}]},
+                            {"titel": "B" * 120, "eintraege": [{"id": 2, "text": "Brot"}]},
+                            {"titel": "", "eintraege": [{"id": 3, "text": "Neu"}]}]
+    assert "gruppen" not in db and "art" not in db
+    assert len(z["listen"]) == 20
+
+
+def test_checklisten_seite_abhaken_und_rueckgaengig():
+    """3044: Abhaken auf einer Checklisten-Seite laeuft ueber dieselben Wege (Ganzzahl-IDs), die Gruppen folgen."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            e = [{"id": 201, "text": "Bananen"}, {"id": 202, "text": "Baguette"}]
+            att.listen.append({"id": 21, "art": "seite", "titel": "Zettel", "icon": "", "bearbeiten": True, "mehr": False,
+                               "eintraege": e, "gruppen": [{"titel": "Obst", "eintraege": [e[0]]}, {"titel": "Backwaren", "eintraege": [e[1]]}]})
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe" and len(d.zustand["listen"]) == 2)
+            assert [g["titel"] for g in d.zustand["listen"][1]["gruppen"]] == ["Obst", "Backwaren"]
+            st, r = await d.abhaken(21, 202)
+            assert st == 200 and r["undo"]
+            await warte_bis(lambda: [g["titel"] for g in d.zustand["listen"][1]["gruppen"]] == ["Obst"])
+            st, _ = await d.rueckgaengig(r["undo"])
+            assert st == 200
+            await warte_bis(lambda: [g["titel"] for g in d.zustand["listen"][1]["gruppen"]] == ["Obst", "Backwaren"])
+            st, r = await d.eintrag(21, "Milch")
+            assert st == 200
+            await warte_bis(lambda: d.zustand["listen"][1]["gruppen"][-1] == {"titel": "", "eintraege": [r_eintrag(att, "Milch")]})
+    run(t())
+
+
+def r_eintrag(att, text):
+    li = next(x for x in att.listen if x["id"] == 21)
+    return next(x for x in li["eintraege"] if x["text"] == text)
+
+
 # --- Einrichtung und WLAN-Andockstelle -----------------------------------------------------------------------------
 def test_einrichtung_setzt_adresse_und_koppelt():
     async def t():

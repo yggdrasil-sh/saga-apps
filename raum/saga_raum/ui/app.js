@@ -200,20 +200,25 @@
       }
       k.appendChild(kopf);
       if (!l.eintraege.length) k.appendChild(el("p", "leer", "Alles erledigt."));
-      const ul = el("ul", "zeilen");
-      for (const e of l.eintraege) {
-        const li = el("li", "eintrag");
-        if (l.bearbeiten) {
-          const b = el("button", "haken");
-          b.type = "button";
-          b.setAttribute("aria-label", "Abhaken: " + e.text);
-          b.addEventListener("click", () => abhaken(l, e, li));
-          li.appendChild(b);
+      // 3044: Checklisten-Seite nach Rubriken (Überschriften der Seite); sonst flach wie bisher
+      const gruppen = l.gruppen && l.gruppen.length ? l.gruppen : [{ titel: "", eintraege: l.eintraege }];
+      for (const g of gruppen) {
+        if (g.titel) k.appendChild(el("div", "rubrik", g.titel));
+        const ul = el("ul", "zeilen");
+        for (const e of g.eintraege) {
+          const li = el("li", "eintrag");
+          if (l.bearbeiten) {
+            const b = el("button", "haken");
+            b.type = "button";
+            b.setAttribute("aria-label", "Abhaken: " + e.text);
+            b.addEventListener("click", () => abhaken(l, e, li));
+            li.appendChild(b);
+          }
+          li.appendChild(el("span", "text", e.text));
+          ul.appendChild(li);
         }
-        li.appendChild(el("span", "text", e.text));
-        ul.appendChild(li);
+        k.appendChild(ul);
       }
-      k.appendChild(ul);
       if (l.mehr) k.appendChild(el("p", "leise", "… weitere Einträge"));
       box.appendChild(k);
     }

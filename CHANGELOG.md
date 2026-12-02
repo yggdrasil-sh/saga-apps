@@ -17,6 +17,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 - **Raumdisplay: „Ich hab dich nicht verstanden“ (3047):** Wird nach dem Wake Word (oder Antippen) keine Sprache erkannt, sagt und
   zeigt das Display das kurz in der Sprache des Displays (ohne Stimme für diese Sprache nur Anzeige) und geht zurück in den
   Ruhezustand. Nicht im Folgemodus und nicht nach „Schließen“.
+- **Raumdisplay: Checklisten-Seiten nach Rubriken (3044):** Gibt Saga eine Seite mit Checklisten frei (`art: "seite"` in
+  `/zustand`), zeigt das Display ihre offenen Punkte unter den Überschriften der Seite (`gruppen`); Abhaken, „+ Eintrag“
+  und Rückgängig wie bei Listen. Ohne `gruppen` (ältere Server, Datenbank-Listen) bleibt die Anzeige flach; ein Punkt
+  ohne Rubrik erscheint am Ende. Bis zu 20 Listen (10 Datenbanken und 10 Seiten).
 - **Raumdisplay: Themes Saga, Sayuri, Pergament und Dunkel (3027):** Ruhezustand und Zuhören übernehmen das Theme, das in Saga
   unter Einstellungen › Verbindungen › Raumdisplays gewählt ist (Feld `theme` in `/zustand`). Ohne Angabe oder mit „Hell“ bleibt
   die Oberfläche exakt wie bisher; Einrichtung und Kopplung bleiben immer im Standard. Schriften (Fraunces, Noto Sans Runic,

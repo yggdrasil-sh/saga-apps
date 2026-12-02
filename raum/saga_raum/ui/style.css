@@ -100,6 +100,8 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .zeilen li { padding: 1vh 0; border-bottom: 1px solid var(--linie); display: flex; align-items: center; gap: 1.6vh; }
 .zeilen li:last-child { border-bottom: none; }
 .zeilen li.tag { color: var(--leise); font-size: 1.9vh; text-transform: uppercase; letter-spacing: .2vh; border-bottom: none; padding-top: 1.6vh; }
+/* 3044: Rubrik einer Checklisten-Seite (Überschrift der Seite) */
+.rubrik { color: var(--leise); font-size: 1.9vh; text-transform: uppercase; letter-spacing: .2vh; padding-top: 1.6vh; }
 .termin .zeit { min-width: 15vh; color: var(--leise); font-variant-numeric: tabular-nums; }
 .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .kopfzeile { display: flex; justify-content: space-between; align-items: center; gap: 1vh; }

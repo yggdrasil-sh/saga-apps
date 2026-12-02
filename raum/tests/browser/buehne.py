@@ -123,6 +123,16 @@ async def main():
         att.sprache_antworten.append(b)
         return web.json_response({"ok": True})
 
+    async def seite(request):
+        # 3044: Checklisten-Seite mit Rubriken (wie der Server sie liefert: flache eintraege + gruppen)
+        e = [{"id": 201, "text": "Bananen"}, {"id": 202, "text": "Baguette"}, {"id": 203, "text": "Joghurt"}]
+        att.listen.append({"id": 21, "art": "seite", "titel": "Einkaufszettel", "icon": "", "bearbeiten": True, "mehr": False,
+                           "eintraege": e, "gruppen": [{"titel": "Obst & Gemüse", "eintraege": [e[0]]},
+                                                       {"titel": "Backwaren", "eintraege": [e[1]]},
+                                                       {"titel": "Kühlregal", "eintraege": [e[2]]}]})
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
     async def zustand_extra(request):
         att.zustand_extra = await request.json()          # 3018: z. B. {"sprache": "th"}
         d.jetzt_abfragen()
@@ -147,6 +157,7 @@ async def main():
     app.router.add_post("/sprache_antwort", sprache_antwort)
     app.router.add_get("/rechner_cmds", rechner_cmds)
     app.router.add_post("/zustand_extra", zustand_extra)
+    app.router.add_post("/seite", seite)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

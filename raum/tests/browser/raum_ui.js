@@ -358,6 +358,19 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('abgehakt', await until(async () => !(await page.textContent('#listen')).includes('Milch')));
     await page.click('#toast-knopf');
     ok('Rueckgaengig holt den Eintrag zurueck', await until(async () => (await page.textContent('#listen')).includes('Milch')));
+    // 3044: Checklisten-Seite nach Rubriken, Abhaken und Rueckgaengig wie bei Listen
+    await ctl('/seite', {});
+    ok('Checklisten-Seite: Rubriken als Ueberschriften', await until(async () => (await page.locator('#listen .rubrik').count()) === 3));
+    const rub = await page.locator('#listen .rubrik').allTextContents();
+    ok('Rubriken in der Reihenfolge der Seite', JSON.stringify(rub) === JSON.stringify(['Obst & Gemüse', 'Backwaren', 'Kühlregal']), rub);
+    await shot('raum-checkliste-rubriken.png');
+    await page.locator('#listen .eintrag', { hasText: 'Baguette' }).locator('.haken').click();
+    ok('Seite: abgehakt', await until(async () => !(await page.textContent('#listen')).includes('Baguette')));
+    await page.click('#toast-knopf');
+    ok('Seite: Rueckgaengig holt den Punkt unter seine Rubrik zurueck', await until(async () => page.evaluate(() => {
+      const r = [...document.querySelectorAll('#listen .rubrik')].find((x) => x.textContent === 'Backwaren');
+      return !!r && !!r.nextElementSibling && r.nextElementSibling.textContent.includes('Baguette');
+    })));
 
     ok('Tastatur in jedem Eingabefeld getestet', JSON.stringify([...getestet].sort()) === JSON.stringify(alleFelder), { getestet: [...getestet], alleFelder });
 
