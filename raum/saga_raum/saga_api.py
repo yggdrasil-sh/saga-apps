@@ -173,6 +173,9 @@ class SagaClient:
     async def abhaken(self, token, liste, eintrag):
         return await self.anfrage("POST", BASIS + f"liste/{int(liste)}/abhaken", {"eintrag": int(eintrag)}, token)
 
+    async def oeffnen(self, token, liste, eintrag):
+        return await self.anfrage("POST", BASIS + f"liste/{int(liste)}/oeffnen", {"eintrag": int(eintrag)}, token)
+
     async def eintrag(self, token, liste, text):
         return await self.anfrage("POST", BASIS + f"liste/{int(liste)}/eintrag", {"text": text}, token)
 

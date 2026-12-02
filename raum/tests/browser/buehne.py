@@ -9,6 +9,7 @@ import random
 import shutil
 import sys
 import tempfile
+import time
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HIER)))
@@ -78,7 +79,7 @@ async def main():
 
     async def status(request):
         return web.json_response({"ansicht": d.ansicht(), "phase": d.phase, "starts": att.zahl("koppeln/start"),
-                                  "entkoppeln": att.zahl("/entkoppeln"), "geraete": len(att.geraete),
+                                  "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
                                   "listen": att.listen})
 
     async def einloesen(request):
@@ -130,6 +131,17 @@ async def main():
                            "eintraege": e, "gruppen": [{"titel": "Obst & Gemüse", "eintraege": [e[0]]},
                                                        {"titel": "Backwaren", "eintraege": [e[1]]},
                                                        {"titel": "Kühlregal", "eintraege": [e[2]]}]})
+        # 3044 (Nachtrag): abgehakte Punkte mit Restzeit (Standard: einer in "Backwaren"), Rubrikfolge wie auf der Seite
+        att.listen[-1]["erledigt"] = [{"id": 204, "text": "Mehl", "rubrik": "Backwaren", "rest_s": 3000},
+                                      {"id": 205, "text": "Zitronen", "rubrik": "Obst & Gemüse", "rest_s": 1800}]
+        att.listen[-1]["rubriken_folge"] = ["Obst & Gemüse", "Backwaren", "Kühlregal"]
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
+    async def erledigt_setzen(request):
+        jetzt = time.time()           # rest_s -> fester Zeitpunkt, die Attrappe rechnet bei jeder Abfrage die Restzeit neu
+        att.listen[-1]["erledigt"] = [dict({k: v for k, v in e.items() if k != "rest_s"}, ende=jetzt + e["rest_s"])
+                                      for e in (await request.json()).get("erledigt", [])]
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
@@ -158,6 +170,7 @@ async def main():
     app.router.add_get("/rechner_cmds", rechner_cmds)
     app.router.add_post("/zustand_extra", zustand_extra)
     app.router.add_post("/seite", seite)
+    app.router.add_post("/erledigt", erledigt_setzen)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

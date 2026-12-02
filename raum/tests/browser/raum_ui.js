@@ -365,12 +365,71 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Rubriken in der Reihenfolge der Seite', JSON.stringify(rub) === JSON.stringify(['Obst & Gemüse', 'Backwaren', 'Kühlregal']), rub);
     await shot('raum-checkliste-rubriken.png');
     await page.locator('#listen .eintrag', { hasText: 'Baguette' }).locator('.haken').click();
-    ok('Seite: abgehakt', await until(async () => !(await page.textContent('#listen')).includes('Baguette')));
+    ok('Seite: abgehakt (steht nicht mehr als offener Punkt da)', await until(async () => (await page.locator('#listen .eintrag:not(.erledigt)', { hasText: 'Baguette' }).count()) === 0));
     await page.click('#toast-knopf');
     ok('Seite: Rueckgaengig holt den Punkt unter seine Rubrik zurueck', await until(async () => page.evaluate(() => {
       const r = [...document.querySelectorAll('#listen .rubrik')].find((x) => x.textContent === 'Backwaren');
       return !!r && !!r.nextElementSibling && r.nextElementSibling.textContent.includes('Baguette');
     })));
+
+    // 3044 (Nachtrag): abgehakte Punkte bleiben durchgestrichen und blasser stehen, Tipp = wieder aufhaken, am Ende ausblenden
+    const erl = page.locator('#listen .eintrag.nachlauf');
+    ok('erledigte Punkte: Mehl (Backwaren) und Zitronen (Obst) sichtbar, durchgestrichen und blasser',
+      await until(async () => (await erl.count()) === 2) && await page.evaluate(() => [...document.querySelectorAll('#listen .eintrag.nachlauf')].every((li) => {
+        const t = getComputedStyle(li.querySelector('.text')); return t.textDecorationLine.includes('line-through') && parseFloat(getComputedStyle(li).opacity) < 1;
+      })));
+    const folge = await page.evaluate(() => [...document.querySelectorAll('#listen .rubrik')].map((r) => r.textContent + ':' + r.nextElementSibling.textContent));
+    ok('erledigte Punkte stehen unter ihrer Rubrik in Seitenreihenfolge', folge.length === 3 && folge[0].startsWith('Obst & Gemüse:') && folge[0].includes('Zitronen')
+      && folge[1].startsWith('Backwaren:') && folge[1].includes('Mehl'), folge);
+    ok('Abhaken-Knopf der Punkte nennt "Wieder aufhaken"', (await erl.first().locator('.haken').getAttribute('aria-label')).startsWith('Wieder aufhaken'));
+    // lesbar in allen Themes (WCAG-Kontrast des durchgestrichenen, blasseren Texts gegen die Karte >= 4.5) + Bilder
+    const kontrastErl = () => page.evaluate(() => {
+      const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+      const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+      const li = document.querySelector('#listen .eintrag.nachlauf');
+      let grund = null;
+      for (let e = li; e && !grund; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a > 0.5) grund = c; }
+      const t = rgb(getComputedStyle(li.querySelector('.text')).color), o = parseFloat(getComputedStyle(li).opacity);
+      const mix = { r: t.r * o + grund.r * (1 - o), g: t.g * o + grund.g * (1 - o), b: t.b * o + grund.b * (1 - o) };
+      const a = lum(mix), b = lum(grund);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    for (const [name, schema, th] of [['hell', 'light', ''], ['dunkel-system', 'dark', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri', 'dark', 'sayuri'], ['pergament', 'dark', 'pergament']]) {
+      await page.emulateMedia({ colorScheme: schema });
+      await ctl('/zustand_extra', th ? { theme: th } : {});
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
+      await sleep(400);
+      const k = await kontrastErl();
+      ok('erledigter Punkt lesbar im Theme ' + name + ' (Kontrast ' + k.toFixed(1) + ')', k >= 4.5, k);
+      if (name === 'hell' || name === 'sayuri') {       // hoeres Fenster, damit auch die Rubrik Backwaren mit dem erledigten Punkt im Bild ist
+        await page.setViewportSize({ width: 1280, height: 1150 }); await sleep(300);
+        await shot('raum-checkliste-erledigt-' + name + '.png');
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await ctl('/zustand_extra', {});
+    await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+    await erl.filter({ hasText: 'Mehl' }).locator('.haken').click();
+    ok('Tipp auf erledigten Punkt: wieder offen (nicht mehr erledigt)', await until(async () => (await page.locator('#listen .eintrag:not(.erledigt)', { hasText: 'Mehl' }).count()) === 1
+      && (await erl.filter({ hasText: 'Mehl' }).count()) === 0));
+    ok('... der Dienst hat /oeffnen am Server aufgerufen', await until(async () => (await ctl('/status')).oeffnen === 1));
+    // Restzeit laeuft lokal weiter: 4 s Rest -> verschwindet ohne neuen /zustand; 20 s Rest -> verblasst (Animation)
+    await ctl('/erledigt', { erledigt: [{ id: 301, text: 'Kurz', rubrik: 'Backwaren', rest_s: 3 }, { id: 302, text: 'Lang', rubrik: 'Backwaren', rest_s: 20 }] });
+    ok('Rest 3 s und 20 s sichtbar', await until(async () => (await erl.count()) === 2));
+    ok('Rest 20 s: verblasst sanft (Klasse, Dauer = Restzeit)', await until(async () => page.evaluate(() => {
+      const li = [...document.querySelectorAll('#listen .eintrag.nachlauf')].find((x) => x.textContent.includes('Lang'));
+      return !!li && li.classList.contains('verblasst') && parseFloat(li.style.transitionDuration) > 15 && parseFloat(li.style.transitionDuration) <= 20;
+    })));
+    ok('Rest 3 s: ohne neuen Zustand nach Ablauf entfernt', await until(async () => (await erl.filter({ hasText: 'Kurz' }).count()) === 0, 8000) && (await erl.filter({ hasText: 'Lang' }).count()) === 1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await ctl('/erledigt', { erledigt: [{ id: 303, text: 'Ruhig', rubrik: 'Backwaren', rest_s: 15 }, { id: 304, text: 'Gleich', rubrik: 'Backwaren', rest_s: 2 }] });
+    ok('reduced-motion: keine Animation (Klasse verblasst fehlt), Zeile bleibt bis zum Ablauf',
+      await until(async () => (await erl.count()) === 2) && (await page.locator('#listen .eintrag.verblasst').count()) === 0);
+    ok('reduced-motion: Ablauf entfernt die Zeile trotzdem', await until(async () => (await erl.filter({ hasText: 'Gleich' }).count()) === 0, 6000));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await ctl('/erledigt', { erledigt: [] });
+    ok('keine erledigten Punkte mehr: keine Zeilen', await until(async () => (await erl.count()) === 0));
 
     ok('Tastatur in jedem Eingabefeld getestet', JSON.stringify([...getestet].sort()) === JSON.stringify(alleFelder), { getestet: [...getestet], alleFelder });
 

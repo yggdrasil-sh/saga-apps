@@ -29,6 +29,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 - **Raumdisplay: „Ich hab dich nicht verstanden“ (3047):** Wird nach dem Wake Word (oder Antippen) keine Sprache erkannt, sagt und
   zeigt das Display das kurz in der Sprache des Displays (ohne Stimme für diese Sprache nur Anzeige) und geht zurück in den
   Ruhezustand. Nicht im Folgemodus und nicht nach „Schließen“.
+- **Raumdisplay: abgehakte Punkte bleiben eine Weile stehen (3044, Nachtrag):** Punkte einer Checklisten-Seite, die abgehakt
+  wurden (am Display, in der App oder im Web), bleiben durchgestrichen und blasser unter ihrer Rubrik stehen (`erledigt` in
+  `/zustand`, Dauer je Display in Saga einstellbar, Standard 1 Stunde), blenden in den letzten 30 Sekunden sanft aus
+  (ohne Animation bei `prefers-reduced-motion`) und verschwinden dann; die Restzeit läuft lokal weiter. Ein Tipp auf den
+  Punkt hakt ihn wieder auf (`POST /api/oeffnen`, am Server `liste/{id}/oeffnen`). Lesbar in allen fünf Themes; ältere Server ohne
+  das Feld zeigen nichts Erledigtes.
 - **Raumdisplay: Checklisten-Seiten nach Rubriken (3044):** Gibt Saga eine Seite mit Checklisten frei (`art: "seite"` in
   `/zustand`), zeigt das Display ihre offenen Punkte unter den Überschriften der Seite (`gruppen`); Abhaken, „+ Eintrag“
   und Rückgängig wie bei Listen. Ohne `gruppen` (ältere Server, Datenbank-Listen) bleibt die Anzeige flach; ein Punkt

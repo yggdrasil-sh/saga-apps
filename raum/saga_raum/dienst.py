@@ -102,6 +102,25 @@ def _gruppen(roh, eintraege):
     return out
 
 
+ERLEDIGT_MAX = 30
+
+
+def _erledigt(roh):
+    """3044 (Nachtrag): abgehakte Punkte einer Checklisten-Seite, die noch gezeigt werden: [{id, text, rubrik, bis}] mit
+    bis = Ende der Anzeige in der Uhr dieses Geraets (der Server liefert die Restzeit rest_s; die Oberflaeche und dieser
+    Dienst laufen auf demselben Geraet, so gibt es keinen Versatz). Aeltere Server liefern das Feld nicht -> leer."""
+    jetzt = time.time()
+    out = []
+    for e in roh if isinstance(roh, list) else []:
+        if not isinstance(e, dict) or _int(e.get("id")) is None or len(out) >= ERLEDIGT_MAX:
+            continue
+        r = e.get("rest_s")
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or not 0 < r <= 86400:
+            continue
+        out.append({"id": e["id"], "text": _s(e.get("text"), TEXT_MAX), "rubrik": _s(e.get("rubrik"), 120), "bis": round(jetzt + r, 1)})
+    return out
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -124,6 +143,9 @@ def zustand_bereinigen(z):
         if li.get("art") == "seite":
             x["art"] = "seite"
             x["gruppen"] = _gruppen(li.get("gruppen"), eintraege)
+            x["erledigt"] = _erledigt(li.get("erledigt"))
+            x["rubriken_folge"] = [_s(r, 120) for r in (li.get("rubriken_folge") if isinstance(li.get("rubriken_folge"), list) else [])
+                                   if isinstance(r, str)][:GRUPPEN_MAX + ERLEDIGT_MAX]
         listen.append(x)
     aktionen = []
     for a in z.get("aktionen") if isinstance(z.get("aktionen"), list) else []:
@@ -727,6 +749,16 @@ class Dienst:
             return st, d
         self.jetzt_abfragen()
         return 200, {"ok": True, "undo": self._undo_merken(d)}
+
+    async def oeffnen(self, liste, eintrag):
+        """3044 (Nachtrag): abgehakten Punkt einer Checklisten-Seite wieder aufhaken."""
+        if _int(liste) is None or _int(eintrag) is None:
+            return 400, {"fehler": "ungültige Anfrage"}
+        st, d = await self._mit_token(lambda api, t: api.oeffnen(t, liste, eintrag))
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()
+        return 200, {"ok": True}
 
     async def eintrag(self, liste, text):
         text = " ".join(text.split()) if isinstance(text, str) else ""

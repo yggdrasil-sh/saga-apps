@@ -141,6 +141,7 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/weiter", aktion(lambda b: dienst.weiter()))
     r.add_post("/api/trennen", aktion(lambda b: dienst.trennen()))
     r.add_post("/api/abhaken", aktion(lambda b: dienst.abhaken(b.get("liste"), b.get("eintrag"))))
+    r.add_post("/api/oeffnen", aktion(lambda b: dienst.oeffnen(b.get("liste"), b.get("eintrag"))))
     r.add_post("/api/eintrag", aktion(lambda b: dienst.eintrag(b.get("liste"), b.get("text"))))
     r.add_post("/api/rueckgaengig", aktion(lambda b: dienst.rueckgaengig(b.get("undo"))))
     r.add_post("/api/aktion", aktion(lambda b: dienst.aktion(b.get("id"))))

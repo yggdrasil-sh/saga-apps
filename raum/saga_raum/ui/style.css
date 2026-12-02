@@ -109,6 +109,11 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .haken { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--leise); background: transparent; cursor: pointer; }
 .eintrag.erledigt .haken { background: var(--akzent); border-color: var(--akzent); }
 .eintrag.erledigt .text { text-decoration: line-through; color: var(--leise); }
+/* 3044 (Nachtrag): abgehakter Punkt einer Checklisten-Seite bleibt eine Weile stehen (durchgestrichen, blasser) und blendet
+   in den letzten Sekunden aus (app.js setzt .verblasst und die Dauer; ohne Animation bei prefers-reduced-motion) */
+.eintrag.nachlauf { opacity: .92; transition-property: opacity; transition-timing-function: linear; }
+.eintrag.nachlauf.verblasst { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .eintrag.nachlauf { transition: none; } }
 .szenen-knoepfe { display: flex; flex-wrap: wrap; gap: 1.4vh; }
 .timer { display: flex; align-items: center; gap: 2.4vh; }
 .timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }

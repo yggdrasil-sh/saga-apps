@@ -20,7 +20,7 @@ from attrappe import Attrappe
 from saga_raum import __main__ as hauptprogramm
 from saga_raum import geheim, siegel
 from saga_raum.backoff import Backoff
-from saga_raum.dienst import SPERRE_DECKEL_S, Dienst, zustand_bereinigen
+from saga_raum.dienst import SPERRE_DECKEL_S, TEXT_MAX, Dienst, zustand_bereinigen
 from saga_raum.konfig import Einstellungen, Konfig, KonfigFehler, adresse_pruefen
 from saga_raum.saga_api import Offline, SagaClient
 from saga_raum.web import app_bauen
@@ -692,6 +692,52 @@ def test_checklisten_seite_abhaken_und_rueckgaengig():
             st, r = await d.eintrag(21, "Milch")
             assert st == 200
             await warte_bis(lambda: d.zustand["listen"][1]["gruppen"][-1] == {"titel": "", "eintraege": [r_eintrag(att, "Milch")]})
+    run(t())
+
+
+def test_zustand_bereinigen_erledigte_punkte():
+    """3044 (Nachtrag): erledigt nur bei Seiten, Restzeit -> bis (Uhr dieses Geraets), begrenzt und geprueft; rubriken_folge;
+    aeltere Server ohne die Felder -> leer; abgehakte Punkte kommen nie in eintraege."""
+    seite = {"id": 7, "art": "seite", "titel": "Einkauf", "bearbeiten": True, "eintraege": [{"id": 1, "text": "Brot"}],
+             "erledigt": [{"id": 2, "text": "Milch", "rubrik": "Kühlregal", "rest_s": 100}, {"id": 3, "text": "x", "rest_s": 0},
+                          {"id": 4, "text": "y", "rest_s": "5"}, {"id": 5, "text": "z", "rest_s": True}, {"text": "ohne id", "rest_s": 5},
+                          {"id": 6, "text": "A" * 500, "rubrik": "R" * 300, "rest_s": 5}, "kaputt", {"id": 8, "rest_s": 10 ** 9}],
+             "rubriken_folge": ["Obst", 5, "Kühlregal"]}
+    db = {"id": 5, "titel": "DB", "eintraege": [], "erledigt": [{"id": 2, "text": "q", "rest_s": 10}], "rubriken_folge": ["x"]}
+    vor = time.time()
+    z = zustand_bereinigen({"listen": [seite, db, {"id": 9, "art": "seite", "titel": "Alt", "eintraege": []}]})
+    s, d, alt = z["listen"]
+    assert [e["id"] for e in s["erledigt"]] == [2, 6]
+    assert s["erledigt"][0]["rubrik"] == "Kühlregal" and 99 <= s["erledigt"][0]["bis"] - vor <= 102
+    assert len(s["erledigt"][1]["text"]) == TEXT_MAX and len(s["erledigt"][1]["rubrik"]) == 120
+    assert s["rubriken_folge"] == ["Obst", "Kühlregal"] and [e["id"] for e in s["eintraege"]] == [1]
+    assert "erledigt" not in d and "rubriken_folge" not in d
+    assert alt["erledigt"] == [] and alt["rubriken_folge"] == []
+    viele = {"id": 7, "art": "seite", "eintraege": [], "erledigt": [{"id": i + 1, "rest_s": 5} for i in range(100)]}
+    assert len(zustand_bereinigen({"listen": [viele]})["listen"][0]["erledigt"]) == 30
+
+
+def test_checklisten_seite_erledigt_und_wieder_aufhaken():
+    """3044 (Nachtrag): abgehakter Punkt steht danach unter erledigt (nicht in eintraege/gruppen); oeffnen macht ihn wieder offen."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            e = [{"id": 201, "text": "Bananen"}, {"id": 202, "text": "Baguette"}]
+            att.listen.append({"id": 21, "art": "seite", "titel": "Zettel", "icon": "", "bearbeiten": True, "mehr": False,
+                               "eintraege": e, "gruppen": [{"titel": "Obst", "eintraege": [e[0]]}, {"titel": "Backwaren", "eintraege": [e[1]]}]})
+            d.starten()
+            await warte_bis(lambda: d.ansicht() == "ruhe" and len(d.zustand["listen"]) == 2)
+            st, r = await d.abhaken(21, 202)
+            assert st == 200
+            await warte_bis(lambda: [x["id"] for x in d.zustand["listen"][1]["erledigt"]] == [202])
+            x = d.zustand["listen"][1]
+            assert [g["titel"] for g in x["gruppen"]] == ["Obst"] and [i["id"] for i in x["eintraege"]] == [201]
+            assert x["erledigt"][0]["rubrik"] == "Backwaren" and 3590 <= x["erledigt"][0]["bis"] - time.time() <= 3601
+            assert (await d.oeffnen(21, 999))[0] != 200 and (await d.oeffnen("x", 1))[0] == 400
+            st, _ = await d.oeffnen(21, 202)
+            assert st == 200
+            await warte_bis(lambda: d.zustand["listen"][1]["erledigt"] == [])
+            assert [g["titel"] for g in d.zustand["listen"][1]["gruppen"]] == ["Obst", "Backwaren"]
     run(t())
 
 

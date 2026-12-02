@@ -20,6 +20,7 @@
   function jetzt() { return new Date(Date.now() + versatz); }
 
   function uhr() {
+    nachlaufPruefen();
     const tz = zeitzone();
     const d = jetzt();
     const u = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
@@ -176,6 +177,61 @@
     if (z.termine_mehr || (z.termine || []).length > liste.length) box.appendChild(el("p", "leise", "… weitere Termine"));
   }
 
+  // 3044 (Nachtrag): abgehakte Punkte (l.erledigt, nie in eintraege/gruppen) in ihre Rubrik einsortieren; Reihenfolge der
+  // Rubriken wie auf der Seite (l.rubriken_folge), auch wenn eine Rubrik nur noch erledigte Punkte hat
+  function rubrikenMitErledigten(l, gruppen) {
+    const reihe = gruppen.map((g) => ({ titel: g.titel, eintraege: g.eintraege, erledigt: [] }));
+    for (const e of l.erledigt || []) {
+      let g = reihe.find((x) => x.titel === e.rubrik);
+      if (!g) { g = { titel: e.rubrik, eintraege: [], erledigt: [] }; reihe.push(g); }
+      g.erledigt.push(e);
+    }
+    const folge = l.rubriken_folge || [];
+    if (folge.length) {
+      const pos = (t) => { const i = folge.indexOf(t); return i < 0 ? folge.length : i; };
+      reihe.sort((a, b) => pos(a.titel) - pos(b.titel));
+    }
+    return reihe;
+  }
+
+  function erledigtZeile(l, e) {
+    const li = el("li", "eintrag erledigt nachlauf");
+    li.dataset.bis = String(e.bis);
+    if (l.bearbeiten) {
+      const b = el("button", "haken");
+      b.type = "button";
+      b.setAttribute("aria-label", "Wieder aufhaken: " + e.text);
+      b.addEventListener("click", () => oeffnen(l, e, li));
+      li.appendChild(b);
+    }
+    li.appendChild(el("span", "text", e.text));
+    return li;
+  }
+
+  const WENIG_BEWEGUNG = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  const VERBLASSEN_S = 30;
+  // Restzeit läuft lokal weiter: in den letzten VERBLASSEN_S Sekunden sanft ausblenden (ohne Animation bei
+  // prefers-reduced-motion: dann nur entfernen), danach Zeile (und leer gewordene Rubrik) entfernen
+  function nachlaufPruefen() {
+    const jetztS = jetzt().getTime() / 1000;
+    document.querySelectorAll("#listen li.nachlauf").forEach((li) => {
+      const rest = Number(li.dataset.bis) - jetztS;
+      if (!(rest > 0)) {
+        const ul = li.parentElement;
+        li.remove();
+        if (ul && !ul.querySelector("li")) {
+          const r = ul.previousElementSibling;
+          if (r && r.classList.contains("rubrik")) r.remove();
+          ul.remove();
+        }
+      } else if (rest <= VERBLASSEN_S && !li.classList.contains("verblasst") && !WENIG_BEWEGUNG.matches) {
+        li.style.transitionDuration = rest.toFixed(1) + "s";
+        void li.offsetWidth;
+        li.classList.add("verblasst");
+      }
+    });
+  }
+
   function listenZeichnen(z) {
     const box = $("listen");
     leeren(box);
@@ -202,7 +258,7 @@
       if (!l.eintraege.length) k.appendChild(el("p", "leer", "Alles erledigt."));
       // 3044: Checklisten-Seite nach Rubriken (Überschriften der Seite); sonst flach wie bisher
       const gruppen = l.gruppen && l.gruppen.length ? l.gruppen : [{ titel: "", eintraege: l.eintraege }];
-      for (const g of gruppen) {
+      for (const g of rubrikenMitErledigten(l, gruppen)) {
         if (g.titel) k.appendChild(el("div", "rubrik", g.titel));
         const ul = el("ul", "zeilen");
         for (const e of g.eintraege) {
@@ -217,6 +273,7 @@
           li.appendChild(el("span", "text", e.text));
           ul.appendChild(li);
         }
+        for (const e of g.erledigt) ul.appendChild(erledigtZeile(l, e));
         k.appendChild(ul);
       }
       if (l.mehr) k.appendChild(el("p", "leise", "… weitere Einträge"));
@@ -375,6 +432,12 @@
       leeren(box);
       if (sp.phase === "antwort") for (const k of sp.karten || []) box.appendChild(karteZeichnen(k));
     }
+  }
+
+  async function oeffnen(l, e, li) {
+    li.classList.remove("erledigt", "nachlauf");
+    const r = await post("/api/oeffnen", { liste: l.id, eintrag: e.id });
+    if (!r.ok) { li.classList.add("erledigt", "nachlauf"); toast(r.d.fehler || "Aufhaken nicht möglich."); return; }
   }
 
   async function abhaken(l, e, li) {

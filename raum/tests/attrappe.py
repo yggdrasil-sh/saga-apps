@@ -125,6 +125,7 @@ class Attrappe:
         r.add_get("/api/raum/v1/zustand", self.h_zustand)
         r.add_post("/api/raum/v1/entkoppeln", self.h_entkoppeln)
         r.add_post("/api/raum/v1/liste/{lid}/abhaken", self.h_abhaken)
+        r.add_post("/api/raum/v1/liste/{lid}/oeffnen", self.h_oeffnen)
         r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
         r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
         r.add_post("/api/raum/v1/sprache", self.h_sprache)
@@ -255,7 +256,7 @@ class Attrappe:
         g["gemeldet"] = True
         heute = datetime.date.today().isoformat()
         return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
-                                  "termine_mehr": False, "kalender": [], "listen": self.listen, "ha_anzeigen": [], "aktionen": [],
+                                  "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(), "ha_anzeigen": [], "aktionen": [],
                                   **self.zustand_extra})
 
     async def h_entkoppeln(self, request):
@@ -265,6 +266,16 @@ class Attrappe:
             return web.json_response({"code": "raum_entkoppelt" if tok.startswith("sgr_") else "raum_anmeldung_fehlt"}, status=401)
         del self.geraete[tok]
         return web.json_response({"ok": True})
+
+    def _listen_jetzt(self):
+        """3044: erledigte Punkte mit "ende" (Zeitpunkt) liefern die Restzeit rest_s zum Abfragezeitpunkt, wie der Server."""
+        out = []
+        for li in self.listen:
+            if any("ende" in e for e in li.get("erledigt", [])):
+                li = dict(li, erledigt=[dict({k: v for k, v in e.items() if k != "ende"}, rest_s=e["ende"] - time.time())
+                                        if "ende" in e else e for e in li["erledigt"] if "ende" not in e or e["ende"] > time.time()])
+            out.append(li)
+        return out
 
     def _liste(self, lid):
         return next((x for x in self.listen if x["id"] == lid), None)
@@ -279,9 +290,25 @@ class Attrappe:
         if e is None:
             return web.json_response({"error": "nicht gefunden", "code": "raum_nicht_gefunden"}, status=404)
         li["eintraege"].remove(e)
+        if li.get("art") == "seite":              # 3044: abgehakter Punkt bleibt als "erledigt" mit Restzeit (nie in eintraege)
+            rub = next((g["titel"] for g in li.get("gruppen", []) if e["id"] in [x["id"] for x in g["eintraege"]]), "")
+            li.setdefault("erledigt", []).append({"id": e["id"], "text": e["text"], "rubrik": rub, "rest_s": 3600})
         tok = "rg_" + secrets.token_urlsafe(18)
         self.undo[tok] = ("abhaken", li, e)
         return web.json_response({"ok": True, "rueckgaengig": tok, "gueltig": 60})
+
+    async def h_oeffnen(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        li = self._liste(int(request.match_info["lid"]))
+        rid = request[BODY].get("eintrag")
+        x = next((x for x in li.get("erledigt", []) if x["id"] == rid), None) if li else None
+        if x is None:
+            return web.json_response({"error": "nicht gefunden", "code": "raum_konflikt"}, status=409)
+        li["erledigt"].remove(x)
+        li["eintraege"].append({"id": x["id"], "text": x["text"]})
+        return web.json_response({"ok": True, "schon_offen": False})
 
     async def h_eintrag(self, request):
         g, err = self._geraet(request)
@@ -303,6 +330,7 @@ class Attrappe:
             return web.json_response({"error": "abgelaufen", "code": "raum_rueckgaengig_abgelaufen"}, status=410)
         art, li, e = u
         if art == "abhaken":
+            li["erledigt"] = [x for x in li.get("erledigt", []) if x["id"] != e["id"]]
             li["eintraege"].append(e)
             return web.json_response({"ok": True, "wirkung": "wieder_offen"})
         li["eintraege"].remove(e)
