@@ -14,6 +14,9 @@
 (function () {
   const SEG = (typeof Intl !== "undefined" && Intl.Segmenter) ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
+  const WDH_START_MS = 400;        // Ruecktaste: so lange halten, dann wiederholen ...
+  const WDH_MS = 70;               // ... in diesem Takt
+
   function grapheme(s) {
     return SEG ? Array.from(SEG.segment(s), (x) => x.segment) : Array.from(s);
   }
@@ -188,6 +191,10 @@
     feld: null,
     beimSchliessen: [],
     ansage: null,
+    wdhTimer: null,          // Wiederholung der Ruecktaste (3028)
+    wdhIntervall: null,
+    wdhFrist: null,
+    wdhHat: false,
     rove: "",                // Roving Tabindex: Schluessel (Aktion|Zeichen) der Taste mit tabindex=0
 
     async init(el) {
@@ -265,6 +272,8 @@
     },
 
     schliessen() {
+      this.wdhStopp();
+      this.wdhHat = false;
       if (!this.feld && this.el.hidden) return;
       const f = this.feld;
       const hatteFokus = this.el.contains(document.activeElement);
@@ -344,7 +353,7 @@
       u.className = "reihe unten";
       u.appendChild(this.knopf(buchstaben ? "?123" : "ABC", "ebene", "steuer breit", buchstaben ? "Ziffern und Zeichen" : "Buchstaben"));
       const lay = this.layouts[this.sprache];
-      u.appendChild(this.knopf("🌐 " + (lay ? lay.kurz : ""), "sprache", "steuer", "Sprache der Tastatur wechseln" + (lay ? ", aktuell " + (lay.name || lay.kurz) : "")));
+      u.appendChild(this.knopf(lay ? lay.kurz : "", "sprache", "steuer", "Sprache der Tastatur wechseln" + (lay ? ", aktuell " + (lay.name || lay.kurz) : "")));
       u.appendChild(this.knopf("←", "links", "steuer", "Cursor nach links"));
       u.appendChild(this.knopf("Leertaste", "leer", "leertaste", "Leertaste"));
       u.appendChild(this.knopf("→", "rechts", "steuer", "Cursor nach rechts"));
@@ -363,12 +372,54 @@
       if (!el.dataset.bereit) {
         el.dataset.bereit = "1";
         el.addEventListener("focusin", (ev) => { const b = ev.target.closest && ev.target.closest(".taste"); if (b && b.tabIndex !== 0) this.roveSetzen(b); });
-        el.addEventListener("pointerdown", (ev) => { if (ev.target.closest(".taste")) ev.preventDefault(); });
+        el.addEventListener("pointerdown", (ev) => {
+          const b = ev.target.closest(".taste");
+          if (!b) return;
+          ev.preventDefault();
+          if (b.dataset.aktion === "ruecktaste" && ev.isPrimary !== false && ev.button === 0) this.wdhStart(b);
+        });
+        for (const art of ["pointerup", "pointercancel"]) el.addEventListener(art, () => this.wdhStopp());
+        el.addEventListener("pointerout", (ev) => {       // Maus gleitet von der Taste weg: Wiederholung stoppt
+          const b = ev.target.closest && ev.target.closest(".taste");
+          if (b && b.dataset.aktion === "ruecktaste" && !b.contains(ev.relatedTarget)) this.wdhStopp();
+        });
+        el.addEventListener("contextmenu", (ev) => { if (ev.target.closest(".taste")) ev.preventDefault(); });
         el.addEventListener("click", (ev) => {
           const b = ev.target.closest(".taste");
-          if (b) this.taste(b);
+          if (!b) return;
+          if (this.wdhHat && b.dataset.aktion === "ruecktaste") {       // Klick nach einer Wiederholung: schon erledigt
+            this.wdhHat = false;
+            if (this.wdhFrist) { clearTimeout(this.wdhFrist); this.wdhFrist = null; }
+            return;
+          }
+          this.taste(b);
         });
       }
+    },
+
+    // 3028: Ruecktaste gedrueckt halten wiederholt (nach WDH_START_MS alle WDH_MS); ein kurzer Tipp bleibt ein Klick.
+    // Hat die Wiederholung begonnen, wird der Klick nach dem Loslassen verschluckt (sonst ein Zeichen zu viel).
+    wdhStart(b) {
+      this.wdhStopp();
+      this.wdhTimer = setTimeout(() => {
+        this.wdhTimer = null;
+        this.wdhHat = true;
+        const schritt = () => {
+          const f = this.feld;
+          if (!f || f.pos <= 0 || !b.isConnected) { this.wdhStopp(); return false; }
+          f.ruecktaste();
+          return true;
+        };
+        if (schritt()) this.wdhIntervall = setInterval(schritt, WDH_MS);
+      }, WDH_START_MS);
+    },
+
+    wdhStopp() {
+      if (this.wdhTimer) { clearTimeout(this.wdhTimer); this.wdhTimer = null; }
+      if (this.wdhIntervall) { clearInterval(this.wdhIntervall); this.wdhIntervall = null; }
+      // Hat die Wiederholung begonnen, schluckt der Klick nach dem Loslassen ein Zeichen zu viel; kommt er nie (Finger
+      // woanders losgelassen), verfaellt das Merkzeichen nach kurzer Zeit.
+      if (this.wdhHat && !this.wdhFrist) this.wdhFrist = setTimeout(() => { this.wdhHat = false; this.wdhFrist = null; }, 400);
     },
 
     taste(b) {

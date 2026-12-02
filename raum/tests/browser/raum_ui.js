@@ -158,6 +158,68 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Escape schliesst die Tastatur, Fokus zurueck im Feld', !(await tastaturOffen()) && (await fokusId()) === 'feld-adresse', await fokusId());
     await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
 
+    // --- Feinschliff (Ticket 3028): Ruecktaste gedrueckt halten, Tastenabstand, Umschalt-Zustand ---
+    {
+      await page.locator('#feld-adresse').click();
+      await page.waitForSelector('#tastatur:not([hidden])');
+      const taste_ = '#tastatur [data-aktion="ruecktaste"]';
+      // Ereignisse im Seitenkontext (deterministisch): Tipp = genau ein Zeichen, Halten wiederholt, danach kein zusaetzlicher Klick
+      const lauf = (halten, vorher) => page.evaluate(async ({ halten, vorher }) => {
+        const f = Tastatur.registrieren(document.getElementById('feld-adresse'));
+        f.setzen(vorher);
+        let n = 0; const o = f.ruecktaste.bind(f); f.ruecktaste = () => { n++; o(); };
+        const b = document.querySelector('#tastatur [data-aktion="ruecktaste"]');
+        const pe = (t) => b.dispatchEvent(new PointerEvent(t, { bubbles: true, isPrimary: true, button: 0, pointerType: 'touch' }));
+        const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+        pe('pointerdown');
+        await warte(halten);
+        pe('pointerup');
+        const nBeimLoslassen = n;
+        b.click();                                   // der Klick, den der Browser nach dem Loslassen schickt
+        await warte(300);
+        const r = { n, nBeimLoslassen, wert: f.wert };
+        f.ruecktaste = o;
+        return r;
+      }, { halten, vorher });
+      let r = await lauf(120, 'abcdefghij');
+      ok('Ruecktaste kurz getippt: genau ein Zeichen weg, keine Wiederholung', r.n === 1 && r.wert === 'abcdefghi', r);
+      r = await lauf(1000, 'abcdefghijklmnopqrstuvwxyz0123456789');
+      ok('Ruecktaste gedrueckt halten: nach ca. 400 ms wiederholt (ca. 70 ms Takt)', r.nBeimLoslassen >= 6 && r.nBeimLoslassen <= 12, r);
+      ok('... der Klick nach dem Loslassen loescht nicht noch ein Zeichen', r.n === r.nBeimLoslassen && r.wert.length === 36 - r.n, r);
+      r = await lauf(900, 'ab');
+      ok('Halten bis das Feld leer ist: stoppt von selbst, nichts bleibt haengen', r.wert === '' && r.n === 2, r);
+      ok('... auch nach dem Loslassen kein Nachlauf', (await lauf(150, 'xy')).n === 1);
+      // echte Maus: Halten loescht mehrere Zeichen, Loslassen beendet es
+      await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).setzen('abcdefghijklmnopqrstuvwxyz'));
+      const bb = await page.locator(taste_).first().boundingBox();
+      await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(250);
+      const w1 = (await feldWert('feld-adresse')).length;
+      await page.waitForTimeout(900);
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+      const w2 = (await feldWert('feld-adresse')).length;
+      await page.waitForTimeout(400);
+      const w3 = (await feldWert('feld-adresse')).length;
+      ok('Maus: vor 400 ms noch nichts wiederholt, beim Halten mehrere Zeichen weg, nach dem Loslassen Ruhe', w1 === 26 && w2 < 20 && w3 === w2, { w1, w2, w3 });
+      // Abstaende: Tasten mind. 8 px auseinander
+      const ab = await page.evaluate(() => ({ reihe: parseFloat(getComputedStyle(document.querySelector('#tastatur .reihe')).columnGap),
+        tastatur: parseFloat(getComputedStyle(document.getElementById('tastatur')).rowGap) }));
+      ok('Tastenabstand mind. 8 px (waagrecht und senkrecht)', ab.reihe >= 8 && ab.tastatur >= 8, ab);
+      // Umschalt an sieht nicht aus wie "Fertig": andere Flaeche, Akzentrand, lesbare Akzentschrift
+      await steuer('umschalt');
+      const an = await page.evaluate(() => { const g = (e) => getComputedStyle(e); const u = document.querySelector('#tastatur [data-aktion="umschalt"]'),
+        f = document.querySelector('#tastatur [data-aktion="fertig"]'), n = document.querySelector('#tastatur [data-aktion="umschalt"]:not(.an)');
+        return { an: u.classList.contains('an'), bg: g(u).backgroundColor, fg: g(u).color, rand: g(u).borderTopColor, fertig: g(f).backgroundColor, aus: n ? g(n).backgroundColor : null }; });
+      ok('Umschalt an: eigene Flaeche (nicht die von "Fertig"), Akzentrand, Schrift mit Kontrast >= 4.5:1',
+        an.an && an.bg !== an.fertig && an.rand === an.fertig && an.fg === an.fertig && kontrast(an.fg, an.bg) >= 4.5, an);
+      await shot('raum-tastatur-umschalt-an.png');
+      await steuer('umschalt');
+      await steuer('fertig');
+      await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
+    }
+
     // Bedienung per Touch darf sich nicht verschlechtern: ein Tipp = ein Zeichen, Fokus bleibt im Feld, kein Fokusring
     {
       const tctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, colorScheme: 'dark', locale: 'de-DE' });

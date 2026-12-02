@@ -139,15 +139,18 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 @media (forced-colors: active) { button:focus-visible, .feld:focus-visible { outline-color: Highlight; } }
 /* Bildschirmtastatur: Tasten mind. 48 px, gut mit dem Finger am 10-Zoll-Display */
 .tastatur { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--flaeche); border-top: 1px solid var(--linie);
-  padding: 1vh 1vw 1.4vh; display: flex; flex-direction: column; gap: .8vh; box-shadow: 0 -1vh 4vh var(--schatten); }
-.reihe { display: flex; gap: .6vw; justify-content: center; }
+  padding: 1vh 1vw 1.4vh; display: flex; flex-direction: column; gap: max(8px, 1.2vh); box-shadow: 0 -1vh 4vh var(--schatten); }
+.reihe { display: flex; gap: max(8px, .9vw); justify-content: center; }
 .taste { flex: 1 1 0; min-width: 48px; max-width: 110px; min-height: 56px; height: 7vh; border-radius: 1.2vh; border: 1px solid var(--rand);
-  background: var(--taste); color: var(--text); font: inherit; font-size: max(22px, 3vh); padding: 0; touch-action: manipulation; cursor: pointer; }
+  background: var(--taste); color: var(--text); font: inherit; font-size: max(22px, 3vh); padding: 0; touch-action: manipulation; cursor: pointer;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .taste:active { background: var(--akzent); color: var(--akzent-text); }
 .taste.steuer { background: var(--taste-steuer); font-size: max(18px, 2.4vh); }
 .taste.breit { flex-grow: 1.5; max-width: 170px; }
-.taste.an { background: var(--akzent); color: var(--akzent-text); }
-.taste.leertaste { flex-grow: 5; max-width: 520px; font-size: max(16px, 2vh); color: var(--leise); }
+/* an (Umschalt, Feststell, Passwort anzeigen): Flaeche mit Akzentrand und -schrift, damit es nicht wie "Fertig" aussieht */
+.taste.an { background: var(--flaeche2); color: var(--akzent); border-color: var(--akzent); font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--akzent), inset 0 -.7vh 0 var(--akzent); }
+.taste.leertaste { flex-grow: 5; max-width: 520px; font-size: max(18px, 2.3vh); color: var(--leise); }
 .taste.fertig { background: var(--akzent); color: var(--akzent-text); font-weight: 600; }
 
 @media (max-width: 900px) {
