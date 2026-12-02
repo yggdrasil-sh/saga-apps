@@ -17,6 +17,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   langen Antwort: der Audio-Helfer nimmt „stopp“ jetzt auch bei vollem Wiedergabepuffer und nach „ende“ an, bisher lief eine
   schon gesendete Antwort teils zu Ende. Das Journal nennt bei „Sprachantwort“ die Zeit bis zum ersten Ton und die Synthese des
   ersten Satzes. Der Folgemodus (3045) startet weiter erst nach dem Ende des letzten Satzes.
+- **Raumdisplay: Theme per Sprache (3049):** Antwortet Saga auf einen Satz wie „Mach Sayuri an“ mit `zustand_neu: true`, holt das
+  Display `/zustand` sofort statt erst im 30-Sekunden-Takt; das neue Theme erscheint also noch während der Ansage. Ältere Server
+  ohne das Feld: unverändert.
 - **Raumdisplay: Folgemodus (3045):** Nach jeder KI-Antwort hört das Display etwa 5 Sekunden ohne Wake Word weiter zu, sichtbar als
   ablaufender Ring in der Zuhören-Ansicht (alle Themes). Gestartet wird erst, wenn die eigene Sprachausgabe fertig ist. Nicht nach
   Schnellweg-Antworten (Listen, Uhrzeit, Timer) und Fehlern; Stille führt still zurück in den Ruhezustand, Sprache wird normal

@@ -466,8 +466,8 @@ class Sprachkette:
         nur_text = not self.stimme_da(antwort_sprache) and antwort_sprache != "de"
         self._phase("antwort", sagen=sagen, karten=karten, folge=False, bis=0.0, nur_text=nur_text,
                     sagen_sprache=antwort_sprache)
-        if karten:
-            d.jetzt_abfragen()
+        if karten or r.get("zustand_neu") is True:
+            d.jetzt_abfragen()          # Karten (Server-Daten) bzw. Theme per Sprache (3049): /zustand sofort, nicht erst nach 30 s
         if nur_text:
             # Keine Stimme fuer diese Sprache: deutsche Ansage, die Antwort bleibt als Text stehen (nie die deutsche
             # Stimme mit fremdem Text - auch nicht bei einem aelteren Rechner, der sonst auf Deutsch zurueckfiele)

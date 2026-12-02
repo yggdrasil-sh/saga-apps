@@ -1149,6 +1149,28 @@ def test_folgemodus_nur_nach_ki_antwort():
     run(t())
 
 
+def test_theme_per_sprache_holt_zustand_sofort():
+    """3049: "zustand_neu": true in der Sprachantwort -> /zustand sofort (nicht erst nach zustand_s); ohne das Feld nicht."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            d.zustand_s = 600.0                                         # der normale Takt kommt im Test nie dazwischen
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.zustand is not None, was="erster zustand")
+            await asyncio.sleep(0.3)
+            att.zustand_extra = {"theme": "sayuri"}
+            assert d.zustand["theme"] == ""
+            antwort = {"sagen": "Das Theme Sayuri ist an.", "sprache": "de", "ki": False, "schnellweg": True,
+                       "zustand_neu": True, "karten": [], "client_actions": []}
+            assert (await frage(att, d, ra, antwort, text="mach sayuri an"))["danach"] == "ruhe"
+            await warte_bis(lambda: d.zustand["theme"] == "sayuri", timeout=10, was="Theme sofort")
+            # ohne das Feld (Uhrzeit) holt er nichts
+            att.zustand_extra = {"theme": "dunkel"}
+            await frage(att, d, ra, {"sagen": "Es ist 5 Uhr.", "sprache": "de", "ki": False, "schnellweg": True}, text="uhr")
+            await asyncio.sleep(0.5)
+            assert d.zustand["theme"] == "sayuri"
+    run(t())
+
+
 def test_folgemodus_aus_und_kette_begrenzt():
     async def t():
         async with kette() as (att, d, ra, logs):
