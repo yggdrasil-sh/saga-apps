@@ -1194,7 +1194,8 @@ def test_folge_ring_zustand_stille_und_stimme():
             # Wecker bricht das Zuhoeren ab: Anzeige geht in Ruhe
             d.timer.append({"id": "x", "name": "", "ende": time.time() + 0.1, "dauer": 1})
             await warte_bis(lambda: d.sprachkette.phase == "ruhe", timeout=5, was="Wecker")
-            assert [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"]
+            # Pruefer 3046: "ruhe" ist gesetzt, bevor die Attrappe "sagen" gelesen hat - warten statt sofort pruefen
+            await warte_bis(lambda: [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"], was="Wecker-sagen")
     run(t())
 
 
