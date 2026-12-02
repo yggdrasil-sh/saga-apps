@@ -45,6 +45,9 @@ Token dauerhaft verloren: in „Meine Raumdisplays“ das alte Display entfernen
 
 - `[saga] adresse`: feste Saga-Adresse (nur `https`). Leer: Eingabe im Einrichtungsassistenten
   (gespeichert in `/var/lib/saga-raum/einstellungen.json`).
+  Am besten dieselbe Adresse wie `BASE_URL` des Servers: Der QR-Code führt das Handy genau zu dieser Adresse, sie muss
+  also auch vom Handy aus erreichbar sein (Zertifikat, Anmeldung). Sonst auf dem Handy `<BASE_URL>/raum/koppeln`
+  öffnen und den Code von Hand eingeben.
 - `[oberflaeche] port`: Port der lokalen Oberfläche (Standard 8790, nur 127.0.0.1).
 - `[geheimnisse] speicher`: `auto` (Standard), `systemd-creds` oder `datei`.
 - `[wlan] befehl`: Andockstelle für die Kiosk-Einrichtung. Das Programm bekommt die SSID als Argument und das
