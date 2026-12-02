@@ -18,3 +18,21 @@ speicher = "auto"
 # Andockstelle fuer die Kiosk-Einrichtung: Programm, das die SSID als erstes Argument und das Passwort auf stdin
 # bekommt (Exit 0 = verbunden). Leer: kein WLAN-Schritt am Display.
 # befehl = "/usr/libexec/saga-raum/wlan-verbinden"
+
+[sprache]
+# Sprachkette (Wake Word, Whisper, Piper). Braucht das Paket saga-raum-rechner, die Modelle und den Audio-Helfer in der
+# Sitzung des Kiosk-Benutzers (README, Abschnitt Sprachkette). Ohne sie bleibt das Mikrofon aus.
+# an = true
+# Erkennungs- und Antwortsprache: de, en, es, ru, th. Ohne Stimme fuer diese Sprache antwortet das Display auf Deutsch.
+# sprache = "de"
+# Modelle (Pruefsummen: /usr/share/saga-raum/modelle.sha256, eigene Ergaenzungen in /etc/saga-raum/modelle.sha256)
+# modelle = "/var/lib/saga-raum-modelle"
+# whisper = "whisper/base"
+# stimme_de = "piper/de_DE-thorsten-medium.onnx"
+# stimme_th = ""
+# wachwort = "wach/hey_jarvis_v0.1.onnx"
+# schwelle = 0.5
+# Ende der Aeusserung: Stille in Sekunden, Faktor ueber dem Grundpegel, hoechstens max_s Sekunden
+# stille_s = 1.4
+# faktor = 2.5
+# max_s = 8.0

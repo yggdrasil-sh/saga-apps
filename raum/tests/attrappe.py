@@ -74,6 +74,13 @@ class Attrappe:
         self.termine = []
         self.undo = {}
         self.code_fest = None
+        # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
+        self.sprache_antworten = []
+        self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
+        self.hoeren_status = {"an": False, "verfuegbar": True, "grund": None, "ziel_neu": False, "formate": [],
+                              "max_s": 60, "max_bytes": 2097152, "sprachen": ["de", "en", "es", "ru", "th"]}
+        self.hoeren_text = "wie spät ist es"
+        self.hoeren_bodies = []           # (content_type, laenge, lang)
         self._tmp = tempfile.mkdtemp(prefix="attrappe-")
         self.cert, self.key = zertifikat(self._tmp)
         self._runner = None
@@ -118,6 +125,9 @@ class Attrappe:
         r.add_post("/api/raum/v1/liste/{lid}/abhaken", self.h_abhaken)
         r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
         r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
+        r.add_post("/api/raum/v1/sprache", self.h_sprache)
+        r.add_get("/api/raum/v1/hoeren", self.h_hoeren_status)
+        r.add_post("/api/raum/v1/hoeren", self.h_hoeren)
         ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ctx.load_cert_chain(self.cert, self.key)
         self._runner = web.AppRunner(app, access_log=None)
@@ -133,7 +143,7 @@ class Attrappe:
     @web.middleware
     async def _mw(self, request, handler):
         body = None
-        if request.method == "POST":
+        if request.method == "POST" and request.content_type == "application/json":
             try:
                 body = await request.json()
             except Exception:  # noqa: BLE001
@@ -295,3 +305,44 @@ class Attrappe:
         li["eintraege"].remove(e)
         return web.json_response({"ok": True, "wirkung": "entfernt"})
 
+    # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
+    async def h_sprache(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        g["gemeldet"] = True
+        b = request[BODY]
+        self.sprache_anfragen.append(dict(b))
+        if self.sprache_antworten:
+            a = self.sprache_antworten.pop(0)
+            if callable(a):
+                a = a(self, b)
+            st, d, h = a if isinstance(a, tuple) else (200, a, {})
+            return web.json_response(d, status=st, headers=h)
+        return web.json_response({"sagen": "Es ist zwölf Uhr.", "sprache": b.get("sprache") or "de", "karten": [],
+                                  "client_actions": [], "weiter_zuhoeren": False, "gespraech": "gs_" + secrets.token_urlsafe(8)})
+
+    def karte_eintrag(self, text, lid=11):
+        """Wie raum_ki.w_liste_hinzufuegen: legt den Eintrag an und liefert die Karte mit Rueckgaengig-Token."""
+        li = self._liste(lid)
+        e = {"id": 300 + len(li["eintraege"]), "text": text}
+        li["eintraege"].append(e)
+        tok = "rg_" + secrets.token_urlsafe(18)
+        self.undo[tok] = ("eintrag", li, e)
+        return {"art": "eintrag", "liste": {"id": lid, "titel": li["titel"]}, "eintrag": e, "rueckgaengig": tok, "gueltig": 60}
+
+    async def h_hoeren_status(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        return web.json_response(self.hoeren_status)
+
+    async def h_hoeren(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        roh = await request.read()
+        self.hoeren_bodies.append((request.content_type, len(roh), request.query.get("lang")))
+        if not self.hoeren_status.get("an"):
+            return web.json_response({"error": "aus", "code": "raum_hoeren_aus"}, status=403)
+        return web.json_response({"text": self.hoeren_text, "dur": 1.0, "lang": request.query.get("lang"), "cut": False})

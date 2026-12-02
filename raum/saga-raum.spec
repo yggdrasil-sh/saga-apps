@@ -19,7 +19,12 @@ Requires:       python3dist(qrcode)
 # Geheimnisse ueber "systemd-creds --user" (systemd >= 256); aeltere Systeme: Datei mit 0600
 Requires:       systemd
 Recommends:     systemd >= 256
-# Benutzer saga-raum kommt aus %%{_sysusersdir}/saga-raum.conf (rpm >= 4.19 legt ihn beim Installieren an)
+# Benutzer saga-raum und Gruppe saga-raum-audio kommen aus %%{_sysusersdir}/saga-raum.conf (rpm >= 4.19)
+# Audio-Helfer (User-Dienst): arecord/aplay mit dem ALSA-Plugin fuer PipeWire
+Recommends:     alsa-utils
+Recommends:     pipewire-alsa
+# Sprach-Rechner (Wake Word, Whisper, Piper) als eigenes Paket
+Recommends:     saga-raum-rechner
 
 %description
 Background service of the Saga room display (kiosk tablet). It pairs the
@@ -47,7 +52,11 @@ install -d %{buildroot}%{_datadir}/saga-raum
 cp -a saga_raum %{buildroot}%{_datadir}/saga-raum/
 install -Dm755 data/saga-raum %{buildroot}%{_libexecdir}/saga-raum/saga-raum
 install -Dm644 data/saga-raum.service %{buildroot}%{_unitdir}/saga-raum.service
+%{_userunitdir}/saga-raum-audio.service
 install -Dm644 data/saga-raum.sysusers %{buildroot}%{_sysusersdir}/saga-raum.conf
+install -Dm755 data/saga-raum-audio %{buildroot}%{_libexecdir}/saga-raum/saga-raum-audio
+install -Dm644 data/saga-raum-audio.service %{buildroot}%{_userunitdir}/saga-raum-audio.service
+install -Dm644 data/modelle.sha256 %{buildroot}%{_datadir}/saga-raum/modelle.sha256
 install -Dm644 data/raum.toml.example %{buildroot}%{_sysconfdir}/saga-raum/raum.toml
 python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-raum
 
@@ -55,14 +64,17 @@ python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-r
 test "$(ls %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/siegel/*.svg | wc -l)" -eq 36
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/index.html
 test -s %{buildroot}%{_datadir}/saga-raum/saga_raum/ui/tastatur/de.json
+test "$(grep -c '^[0-9a-f]\{64\}  ' %{buildroot}%{_datadir}/saga-raum/modelle.sha256)" -eq 9
 # Symbol-Testvektor der Spezifikation v1 (braucht nur hashlib)
 PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import siegel; assert siegel.symbole(bytes.fromhex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'K7Q4MX') == ['terminal', 'krone', 'welle', 'schild']"
 
 %post
 %systemd_post saga-raum.service
+%systemd_user_post saga-raum-audio.service
 
 %preun
 %systemd_preun saga-raum.service
+%systemd_user_preun saga-raum-audio.service
 
 %postun
 %systemd_postun_with_restart saga-raum.service
@@ -73,10 +85,13 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %{_datadir}/saga-raum
 %{_libexecdir}/saga-raum
 %{_unitdir}/saga-raum.service
+%{_userunitdir}/saga-raum-audio.service
 %{_sysusersdir}/saga-raum.conf
 %dir %{_sysconfdir}/saga-raum
 %config(noreplace) %{_sysconfdir}/saga-raum/raum.toml
 
 %changelog
+* Wed Dec 02 2026 Saga-Projekt <342035222+yggdrasil-sh@users.noreply.github.com> - 2.5.1-1
+- Sprachkette: Audio-Helfer (User-Dienst), Steuerung des Sprach-Rechners, Antworten von Saga, Timer, Rueckgaengig
 * Wed Dec 02 2026 Saga-Projekt <342035222+yggdrasil-sh@users.noreply.github.com> - 2.5.0-1
 - Erste Version: Kopplung per QR mit Vergleichssymbolen, Ruhezustand, Bildschirmtastatur

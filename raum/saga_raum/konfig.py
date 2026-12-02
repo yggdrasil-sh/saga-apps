@@ -11,6 +11,7 @@ STANDARD_KONFIG = "/etc/saga-raum/raum.toml"
 STANDARD_ZUSTAND = "/var/lib/saga-raum"
 STANDARD_PORT = 8790
 ADRESSE_MAX = 300
+SPRACHEN = ("de", "en", "es", "ru", "th")
 
 
 class KonfigFehler(ValueError):
@@ -25,6 +26,9 @@ class Konfig:
     geheimnisse: str = "auto"         # auto | systemd-creds | datei
     wlan_befehl: str = ""             # Andockstelle (Ticket 13): Programm, bekommt SSID als Argument, Passwort auf stdin
     zustand_s: int = 30               # Abstand der Abfrage von /zustand
+    sprache_an: bool = True           # Sprachkette (Ticket 2966): Mikrofon nur mit laufendem Sprach-Rechner und Audio-Helfer
+    sprache: str = "de"               # Erkennungs- und Antwortsprache (Antwort Deutsch, wenn keine Stimme dafuer da ist)
+    sprache_socket: str = "/run/saga-raum-rechner/steuer.sock"
     extra: dict = field(default_factory=dict)
 
 
@@ -87,6 +91,19 @@ def laden(pfad=STANDARD_KONFIG):
         if b and (not isinstance(b, str) or not os.path.isabs(b)):
             raise KonfigFehler("wlan.befehl: absoluter Pfad")
         k.wlan_befehl = b or ""
+        sp = d.get("sprache", {})
+        if "an" in sp:
+            if not isinstance(sp["an"], bool):
+                raise KonfigFehler("sprache.an: true oder false")
+            k.sprache_an = sp["an"]
+        if "sprache" in sp:
+            if sp["sprache"] not in SPRACHEN:
+                raise KonfigFehler("sprache.sprache: " + ", ".join(SPRACHEN))
+            k.sprache = sp["sprache"]
+        if "steuer" in sp:
+            if not isinstance(sp["steuer"], str) or not os.path.isabs(sp["steuer"]):
+                raise KonfigFehler("sprache.steuer: absoluter Pfad")
+            k.sprache_socket = sp["steuer"]
         if "zustand_dir" in d.get("dienst", {}):
             k.zustand_dir = str(d["dienst"]["zustand_dir"])
     return k

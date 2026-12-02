@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -sP
+import sys
+sys.path.insert(0, "/usr/share/saga-raum")
+from saga_raum.audio_helfer import main
+sys.exit(main())

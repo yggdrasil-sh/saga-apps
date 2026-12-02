@@ -238,17 +238,117 @@
   function timerZeichnen() {
     const tl = (S && S.timer) || [];
     const t = jetzt().getTime() / 1000;
+    const marke = tl.map((x) => x.id).join(",");
     document.querySelectorAll(".js-timer").forEach((k) => {
       k.hidden = !tl.length;
       const box = k.querySelector(".js-timer-liste");
-      leeren(box);
-      for (const x of tl) {
-        const r = el("div", "timer");
-        r.appendChild(el("span", "zeit", mmss((x.ende || 0) - t)));
-        r.appendChild(el("span", "leise", x.name || ""));
-        box.appendChild(r);
+      if (box.dataset.marke !== marke) {          // nur bei neuen/entfernten Timern neu aufbauen (Knöpfe bleiben stehen)
+        box.dataset.marke = marke;
+        leeren(box);
+        for (const x of tl) {
+          const r = el("div", "timer");
+          r.dataset.id = x.id || "";
+          r.appendChild(el("span", "zeit"));
+          r.appendChild(el("span", "leise name", x.name || "Timer"));
+          const b = el("button", "knopf klein timer-stopp", "Stopp");
+          b.type = "button";
+          b.setAttribute("aria-label", "Timer stoppen: " + (x.name || "Timer"));
+          b.addEventListener("click", async () => {
+            const r2 = await post("/api/timer_stopp", { id: x.id });
+            if (!r2.ok) toast(r2.d.fehler || "Nicht möglich.");
+          });
+          r.appendChild(b);
+          box.appendChild(r);
+        }
       }
+      box.querySelectorAll(".timer").forEach((r) => {
+        const x = tl.find((y) => y.id === r.dataset.id);
+        if (x) { const z = r.querySelector(".zeit"); const v = mmss((x.ende || 0) - t); if (z.textContent !== v) z.textContent = v; }
+      });
     });
+  }
+
+  // --- Sprache (Ticket 2966): hört zu, denkt, Antwort mit Karten ----------------------------------------------
+  const MIKRO_TEXT = { bereit: "Mikrofon bereit", hoert: "Hört zu", aus: "Mikrofon aus" };
+
+  function karteZeichnen(k) {
+    const box = el("div", "karte sprache-karte");
+    if (k.art === "eintrag" || k.art === "abgehakt") {
+      const zeile = el("div", "kopfzeile");
+      const txt = el("div", "text");
+      txt.appendChild(el("span", "zeichen", k.art === "eintrag" ? "+" : "✓"));
+      txt.appendChild(el("span", "", " " + (k.text || "")));
+      if (k.liste) txt.appendChild(el("span", "leise", " · " + k.liste));
+      zeile.appendChild(txt);
+      if (k.undo) {
+        const b = el("button", "knopf klein", "Rückgängig");
+        b.type = "button";
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          const r = await post("/api/rueckgaengig", { undo: k.undo });
+          if (r.ok) { b.textContent = "Rückgängig gemacht"; k.undo = null; zeile.classList.add("erledigt"); }
+          else { b.disabled = false; toast(r.d.fehler || "Rückgängig nicht möglich."); }
+        });
+        zeile.appendChild(b);
+      }
+      box.appendChild(zeile);
+    } else if (k.art === "liste") {
+      box.appendChild(el("div", "titel", k.liste || "Liste"));
+      const ul = el("ul", "zeilen");
+      for (const e of k.eintraege || []) ul.appendChild(el("li", "", e));
+      if (!(k.eintraege || []).length) box.appendChild(el("p", "leer", "Nichts offen."));
+      box.appendChild(ul);
+      if (k.mehr) box.appendChild(el("p", "leise", "… weitere Einträge"));
+    } else if (k.art === "termine") {
+      box.appendChild(el("div", "titel", "Termine"));
+      const ul = el("ul", "zeilen");
+      const tz = zeitzone();
+      for (const t of k.termine || []) {
+        const li = el("li", "termin");
+        let zeit = "ganztägig";
+        if (!t.ganztag) {
+          const d = new Date(t.start);
+          if (!isNaN(d)) zeit = new Intl.DateTimeFormat("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(d);
+        } else if (t.start) {
+          zeit = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "numeric", timeZone: "UTC" }).format(new Date(t.start.slice(0, 10) + "T00:00:00Z"));
+        }
+        li.appendChild(el("span", "zeit", zeit));
+        li.appendChild(el("span", "text", t.titel || "Ohne Titel"));
+        ul.appendChild(li);
+      }
+      if (!(k.termine || []).length) box.appendChild(el("p", "leer", "Keine Termine."));
+      box.appendChild(ul);
+    } else if (k.art === "aktion") {
+      box.appendChild(el("div", "text", "Szene: " + (k.name || "")));
+    }
+    return box;
+  }
+
+  function spracheZeichnen(s) {
+    const sp = s.sprache || { mikro: "aus", phase: "ruhe" };
+    const o = $("sprache");
+    const aktiv = sp.phase && sp.phase !== "ruhe" && ["ruhe", "offline", "gekoppelt"].includes(s.ansicht);
+    o.hidden = !aktiv;
+    o.dataset.phase = sp.phase || "ruhe";
+    $("sprache-ring").style.setProperty("--pegel", String(sp.pegel || 0));
+    if (!aktiv) { o.dataset.marke = ""; return; }
+    const titel = sp.phase === "hoert" ? (sp.folge ? "Ich höre weiter zu …" : "Ich höre zu …")
+      : sp.phase === "denkt" ? "Einen Moment …" : "";
+    setText("sprache-titel", titel);
+    zeigen("sprache-titel", !!titel);
+    setText("sprache-frage", sp.phase === "hoert" && sp.folge ? (sp.sagen || "") : "");
+    zeigen("sprache-frage", sp.phase === "hoert" && sp.folge && !!sp.sagen);
+    setText("sprache-erkannt", sp.erkannt ? "„" + sp.erkannt + "“" : "");
+    zeigen("sprache-erkannt", !!sp.erkannt && sp.phase !== "hoert");
+    setText("sprache-sagen", sp.phase === "antwort" ? (sp.sagen || "") : "");
+    zeigen("sprache-sagen", sp.phase === "antwort" && !!sp.sagen);
+    const marke = sp.phase === "antwort" ? JSON.stringify(sp.karten || []) : "";
+    if (o.dataset.marke !== marke) {               // Karten nur bei Änderung neu (Rückgängig-Knöpfe behalten ihren Zustand)
+      o.dataset.marke = marke;
+      const box = $("sprache-karten");
+      leeren(box);
+      if (sp.phase === "antwort") for (const k of sp.karten || []) box.appendChild(karteZeichnen(k));
+    }
   }
 
   async function abhaken(l, e, li) {
@@ -283,6 +383,14 @@
       : (a === "ruhe" || a === "gekoppelt") && k ? "Konto: " + (k.besitzer_name || "–") : a === "koppeln" ? "Nicht gekoppelt" : "";
     setText("pille-text", pille);
     $("pille").hidden = !pille;
+    const sp = S.sprache || { mikro: "aus" };
+    const mikro = ["bereit", "hoert"].includes(sp.mikro) ? sp.mikro : "aus";
+    const punkt = $("punkt");
+    punkt.dataset.mikro = (a === "ruhe" || a === "gekoppelt" || a === "offline") ? mikro : "";
+    const mt = mikro === "aus" && sp.grund_text ? "Mikrofon aus: " + sp.grund_text : MIKRO_TEXT[mikro];
+    punkt.setAttribute("aria-label", mt);
+    punkt.title = mt;
+    zeigen("mikro-knopf", mikro === "bereit" && (a === "ruhe" || a === "offline"));
     $("pille").classList.toggle("warnung", a === "offline" || a === "gesperrt");
     setText("m-konto", k ? (k.besitzer_name || "–") + (k.name ? " · " + k.name : "") : "Nicht gekoppelt");
     setText("m-adresse", S.einrichtung.adresse || "–");
@@ -311,6 +419,7 @@
       setText("sperre-text", s.sperre.text || "");
     }
     if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); szenenZeichnen(s.zustand); }
+    spracheZeichnen(s);
     if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
     zeichnen.hinweis = s.hinweis;
     uhr();
@@ -360,6 +469,11 @@
     $("koppeln-neu").addEventListener("click", () => post("/api/neu_koppeln", {}));
     $("gekoppelt-weiter").addEventListener("click", () => post("/api/weiter", {}));
     $("gekoppelt-trennen").addEventListener("click", () => post("/api/trennen", {}));
+    $("mikro-knopf").addEventListener("click", async () => {
+      const r = await post("/api/zuhoeren", {});
+      if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
+    });
+    $("sprache-zu").addEventListener("click", () => post("/api/sprache_zu", {}));
     $("menue-knopf").addEventListener("click", () => { $("m-trennen-frage").hidden = true; $("menue").hidden = false; });
     $("m-schliessen").addEventListener("click", () => { $("menue").hidden = true; });
     $("m-trennen").addEventListener("click", () => { $("m-trennen-frage").hidden = false; });

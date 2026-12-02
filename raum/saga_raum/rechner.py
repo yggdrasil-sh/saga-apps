@@ -1,0 +1,626 @@
+"""Sprach-Rechner des Raumdisplays (Dienst saga-raum-rechner): Wake Word, Ende der Aeusserung, Spracherkennung (Whisper)
+und Sprachausgabe (Piper). Eigener Benutzer, KEIN Netz (PrivateNetwork, nur AF_UNIX), kein Token, schreibt nichts.
+
+Zwei Sockets (Socket-Aktivierung durch systemd, Namen "audio" und "steuer"):
+  audio   Audio-Helfer in der Kiosk-Sitzung (Gruppe saga-raum-audio): A-Rahmen vom Mikrofon, J-Ereignisse der
+          Wiedergabe; zurueck J mikro/spielen/ende/stopp und P-Rahmen zum Abspielen.
+  steuer  saga-raum (Gruppe saga-raum): Befehle einstellen, sagen, zuhoeren, abbrechen, stt_lokal, verwerfen;
+          Ereignisse status, wach, pegel, erkenne, text, leer, aufnahme (+W), spricht, gesprochen.
+Rohes Audio verlaesst den Rechner nur in zwei Richtungen: zum Helfer (Wiedergabe) und - nur wenn saga-raum den
+Rueckfall "Spracherkennung ueber Saga" einschaltet (Besitzer, je Display, Standard aus) - als WAV an saga-raum.
+Audio und erkannter Text liegen nur im Arbeitsspeicher; das Journal bekommt Zustaende, Zahlen und Fehlertypen.
+
+Ablauf: lauschen (Wake Word) -> ton (kurzer Piep) -> aufnahme (Stille-Erkennung) -> erkennen -> warten (auf saga-raum)
+-> spricht (Piper ueber den Helfer) -> lauschen bzw. bei weiter_zuhoeren gleich wieder aufnahme (ohne Wake Word).
+Waehrend Piep und Antwort laeuft (und 0,3 s danach) wird das Mikrofon verworfen und das Wake Word danach
+zurueckgesetzt - das Display hoert sich so nicht selbst.
+
+Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
+hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
+Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgefrage 6 s)."""
+import argparse
+import io
+import os
+import queue
+import socket
+import sys
+import threading
+import time
+import wave
+from collections import deque
+
+import numpy as np
+
+from saga_raum import rahmen
+
+STANDARD_KONFIG = "/etc/saga-raum/raum.toml"
+BLOCK_S = rahmen.BLOCK / rahmen.PCM_RATE
+SPRACHEN = ("de", "en", "es", "ru", "th")
+STANDARD = {
+    "sprache": "de",
+    "modelle": "/var/lib/saga-raum-modelle",
+    "whisper": "whisper/base",
+    "stimme_de": "piper/de_DE-thorsten-medium.onnx",
+    "stimme_th": "",
+    "wachwort": "wach/hey_jarvis_v0.1.onnx",
+    "schwelle": 0.5,
+    "stille_s": 1.4,
+    "faktor": 2.5,
+    "ruhe_s": 0.3,
+    "max_s": 8.0,
+    "start_s": 4.0,
+    "folge_start_s": 6.0,
+    "nachlauf_s": 0.3,
+    "steuer_benutzer": "saga-raum",
+    "audio_gruppe": "saga-raum-audio",
+}
+TEXT_MAX = 1000                      # Zeichen, die gesprochen werden
+WARTEN_S = 70.0                      # so lange auf saga-raum warten (Antwort), dann wieder lauschen
+AUFNAHME_BEHALTEN_S = 30.0           # Aufnahme fuer stt_lokal nach einem fehlgeschlagenen Rueckfall
+P_TEIL = 256 * 1024
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def konfig_laden(pfad):
+    k = dict(STANDARD)
+    try:
+        import tomllib
+        with open(pfad, "rb") as f:
+            d = tomllib.load(f).get("sprache", {})
+    except (OSError, ValueError):
+        d = {}
+    for key, std in STANDARD.items():
+        v = d.get(key)
+        if v is None:
+            continue
+        if isinstance(std, float) and isinstance(v, (int, float)) and not isinstance(v, bool):
+            k[key] = float(v)
+        elif isinstance(std, str) and isinstance(v, str):
+            k[key] = v
+    if k["sprache"] not in SPRACHEN:
+        k["sprache"] = "de"
+    k["schwelle"] = min(0.99, max(0.05, k["schwelle"]))
+    return k
+
+
+def ton(rate, freq=880.0, dauer=0.15, lautst=0.3, pause=0.0):
+    """Sinuston (mit kurzer Rampe gegen Knacken) als PCM-Bytes."""
+    n = int(rate * dauer)
+    t = np.arange(n) / rate
+    rampe = np.minimum(1.0, np.minimum(np.arange(n), np.arange(n)[::-1]) / max(1, int(rate * 0.01)))
+    x = (lautst * np.sin(2 * np.pi * freq * t) * rampe * 32767).astype(np.int16)
+    return x.tobytes() + np.zeros(int(rate * pause), dtype=np.int16).tobytes()
+
+
+def wav(audio_int16):
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rahmen.PCM_RATE)
+        w.writeframes(audio_int16.tobytes())
+    return b.getvalue()
+
+
+class Modelle:
+    """Geladene Modelle (oder None je Teil) und kurze Fehlercodes fuer den Status."""
+
+    def __init__(self, wach=None, stt=None, stimmen=None, fehler=None):
+        self.wach, self.stt, self.stimmen, self.fehler = wach, stt, dict(stimmen or {}), list(fehler or [])
+
+
+def modelle_laden(k, log=log):
+    from saga_raum import rechner_modelle as rm
+    summen = rm.pruefsummen()
+    w = k["modelle"]
+    m = Modelle()
+
+    def teil(name, fn):
+        t0 = time.monotonic()
+        try:
+            r = fn()
+        except rm.ModellFehler as ex:
+            log(f"saga-raum-rechner: {name} nicht geladen ({ex})")
+            m.fehler.append(name)
+            return None
+        except Exception as ex:  # noqa: BLE001 - z. B. RuntimeError aus CTranslate2
+            log(f"saga-raum-rechner: {name} nicht geladen ({type(ex).__name__})")
+            m.fehler.append(name)
+            return None
+        log(f"saga-raum-rechner: {name} geladen ({time.monotonic() - t0:.1f} s)")
+        return r
+    ww = os.path.dirname(k["wachwort"])
+    m.wach = teil("wachwort", lambda: rm.WachWort(rm.geprueft(w, k["wachwort"], summen),
+                                                  rm.geprueft(w, os.path.join(ww, "melspectrogram.onnx"), summen),
+                                                  rm.geprueft(w, os.path.join(ww, "embedding_model.onnx"), summen)))
+
+    def whisper():
+        ordner = os.path.join(w, k["whisper"])
+        for f in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+            rm.geprueft(w, os.path.join(k["whisper"], f), summen)
+        return rm.Erkennung(ordner)
+    m.stt = teil("whisper", whisper)
+    for sp in ("de", "th"):
+        rel = k.get("stimme_" + sp)
+        if rel:
+            s = teil("stimme_" + sp, lambda rel=rel: rm.Stimme(rm.geprueft(w, rel, summen), rm.geprueft(w, rel + ".json", summen)))
+            if s is not None:
+                m.stimmen[sp] = s
+    return m
+
+
+class Rechner:
+    def __init__(self, k, log=log, uhr=time.monotonic, peer_pruefen=True):
+        self.k = k
+        self.log = log
+        self.uhr = uhr
+        self.peer_pruefen = peer_pruefen
+        self.q = queue.Queue(maxsize=400)
+        self.m = None                   # Modelle (nach dem Laden)
+        self.helfer = None
+        self.steuer = None
+        self._lock = {"helfer": threading.Lock(), "steuer": threading.Lock()}
+        self.aktiv = False
+        self.sprache = k["sprache"]
+        self.rueckfall = False
+        self.zustand = "aus"
+        self._mikro_gesendet = None
+        self._status_gesendet = None
+        self._spiel = None             # {"id", "nach", "bis", "sagen"}
+        self._spiel_n = 0
+        self._ruhe_bis = 0.0
+        self._warten_bis = 0.0
+        self._auf = None               # laufende Aufnahme
+        self._letzte = None            # (audio_int16, bis) fuer stt_lokal
+        self._pegel = deque(maxlen=40)  # Ruhepegel vor dem Wake Word (3,2 s)
+        self._rest = b""
+        self.halt = threading.Event()
+        self.zaehler = {"wach": 0, "aufnahmen": 0, "verworfen": 0}
+
+    # --- Verbindungen ----------------------------------------------------------------------------------------------
+    def _erlaubt(self, art, uid):
+        if not self.peer_pruefen:
+            return True
+        import pwd
+        if art == "steuer":
+            try:
+                return uid == pwd.getpwnam(self.k["steuer_benutzer"]).pw_uid
+            except KeyError:
+                return False
+        return uid in rahmen.gruppen_uids(self.k["audio_gruppe"])
+
+    def annehmen(self, srv, art):
+        """Annahme-Schleife (eigener Faden) fuer art = "helfer" | "steuer"."""
+        while not self.halt.is_set():
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                if self.halt.is_set():
+                    return
+                time.sleep(0.5)
+                continue
+            try:
+                _, uid, _ = rahmen.peer(c)
+            except OSError:
+                c.close()
+                continue
+            if not self._erlaubt(art, uid):
+                self.log(f"saga-raum-rechner: {art}-Verbindung von uid {uid} abgelehnt")
+                c.close()
+                continue
+            self.q.put(("da", art, c))
+            threading.Thread(target=self._lesen, args=(c, art), daemon=True).start()
+
+    def _lesen(self, c, art):
+        try:
+            while not self.halt.is_set():
+                a, b = rahmen.lesen(c)
+                if art == "helfer" and a == b"A":
+                    self._pcm(c, b)
+                elif a == b"J":
+                    self.q.put(("helfer" if art == "helfer" else "cmd", c, rahmen.json_lesen(b)))
+                else:
+                    raise rahmen.ProtokollFehler("Art")
+        except (EOFError, OSError, rahmen.ProtokollFehler) as ex:
+            if not isinstance(ex, (EOFError, OSError)):
+                self.log(f"saga-raum-rechner: {art}: {type(ex).__name__}")
+        finally:
+            self.q.put(("weg", art, c))
+
+    def _pcm(self, c, b):
+        if c is not self.helfer:
+            return
+        try:
+            self.q.put_nowait(("pcm", c, b, self.uhr()))
+        except queue.Full:
+            self.zaehler["verworfen"] += 1
+
+    def _senden(self, art, roh):
+        c = self.helfer if art == "helfer" else self.steuer
+        if c is None:
+            return False
+        try:
+            with self._lock[art]:
+                c.sendall(roh)
+            return True
+        except OSError:
+            return False
+
+    def melden(self, d, wav_bytes=None):
+        ok = self._senden("steuer", rahmen.json_packen(d))
+        if ok and wav_bytes is not None:
+            self._senden("steuer", rahmen.packen(b"W", wav_bytes))
+
+    # --- Status ------------------------------------------------------------------------------------------------------
+    def status(self):
+        m = self.m
+        return {"ev": "status", "helfer": self.helfer is not None, "mikro": bool(self._mikro_gesendet),
+                "laden": m is None, "wach": bool(m and m.wach), "stt": bool(m and m.stt),
+                "stimmen": sorted(m.stimmen) if m else [], "fehler": list(m.fehler) if m else [], "zustand": self.zustand}
+
+    def _status_senden(self, immer=False):
+        s = self.status()
+        if immer or s != self._status_gesendet:
+            self._status_gesendet = s
+            self.melden(s)
+
+    def _mikro_setzen(self):
+        an = self.aktiv and self.steuer is not None and self.helfer is not None
+        if self.helfer is not None and an != self._mikro_gesendet:
+            if self._senden("helfer", rahmen.json_packen({"cmd": "mikro", "an": an})):
+                self._mikro_gesendet = an
+        if self.helfer is None:
+            self._mikro_gesendet = None
+
+    # --- Zustaende ---------------------------------------------------------------------------------------------------
+    def _setze(self, z):
+        if z != self.zustand:
+            self.zustand = z
+        if z == "lauschen" and self.m is not None and self.m.wach is not None:
+            self.m.wach.reset()
+
+    def _ruhe(self):
+        """Zurueck zum Lauschen (oder aus)."""
+        self._auf = None
+        self._setze("lauschen" if self.aktiv else "aus")
+
+    def _abspielen(self, bloecke, rate, nach, sagen=False):
+        """bloecke: Iterator ueber PCM-Bytes. nach: "aufnahme" | "folge" | "lauschen"."""
+        self._spiel_n += 1
+        sid = self._spiel_n
+        self._spiel = {"id": sid, "nach": nach, "bis": self.uhr() + 15.0, "sagen": sagen}
+        self._setze("spricht" if sagen else "ton")
+        if self.helfer is None:
+            self._gespielt(sid)
+            return
+        self._senden("helfer", rahmen.json_packen({"cmd": "spielen", "id": sid, "rate": rate}))
+        samples = 0
+        for b in bloecke:
+            if self._spiel is None or self._spiel["id"] != sid:
+                return                                   # abgebrochen (z. B. Helfer weg)
+            for i in range(0, len(b), P_TEIL):
+                self._senden("helfer", rahmen.packen(b"P", b[i:i + P_TEIL]))
+            samples += len(b) // 2
+            self._spiel["bis"] = self.uhr() + samples / rate + 10.0
+        self._senden("helfer", rahmen.json_packen({"cmd": "ende", "id": sid}))
+
+    def _gespielt(self, sid, abgebrochen=False):
+        sp = self._spiel
+        if sp is None or sp["id"] != sid:
+            return
+        self._spiel = None
+        self._ruhe_bis = self.uhr() + (self.k["nachlauf_s"] if sp["sagen"] else 0.1)
+        if sp["sagen"]:
+            self.melden({"ev": "gesprochen"})
+        if abgebrochen or not self.aktiv:
+            self._ruhe()
+        elif sp["nach"] in ("aufnahme", "folge"):
+            self._aufnahme_start(folge=sp["nach"] == "folge")
+        else:
+            self._ruhe()
+
+    def _stopp(self):
+        if self._spiel is not None:
+            self._spiel = None
+            self._senden("helfer", rahmen.json_packen({"cmd": "stopp"}))
+
+    def _piep(self, nach="aufnahme"):
+        self._abspielen(iter([ton(rahmen.PCM_RATE)]), rahmen.PCM_RATE, nach)
+
+    def _aufnahme_start(self, folge=False):
+        self._auf = {"start": None, "bloecke": [], "ruhe": [], "schwelle": None, "gesprochen": False, "leise": 0.0,
+                     "stimme_t": None, "folge": folge, "n": 0, "frist": self.uhr() + self.k["max_s"] + 3.0}
+        self._setze("aufnahme")
+        self.melden({"ev": "zuhoeren", "folge": folge})
+
+    # --- Audio -------------------------------------------------------------------------------------------------------
+    def audio(self, b, t):
+        b = self._rest + b
+        n = rahmen.BLOCK * 2
+        while len(b) >= n:
+            self._block(np.frombuffer(b[:n], dtype=np.int16), t)
+            b = b[n:]
+        self._rest = b
+
+    def _block(self, x, t):
+        if t < self._ruhe_bis or self.zustand in ("aus", "ton", "spricht", "warten"):
+            return
+        rms = float(np.sqrt(np.mean(x.astype(np.float32) ** 2)))
+        if self.zustand == "lauschen":
+            self._pegel.append(rms)
+            w = self.m.wach if self.m is not None else None
+            if w is None:
+                return
+            s = w.score(x)
+            if s >= self.k["schwelle"]:
+                self.zaehler["wach"] += 1
+                self.log(f"saga-raum-rechner: Wake Word ({s:.2f})")
+                self.melden({"ev": "wach", "score": round(s, 3)})
+                self._piep("aufnahme")
+            return
+        if self.zustand == "aufnahme":
+            self._aufnahme_block(x, rms, t)
+
+    def _aufnahme_block(self, x, rms, t):
+        a = self._auf
+        k = self.k
+        if a["start"] is None:
+            a["start"] = t - BLOCK_S
+        a["bloecke"].append(x)
+        a["n"] += 1
+        a["t"] = t
+        seit = t - a["start"]
+        if a["schwelle"] is None:
+            a["ruhe"].append(rms)
+            if len(a["ruhe"]) * BLOCK_S + 1e-9 < k["ruhe_s"]:
+                return
+            grund = float(np.mean(a["ruhe"]))
+            if self._pegel:
+                grund = min(grund, float(np.percentile(np.array(self._pegel), 20)))
+            a["schwelle"] = k["faktor"] * max(150.0, grund)
+            return
+        if rms > a["schwelle"]:
+            a["gesprochen"], a["leise"], a["stimme_t"] = True, 0.0, t
+        else:
+            a["leise"] += BLOCK_S
+        if a["n"] % 2 == 0:
+            self.melden({"ev": "pegel", "v": round(min(1.0, rms / (a["schwelle"] * 4)), 2)})
+        start_s = k["folge_start_s"] if a["folge"] else k["start_s"]
+        if a["gesprochen"] and (a["leise"] + 1e-9 >= k["stille_s"] or seit >= k["max_s"]):
+            self._aufnahme_fertig()
+        elif not a["gesprochen"] and (seit > start_s or seit >= k["max_s"]):
+            self._auf = None
+            self.melden({"ev": "leer"})
+            self._ruhe()
+
+    def _aufnahme_fertig(self):
+        a, self._auf = self._auf, None
+        audio = np.concatenate(a["bloecke"])
+        self.zaehler["aufnahmen"] += 1
+        info = {"t_satzende": a["stimme_t"], "dauer": round(len(audio) / rahmen.PCM_RATE, 2),
+                "stille_s": round(a["t"] - a["stimme_t"], 3)}
+        self._setze("warten")
+        self._warten_bis = self.uhr() + WARTEN_S
+        if self.rueckfall:
+            self._letzte = (audio, self.uhr() + AUFNAHME_BEHALTEN_S)
+            self.melden(dict(info, ev="aufnahme", sprache=self.sprache), wav(audio))
+            return
+        self._erkennen(audio, info)
+
+    def _erkennen(self, audio, info):
+        self.melden({"ev": "erkenne"})
+        stt = self.m.stt if self.m is not None else None
+        if stt is None:
+            self.melden(dict(info, ev="text", text="", fehler="stt"))
+            return
+        t0 = self.uhr()
+        try:
+            text = stt.text(audio.astype(np.float32) / 32768.0, self.sprache)
+        except Exception as ex:  # noqa: BLE001 - nie den Text loggen
+            self.log(f"saga-raum-rechner: Erkennung fehlgeschlagen ({type(ex).__name__})")
+            self.melden(dict(info, ev="text", text="", fehler="stt"))
+            return
+        self.melden(dict(info, ev="text", text=text[:2000], stt_s=round(self.uhr() - t0, 3)))
+
+    # --- Befehle von saga-raum -----------------------------------------------------------------------------------------
+    def befehl(self, d):
+        cmd = d.get("cmd")
+        if cmd == "einstellen":
+            if isinstance(d.get("aktiv"), bool):
+                self.aktiv = d["aktiv"]
+            if d.get("sprache") in SPRACHEN:
+                self.sprache = d["sprache"]
+            if isinstance(d.get("rueckfall"), bool):
+                self.rueckfall = d["rueckfall"]
+            if not self.aktiv:
+                self._stopp()
+                self._spiel = None
+                self._ruhe()
+            elif self.zustand == "aus":
+                self._ruhe()
+            self._mikro_setzen()
+        elif cmd == "sagen":
+            self._sagen(d)
+        elif cmd == "zuhoeren":
+            if self.aktiv and self.helfer is not None and self.zustand in ("lauschen", "warten", "spricht"):
+                self._stopp()
+                self._letzte = None
+                self._piep("aufnahme")
+        elif cmd == "abbrechen":
+            self._stopp()
+            self._letzte = None
+            self._ruhe()
+        elif cmd == "stt_lokal":
+            if self._letzte is not None and self.zustand == "warten":
+                audio, self._letzte = self._letzte[0], None
+                self._erkennen(audio, {"t_satzende": None, "dauer": round(len(audio) / rahmen.PCM_RATE, 2)})
+        elif cmd == "verwerfen":
+            self._letzte = None
+        self._status_senden()
+
+    def _sagen(self, d):
+        text = d.get("text") if isinstance(d.get("text"), str) else ""
+        text = " ".join(text.split())[:TEXT_MAX]
+        nach = "folge" if d.get("danach") == "zuhoeren" else "lauschen"
+        if not self.aktiv:
+            nach = "lauschen"
+        stimmen = self.m.stimmen if self.m is not None else {}
+        st = stimmen.get(d.get("sprache")) or stimmen.get("de")
+        self._stopp()
+        self._letzte = None
+        self._auf = None
+        if st is None:
+            self.melden({"ev": "gesprochen", "fehler": "tts"})
+            if nach == "folge" and self.helfer is not None:
+                self._aufnahme_start(folge=True)
+            else:
+                self._ruhe()
+            return
+
+        def bloecke():
+            if d.get("ton") == "wecker":
+                for _ in range(3):
+                    yield ton(st.rate, 1200.0, 0.25, 0.35, pause=0.15)
+            if text:
+                try:
+                    yield from st.bloecke(text)
+                except Exception as ex:  # noqa: BLE001
+                    self.log(f"saga-raum-rechner: Sprachausgabe fehlgeschlagen ({type(ex).__name__})")
+        self._abspielen(bloecke(), st.rate, nach, sagen=True)
+
+    # --- Ereignisse vom Helfer ------------------------------------------------------------------------------------------
+    def helfer_ereignis(self, d):
+        ev = d.get("ev")
+        sp = self._spiel
+        if ev == "start" and sp is not None and d.get("id") == sp["id"] and sp["sagen"]:
+            t = d.get("t") if isinstance(d.get("t"), (int, float)) else self.uhr()
+            self.melden({"ev": "spricht", "t_start": t})
+        elif ev == "fertig" and sp is not None and d.get("id") == sp["id"]:
+            self._gespielt(sp["id"], abgebrochen=d.get("abgebrochen") is True)
+
+    # --- Hauptschleife ---------------------------------------------------------------------------------------------------
+    def schritt(self, timeout=0.1):
+        try:
+            e = self.q.get(timeout=timeout)
+        except queue.Empty:
+            e = None
+        if e is not None:
+            art = e[0]
+            if art == "pcm":
+                if e[1] is self.helfer:
+                    self.audio(e[2], e[3])
+            elif art == "da":
+                alt = self.helfer if e[1] == "helfer" else self.steuer
+                if e[1] == "helfer":
+                    self.helfer, self._mikro_gesendet, self._rest = e[2], None, b""
+                else:
+                    self.steuer = e[2]
+                if alt is not None:
+                    try:
+                        alt.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                self.log(f"saga-raum-rechner: {e[1]} verbunden")
+                if e[1] == "steuer":
+                    self._status_senden(immer=True)
+                self._mikro_setzen()
+            elif art == "weg":
+                c = e[2]
+                try:
+                    c.close()
+                except OSError:
+                    pass
+                if e[1] == "helfer" and c is self.helfer:
+                    self.helfer = None
+                    self._mikro_gesendet = None
+                    if self._spiel is not None:
+                        self._gespielt(self._spiel["id"], abgebrochen=True)
+                    if self.zustand in ("aufnahme", "ton"):
+                        self._ruhe()
+                    self.log("saga-raum-rechner: Helfer getrennt")
+                elif e[1] == "steuer" and c is self.steuer:
+                    self.steuer = None
+                    self.aktiv = False
+                    self._stopp()
+                    self._ruhe()
+                    self._mikro_setzen()
+                    self.log("saga-raum-rechner: saga-raum getrennt")
+            elif art == "cmd":
+                if e[1] is self.steuer:
+                    self.befehl(e[2])
+            elif art == "helfer":
+                if e[1] is self.helfer:
+                    self.helfer_ereignis(e[2])
+            elif art == "geladen":
+                self.m = e[1]
+                if self.zustand == "lauschen" and self.m.wach is not None:
+                    self.m.wach.reset()
+        # Fristen
+        jetzt = self.uhr()
+        if self._spiel is not None and jetzt > self._spiel["bis"]:
+            self.log("saga-raum-rechner: Wiedergabe ohne Rueckmeldung - weiter")
+            self._gespielt(self._spiel["id"])
+        if self.zustand == "warten" and jetzt > self._warten_bis:
+            self._ruhe()
+        if self.zustand == "aufnahme" and self._auf is not None and jetzt > self._auf["frist"]:
+            if self._auf["gesprochen"]:                  # kein Audio mehr (Helfer haengt): mit dem Vorhandenen weiter
+                self._aufnahme_fertig()
+            else:
+                self.melden({"ev": "leer"})
+                self._ruhe()
+        if self._letzte is not None and jetzt > self._letzte[1]:
+            self._letzte = None
+        self._status_senden()
+
+    def lauf(self):
+        while not self.halt.is_set():
+            self.schritt()
+
+
+def _binden(pfad, modus=0o660):
+    try:
+        os.unlink(pfad)
+    except FileNotFoundError:
+        pass
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(pfad)
+    os.chmod(pfad, modus)
+    s.listen(4)
+    return s
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="saga-raum-rechner")
+    ap.add_argument("--konfig", default=STANDARD_KONFIG)
+    ap.add_argument("--audio-socket", help="ohne Socket-Aktivierung: Pfad selbst anlegen (Entwicklung)")
+    ap.add_argument("--steuer-socket")
+    a = ap.parse_args(argv)
+    k = konfig_laden(a.konfig)
+    fds = rahmen.listen_fds()
+    audio = fds.get("audio") or (_binden(a.audio_socket) if a.audio_socket else None)
+    steuer = fds.get("steuer") or (_binden(a.steuer_socket) if a.steuer_socket else None)
+    if audio is None or steuer is None:
+        log("saga-raum-rechner: Sockets fehlen (Socket-Aktivierung oder --audio-socket/--steuer-socket)")
+        return 2
+    r = Rechner(k)
+
+    def laden():
+        r.q.put(("geladen", modelle_laden(k)))
+    threading.Thread(target=laden, daemon=True).start()
+    threading.Thread(target=r.annehmen, args=(audio, "helfer"), daemon=True).start()
+    threading.Thread(target=r.annehmen, args=(steuer, "steuer"), daemon=True).start()
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: r.halt.set())
+    log("saga-raum-rechner: bereit")
+    try:
+        r.lauf()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

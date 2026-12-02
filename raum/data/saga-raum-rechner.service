@@ -1,0 +1,54 @@
+[Unit]
+Description=Saga-Raumdisplay: Sprach-Rechner (Wake Word, Whisper, Piper) ohne Netz
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+Requires=saga-raum-rechner-audio.socket saga-raum-rechner-steuer.socket
+After=saga-raum-rechner-audio.socket saga-raum-rechner-steuer.socket
+
+[Service]
+Type=simple
+User=saga-raum-rechner
+Group=saga-raum-rechner
+ExecStart=/usr/libexec/saga-raum/saga-raum-rechner --konfig /etc/saga-raum/raum.toml
+Sockets=saga-raum-rechner-audio.socket saga-raum-rechner-steuer.socket
+Restart=on-failure
+RestartSec=5
+Environment=HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+MemoryMax=2G
+# Kein Netz, kein Token, keine Schreibstelle. Rohes Audio bleibt in diesem Prozess (und im Helfer).
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute fehlt hier bewusst: CTranslate2 (faster-whisper) erzeugt mit oneDNN Maschinencode zur
+# Laufzeit und bricht mit MemoryDenyWriteExecute=yes ab ("could not create a primitive"). Ausgleich: kein Netz, eigener
+# Benutzer ohne Zugriff auf das Token. Siehe README, Abschnitt Sprachkette.
+
+[Install]
+WantedBy=multi-user.target

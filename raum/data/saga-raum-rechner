@@ -1,0 +1,5 @@
+#!/usr/bin/python3.13 -sPB
+import sys
+sys.path[:0] = ["/usr/lib64/saga-raum-rechner/site-packages", "/usr/share/saga-raum"]
+from saga_raum.rechner import main
+sys.exit(main())

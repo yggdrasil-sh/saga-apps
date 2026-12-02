@@ -1,0 +1,641 @@
+"""Tests der Sprachkette (Ticket 2966): Rahmen-Protokoll, Sprach-Rechner mit Attrappen-Modellen, Audio-Helfer mit
+Attrappen fuer arecord/aplay, Sprachkette in saga-raum gegen die Server-Attrappe. Ports nur 9027-9029 auf 127.0.0.1,
+Sockets in einem eigenen Temp-Ordner. Echte Modelle: nur der Abgleich des Wake Words (RAUM_MODELLE=<ordner>)."""
+import asyncio
+import contextlib
+import json
+import os
+import random
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from attrappe import Attrappe
+from saga_raum import geheim, rahmen
+from saga_raum.dienst import Dienst
+from saga_raum.konfig import Einstellungen, Konfig, KonfigFehler, laden
+from saga_raum.web import app_bauen
+
+np = pytest.importorskip("numpy")
+from saga_raum import rechner as rmod  # noqa: E402
+
+P_ATT, P_UI = 9027, 9028
+UI = f"http://127.0.0.1:{P_UI}"
+WACH = 1234                      # Attrappe: Block voller 1234 = Wake Word
+
+
+def run(coro, t=60):
+    return asyncio.run(asyncio.wait_for(coro, t))
+
+
+# --- Rahmen --------------------------------------------------------------------------------------------------------
+def test_rahmen_rundreise_und_grenzen():
+    a, b = socket.socketpair()
+    a.sendall(rahmen.json_packen({"ev": "x", "t": "ä"}) + rahmen.packen(b"A", b"\x01\x02" * 1280))
+    assert rahmen.lesen(b) == (b"J", json.dumps({"ev": "x", "t": "ä"}, ensure_ascii=False, separators=(",", ":")).encode())
+    art, n = rahmen.lesen(b)
+    assert art == b"A" and len(n) == 2560
+    with pytest.raises(rahmen.ProtokollFehler):
+        rahmen.packen(b"A", b"x" * (rahmen.MAX[b"A"] + 1))
+    with pytest.raises(rahmen.ProtokollFehler):
+        rahmen.packen(b"Z", b"")
+    a.sendall(struct.pack(">cI", b"J", 10 ** 8))                 # zu gross angekuendigt -> Fehler, kein Speicher
+    with pytest.raises(rahmen.ProtokollFehler):
+        rahmen.lesen(b)
+    a.sendall(rahmen.packen(b"J", b"[1]"))
+    with pytest.raises(rahmen.ProtokollFehler):
+        rahmen.json_lesen(rahmen.lesen(b)[1])
+    a.close()
+    with pytest.raises(EOFError):
+        rahmen.lesen(b)
+
+
+def test_gruppe_unbekannt_niemand():
+    assert rahmen.gruppen_uids("saga-raum-gibt-es-nicht") == set()
+
+
+# --- Rechner mit Attrappen-Modellen ---------------------------------------------------------------------------------
+class Wach:
+    def __init__(self):
+        self.resets = 0
+
+    def score(self, x):
+        return 0.9 if int(x[0]) == WACH else 0.0
+
+    def reset(self):
+        self.resets += 1
+
+
+class Stt:
+    def __init__(self, text="wie spät ist es"):
+        self.text_, self.aufrufe = text, []
+
+    def text(self, audio, sprache):
+        self.aufrufe.append((len(audio), sprache))
+        return self.text_
+
+
+class Stimme:
+    rate = 22050
+
+    def __init__(self):
+        self.texte = []
+
+    def bloecke(self, text):
+        self.texte.append(text)
+        yield b"\x00\x01" * 2205
+
+
+class Uhr:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def block(wert=0, laut=0):
+    x = np.full(rahmen.BLOCK, wert, dtype=np.int16)
+    if laut:
+        x = (np.sin(np.arange(rahmen.BLOCK) / 3.0) * laut).astype(np.int16)
+    return x.tobytes()
+
+
+class Gegenueber:
+    """Testseite eines socketpair (Helfer oder saga-raum)."""
+
+    def __init__(self, s):
+        self.s = s
+        s.settimeout(2)
+        self.j, self.p, self.w = [], [], []
+
+    def holen(self, bis=0.05):
+        self.s.settimeout(bis)
+        try:
+            while True:
+                art, b = rahmen.lesen(self.s)
+                if art == b"J":
+                    self.j.append(rahmen.json_lesen(b))
+                elif art == b"P":
+                    self.p.append(b)
+                elif art == b"W":
+                    self.w.append(b)
+        except (socket.timeout, BlockingIOError):
+            pass
+        return self.j
+
+    def evs(self, name, schluessel="ev"):
+        self.holen()
+        return [d for d in self.j if d.get(schluessel) == name]
+
+    def senden(self, d):
+        self.s.sendall(rahmen.json_packen(d))
+
+
+@contextlib.contextmanager
+def rechner(stt=None, stimmen=None, wach=True):
+    uhr = Uhr()
+    k = dict(rmod.STANDARD)
+    r = rmod.Rechner(k, log=lambda m: None, uhr=uhr, peer_pruefen=False)
+    r.m = rmod.Modelle(wach=Wach() if wach else None, stt=stt if stt is not None else Stt(),
+                       stimmen=stimmen if stimmen is not None else {"de": Stimme()})
+    h1, h2 = socket.socketpair()
+    s1, s2 = socket.socketpair()
+    helfer, steuer = Gegenueber(h2), Gegenueber(s2)
+    r.q.put(("da", "helfer", h1))
+    r.q.put(("da", "steuer", s1))
+    while not r.q.empty():
+        r.schritt(0)
+    steuer.senden({"cmd": "einstellen", "aktiv": True, "sprache": "de", "rueckfall": False})
+    r.befehl(rahmen.json_lesen(rahmen.lesen(s1)[1]))
+    try:
+        yield r, helfer, steuer, uhr
+    finally:
+        for s in (h1, h2, s1, s2):
+            s.close()
+
+
+def speisen(r, uhr, bloecke):
+    for b in bloecke:
+        uhr.t += rmod.BLOCK_S
+        r.audio(b, uhr.t)
+
+
+def fertig_melden(r, helfer):
+    """Wie der Helfer: auf spielen/ende mit start und fertig antworten (direkt an den Rechner)."""
+    helfer.holen()
+    for d in list(helfer.j):
+        if d.get("cmd") == "ende" and not d.get("_beantwortet"):
+            d["_beantwortet"] = True
+            r.helfer_ereignis({"ev": "start", "id": d["id"], "t": r.uhr()})
+            r.helfer_ereignis({"ev": "fertig", "id": d["id"]})
+
+
+def aeusserung(r, uhr, sek=1.0, stille=1.6):
+    speisen(r, uhr, [block()] * 4)                                    # 0,3 s Ruhe fuer den Grundpegel
+    speisen(r, uhr, [block(laut=3000)] * int(sek / rmod.BLOCK_S))
+    speisen(r, uhr, [block()] * int(stille / rmod.BLOCK_S))
+
+
+def test_rechner_mikro_nur_mit_saga_raum_und_aktiv():
+    with rechner() as (r, helfer, steuer, uhr):
+        assert helfer.evs("mikro", "cmd")[-1] == {"cmd": "mikro", "an": True}
+        r.befehl({"cmd": "einstellen", "aktiv": False})
+        assert helfer.evs("mikro", "cmd")[-1] == {"cmd": "mikro", "an": False}
+        r.befehl({"cmd": "einstellen", "aktiv": True})
+        assert helfer.evs("mikro", "cmd")[-1]["an"] is True
+        r.q.put(("weg", "steuer", r.steuer))                         # saga-raum weg -> Mikrofon zu
+        r.schritt(0)
+        assert helfer.evs("mikro", "cmd")[-1]["an"] is False
+        assert r.zustand == "aus"
+
+
+def test_rechner_wake_aufnahme_text_und_zeitmessung():
+    with rechner() as (r, helfer, steuer, uhr):
+        speisen(r, uhr, [block()] * 10 + [block(WACH)])
+        assert steuer.evs("wach") and r.zustand == "ton"
+        assert helfer.evs("spielen", "cmd")[-1]["rate"] == 16000      # Piep
+        fertig_melden(r, helfer)
+        assert r.zustand == "aufnahme" and steuer.evs("zuhoeren")[-1]["folge"] is False
+        uhr.t += 0.2
+        aeusserung(r, uhr, sek=1.0, stille=1.6)
+        t = steuer.evs("text")
+        assert t and t[-1]["text"] == "wie spät ist es"
+        assert r.m.stt.aufrufe[-1][1] == "de"
+        assert abs(t[-1]["stille_s"] - 1.44) < 0.1                    # Ende 1,4 s nach der letzten Stimme
+        assert t[-1]["t_satzende"] < uhr.t
+        assert steuer.evs("pegel")
+        assert r.zustand == "warten" and not steuer.w                 # ohne Rueckfall geht kein Audio an saga-raum
+
+
+def test_rechner_hoert_sich_nicht_selbst():
+    """Waehrend der eigenen Ausgabe (und 0,3 s danach) zaehlt kein Wake Word; danach wird es zurueckgesetzt."""
+    with rechner() as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "Hey Jarvis, hallo", "sprache": "de", "danach": "ruhe"})
+        assert r.zustand == "spricht"
+        resets = r.m.wach.resets
+        speisen(r, uhr, [block(WACH)] * 5)                            # die Ausgabe enthaelt das Wake Word
+        assert not steuer.evs("wach")
+        fertig_melden(r, helfer)
+        assert steuer.evs("gesprochen") and r.zustand == "lauschen" and r.m.wach.resets > resets
+        r.audio(block(WACH), uhr.t + 0.1)                             # Nachlauf 0,3 s: Echo zaehlt nicht
+        assert not steuer.evs("wach")
+        speisen(r, uhr, [block()] * 5 + [block(WACH)])
+        assert steuer.evs("wach")                                     # danach wieder ansprechbar
+
+
+def test_rechner_weiter_zuhoeren_ohne_wake_word():
+    with rechner() as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "Auf welche Liste?", "sprache": "de", "danach": "zuhoeren"})
+        fertig_melden(r, helfer)
+        assert r.zustand == "aufnahme" and steuer.evs("zuhoeren")[-1]["folge"] is True
+        uhr.t += 0.5
+        speisen(r, uhr, [block()] * int(6.5 / rmod.BLOCK_S))          # keine Antwort -> nach 6 s leer
+        assert steuer.evs("leer") and r.zustand == "lauschen"
+
+
+def test_rechner_ohne_stimme_und_ohne_erkennung():
+    stt = Stt()
+    with rechner(stimmen={}) as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "x", "sprache": "th"})
+        assert steuer.evs("gesprochen")[-1]["fehler"] == "tts" and r.zustand == "lauschen"
+        r.m.stt = None
+        r.befehl({"cmd": "zuhoeren"})
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        assert steuer.evs("text")[-1] == {**steuer.evs("text")[-1], "text": "", "fehler": "stt"}
+    assert not stt.aufrufe
+
+
+def test_rechner_thai_faellt_auf_deutsche_stimme():
+    de = Stimme()
+    with rechner(stimmen={"de": de}) as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "สวัสดี", "sprache": "th"})
+        assert de.texte == ["สวัสดี"]
+        st = steuer.evs("status")[-1]
+        assert st["stimmen"] == ["de"]
+
+
+def test_rechner_rueckfall_wav_und_lokal():
+    with rechner() as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "einstellen", "rueckfall": True})
+        r.befehl({"cmd": "zuhoeren"})
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        a = steuer.evs("aufnahme")
+        assert a and steuer.w and steuer.w[-1][:4] == b"RIFF"
+        assert not r.m.stt.aufrufe                                    # Saga erkennt; lokal nichts
+        r.befehl({"cmd": "stt_lokal"})                                # Saga nicht erreichbar -> lokal
+        assert steuer.evs("text")[-1]["text"] == "wie spät ist es"
+        assert r._letzte is None                                      # Aufnahme danach verworfen
+
+
+def test_rechner_wecker_und_abbrechen():
+    st = Stimme()
+    with rechner(stimmen={"de": st}) as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "Der Timer ist abgelaufen.", "sprache": "de", "ton": "wecker"})
+        assert len(helfer.holen()) and helfer.p                       # Piepser + Stimme
+        r.befehl({"cmd": "abbrechen"})
+        assert helfer.evs("stopp", "cmd") and r.zustand == "lauschen"
+
+
+def test_rechner_helfer_weg_mitten_in_der_ausgabe():
+    with rechner() as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "Hallo", "sprache": "de", "danach": "zuhoeren"})
+        r.q.put(("weg", "helfer", r.helfer))
+        r.schritt(0)
+        assert r.zustand == "lauschen" and steuer.evs("gesprochen")
+        assert steuer.evs("status")[-1]["helfer"] is False
+
+
+def test_rechner_frist_ohne_rueckmeldung():
+    with rechner() as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "Hallo", "sprache": "de"})
+        uhr.t += 30
+        r.schritt(0)
+        assert r.zustand == "lauschen"
+
+
+def test_rechner_konfig(tmp_path):
+    p = tmp_path / "raum.toml"
+    p.write_text('[sprache]\nsprache = "th"\nschwelle = 2\nstille_s = 1\nwhisper = 5\n')
+    k = rmod.konfig_laden(str(p))
+    assert k["sprache"] == "th" and k["schwelle"] == 0.99 and k["stille_s"] == 1.0 and k["whisper"] == "whisper/base"
+    assert rmod.konfig_laden(str(tmp_path / "fehlt.toml"))["sprache"] == "de"
+
+
+def test_modelle_pruefsummen(tmp_path):
+    from saga_raum import rechner_modelle as rm
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "a.bin").write_bytes(b"abc")
+    liste = tmp_path / "s.sha256"
+    liste.write_text("# x\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.bin\n")
+    summen = rm.pruefsummen([str(liste)])
+    assert rm.geprueft(str(tmp_path / "m"), "a.bin", summen).endswith("a.bin")
+    (tmp_path / "m" / "a.bin").write_bytes(b"abd")
+    with pytest.raises(rm.ModellFehler, match="Pruefsumme falsch"):
+        rm.geprueft(str(tmp_path / "m"), "a.bin", summen)
+    for rel in ("b.bin", "../a.bin", "/etc/passwd"):
+        with pytest.raises(rm.ModellFehler):
+            rm.geprueft(str(tmp_path / "m"), rel, summen)
+
+
+def test_paket_pruefsummen_vollstaendig():
+    from saga_raum import rechner_modelle as rm
+    hier = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    s = rm.pruefsummen([os.path.join(hier, "data", "modelle.sha256")])
+    k = rmod.STANDARD
+    pflicht = {k["stimme_de"], k["stimme_de"] + ".json", k["wachwort"], "wach/melspectrogram.onnx",
+               "wach/embedding_model.onnx"} | {f"{k['whisper']}/{f}" for f in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")}
+    assert pflicht <= set(s)
+
+
+@pytest.mark.skipif(not os.environ.get("RAUM_MODELLE"), reason="nur mit echten Modellen (RAUM_MODELLE)")
+def test_wake_word_wie_openwakeword():
+    """Abgleich mit openwakeword.Model (falls installiert) auf derselben Aufnahme (RAUM_WAKE_WAV, 16 kHz mono)."""
+    import wave
+    oww = pytest.importorskip("openwakeword.model")
+    from saga_raum import rechner_modelle as rm
+    m = os.environ["RAUM_MODELLE"]
+    with wave.open(os.environ["RAUM_WAKE_WAV"]) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    np.random.seed(1)
+    ref = oww.Model(wakeword_models=[f"{m}/wach/hey_jarvis_v0.1.onnx"], melspec_model_path=f"{m}/wach/melspectrogram.onnx",
+                    embedding_model_path=f"{m}/wach/embedding_model.onnx", inference_framework="onnx")
+    np.random.seed(1)
+    ref_s = [list(ref.predict(x[i:i + 1280]).values())[0] for i in range(0, len(x) - 1279, 1280)]
+    eigen = rm.WachWort(f"{m}/wach/hey_jarvis_v0.1.onnx", f"{m}/wach/melspectrogram.onnx", f"{m}/wach/embedding_model.onnx",
+                        rng=np.random.RandomState(1))
+    eigen_s = [eigen.score(x[i:i + 1280]) for i in range(0, len(x) - 1279, 1280)]
+    assert max(ref_s) > 0.5 and max(eigen_s) > 0.5
+    assert np.max(np.abs(np.array(ref_s) - np.array(eigen_s))) < 0.02
+
+
+# --- Audio-Helfer mit Attrappen fuer arecord/aplay ------------------------------------------------------------------
+def test_audio_helfer(tmp_path):
+    from saga_raum.audio_helfer import Helfer
+    pfad = str(tmp_path / "audio.sock")
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(pfad)
+    srv.listen(1)
+    ausgabe = tmp_path / "gespielt.raw"
+    aufnahme = [sys.executable, "-c", "import sys,time\nwhile True:\n sys.stdout.buffer.write(b'\\x07\\x00'*1280); sys.stdout.flush(); time.sleep(0.02)"]
+    h = Helfer(pfad, aufnahme=aufnahme, wiedergabe=lambda rate: [sys.executable, "-c",
+               f"import sys; open({str(ausgabe)!r},'wb').write(sys.stdin.buffer.read())"], log=lambda m: None)
+    t = threading.Thread(target=h.lauf, daemon=True)
+    t.start()
+    c, _ = srv.accept()
+    g = Gegenueber(c)
+    assert rahmen.json_lesen(rahmen.lesen(c)[1])["ev"] == "hallo"
+    c.settimeout(0.3)
+    with pytest.raises(socket.timeout):                         # ohne Befehl: Mikrofon zu, kein Audio
+        rahmen.lesen(c)
+    g.senden({"cmd": "mikro", "an": True})
+    c.settimeout(5)
+    art, b = rahmen.lesen(c)
+    assert art == b"A" and len(b) == 2560 and b[:2] == b"\x07\x00"
+    g.senden({"cmd": "mikro", "an": False})
+    g.senden({"cmd": "spielen", "id": 7, "rate": 22050})
+    c.sendall(rahmen.packen(b"P", b"\x01\x00" * 100))
+    g.senden({"cmd": "ende", "id": 7})
+    evs = []
+    ende = time.monotonic() + 5
+    while time.monotonic() < ende and not any(e.get("ev") == "fertig" for e in evs):
+        art, b = rahmen.lesen(c)
+        if art == b"J":
+            evs.append(rahmen.json_lesen(b))
+    assert [e["ev"] for e in evs if e.get("id") == 7] == ["start", "fertig"]
+    assert ausgabe.read_bytes() == b"\x01\x00" * 100
+    g.senden({"cmd": "spielen", "id": 8, "rate": 12345})        # unbekannte Rate: nichts starten
+    c.settimeout(5)
+    while True:
+        art, b = rahmen.lesen(c)
+        if art == b"J" and rahmen.json_lesen(b).get("id") == 8:
+            assert rahmen.json_lesen(b) == {"ev": "fertig", "id": 8, "fehler": "rate"}
+            break
+    h.anhalten()
+    c.close()
+    srv.close()
+    t.join(5)
+    assert sorted(os.listdir(tmp_path)) == ["audio.sock", "gespielt.raw"]   # keine Aufnahme-Dateien
+
+
+# --- Sprachkette in saga-raum gegen die Server-Attrappe ----------------------------------------------------------------
+class RechnerAttrappe:
+    """Steuer-Socket wie der Rechner: nimmt Befehle an, schickt Ereignisse."""
+
+    def __init__(self, pfad):
+        self.pfad, self.cmds, self.w, self.server = pfad, [], None, None
+        self.verbunden = asyncio.Event()
+
+    async def starten(self):
+        self.server = await asyncio.start_unix_server(self._neu, self.pfad)
+        return self
+
+    async def _neu(self, reader, writer):
+        self.w = writer
+        self.verbunden.set()
+        try:
+            while True:
+                art, b = await rahmen.lesen_async(reader)
+                self.cmds.append(rahmen.json_lesen(b))
+        except (EOFError, OSError):
+            pass
+
+    def senden(self, d, wav=None):
+        self.w.write(rahmen.json_packen(d) + (rahmen.packen(b"W", wav) if wav is not None else b""))
+
+    def letzte(self, cmd):
+        return [c for c in self.cmds if c.get("cmd") == cmd]
+
+    async def stoppen(self):
+        if self.w:
+            self.w.close()
+        self.server.close()
+
+
+async def warte_bis(fn, timeout=10.0, was="Bedingung"):
+    t = time.monotonic()
+    while time.monotonic() - t < timeout:
+        if fn():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{was} nicht erreicht")
+
+
+@contextlib.asynccontextmanager
+async def kette(ui=False, rechner_da=True):
+    att = await Attrappe(P_ATT).starten()
+    tmp = tempfile.mkdtemp(prefix="raum-sprache-")
+    pfad = os.path.join(tmp, "steuer.sock")
+    logs = []
+    k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=tmp, sprache_socket=pfad)
+    d = Dienst(k, geheim.Speicher(tmp, "datei", log=logs.append), Einstellungen(tmp), "raum/9.9.9-test",
+               ssl_kontext=att.client_ssl(), log=logs.append, rng=random.Random(5))
+    d.min_poll_s, d.zustand_s, d.offline, d.sperre_zeiten = 0.01, 0.2, (0.05, 0.2), (0.05, 0.4)
+    ra = await RechnerAttrappe(pfad).starten() if rechner_da else None
+    runner = None
+    if ui:
+        runner = web.AppRunner(app_bauen(d, P_UI), access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", P_UI).start()
+    d.starten()
+    try:
+        await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet", was="Kopplung")
+        att.einloesen()
+        await warte_bis(lambda: d.ansicht() in ("gekoppelt", "ruhe") and d.zustand, was="Betrieb")
+        if ra:
+            await asyncio.wait_for(ra.verbunden.wait(), 10)
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
+                       "stimmen": ["de"], "zustand": "lauschen"})
+            await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["aktiv"], was="aktiv")
+            await warte_bis(lambda: d.sprachkette.rechner, was="Status")
+        yield att, d, ra, logs
+    finally:
+        await d.beenden()
+        if ra:
+            await ra.stoppen()
+        if runner:
+            await runner.cleanup()
+        await att.stoppen()
+
+
+def test_kette_antwort_karten_timer_folgefrage_und_messung():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            assert d.sprachkette.mikro() == ("bereit", "")
+            att.sprache_antworten.append(lambda a, b: {
+                "sagen": "Milch steht drauf. Noch etwas?", "sprache": "de",
+                "karten": [a.karte_eintrag("Hafermilch")], "client_actions": [{"art": "timer", "name": "Nudeln", "sekunden": 480}],
+                "weiter_zuhoeren": True, "gespraech": "gs_eins"})
+            ra.senden({"ev": "wach", "score": 0.8})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert")
+            assert d.schnappschuss()["sprache"]["mikro"] == "hoert"
+            t0 = time.monotonic()
+            ra.senden({"ev": "text", "text": "setz Milch auf die Einkaufsliste", "t_satzende": t0 - 1.5, "stt_s": 0.9,
+                       "stille_s": 1.4})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            s = ra.letzte("sagen")[-1]
+            assert s == {"cmd": "sagen", "text": "Milch steht drauf. Noch etwas?", "sprache": "de", "danach": "zuhoeren"}
+            assert att.sprache_anfragen[-1] == {"text": "setz Milch auf die Einkaufsliste", "sprache": "de"}
+            sp = d.schnappschuss()["sprache"]
+            assert sp["phase"] == "antwort" and sp["karten"][0]["art"] == "eintrag" and sp["karten"][0]["undo"]
+            assert [x["name"] for x in d.timer] == ["Nudeln"] and 479 < d.timer[0]["ende"] - time.time() <= 480
+            ra.senden({"ev": "spricht", "t_start": time.monotonic()})
+            await warte_bis(lambda: d.sprachkette.messungen)
+            assert 1.4 < d.sprachkette.messungen[-1] < 5
+            zeile = [z for z in logs if "Sprachantwort" in z][-1]
+            assert "Milch" not in zeile and "Einkauf" not in zeile
+            # Rueckgaengig ueber die Karte (lokale ID -> rg_-Token)
+            st, r = await d.rueckgaengig(sp["karten"][0]["undo"])
+            assert st == 200 and not any(e["text"] == "Hafermilch" for e in att.listen[0]["eintraege"])
+            # Folgefrage mit derselben gespraech-ID
+            ra.senden({"ev": "zuhoeren", "folge": True})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert" and d.sprachkette.folge)
+            ra.senden({"ev": "text", "text": "Brot", "t_satzende": time.monotonic()})
+            await warte_bis(lambda: len(att.sprache_anfragen) == 2)
+            assert att.sprache_anfragen[-1]["gespraech"] == "gs_eins"
+            # Text nie im Log
+            alles = "\n".join(logs)
+            assert "Milch" not in alles and "Brot" not in alles
+    run(t())
+
+
+@pytest.mark.parametrize("fall", ["ki_aus", "zu_viele", "entkoppelt", "offline"])
+def test_kette_fehler_werden_gesagt(fall):
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            if fall == "ki_aus":
+                att.sprache_antworten.append((503, {"code": "raum_ki_aus", "sagen": "Der Sprachassistent ist nicht eingerichtet."}, {}))
+                erwartet = "Der Sprachassistent ist nicht eingerichtet."
+            elif fall == "zu_viele":
+                att.sprache_antworten.append((429, {"code": "raum_zu_viele", "error": "Zu viele Anfragen – bitte kurz warten."},
+                                              {"Retry-After": "5"}))
+                erwartet = "Zu viele Anfragen – bitte kurz warten."
+            elif fall == "entkoppelt":
+                att.erzwingen("/sprache", 401, {"code": "raum_gesperrt"})
+                erwartet = "Dieses Display ist gerade gesperrt."
+            else:
+                await att.stoppen()
+                erwartet = "Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal."
+            ra.senden({"ev": "text", "text": "hallo", "t_satzende": time.monotonic()})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert ra.letzte("sagen")[-1]["text"] == erwartet and ra.letzte("sagen")[-1]["danach"] == "ruhe"
+            assert d.sprachkette.phase == "antwort"
+            ra.senden({"ev": "gesprochen"})
+            await warte_bis(lambda: d.sprachkette.bis > 0)
+    run(t())
+
+
+def test_kette_leer_und_stt_fehler():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            ra.senden({"ev": "wach"})
+            ra.senden({"ev": "leer"})
+            await warte_bis(lambda: d.sprachkette.phase == "ruhe")
+            ra.senden({"ev": "text", "text": "", "fehler": "stt"})
+            await warte_bis(lambda: ra.letzte("sagen"))
+            assert ra.letzte("sagen")[-1]["text"] == "Ich kann gerade keine Sprache erkennen."
+            assert not att.sprache_anfragen
+    run(t())
+
+
+def test_kette_rueckfall_ueber_saga():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            assert ra.letzte("einstellen")[-1]["rueckfall"] is False
+            att.hoeren_status.update(an=True, formate=["ogg", "wav"])
+            d.sprachkette._hoeren_naechste = 0
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an")
+            wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic(), "dauer": 1.0}, wav)
+            await warte_bis(lambda: att.sprache_anfragen, was="sprache")
+            assert att.hoeren_bodies[-1] == ("audio/wav", len(wav), "de")
+            assert att.sprache_anfragen[-1]["text"] == "wie spät ist es"
+            assert ra.letzte("verwerfen")
+            # Saga verweigert (Schalter inzwischen aus) -> lokal erkennen, Rueckfall aus
+            att.hoeren_status["an"] = False
+            ra.senden({"ev": "aufnahme", "sprache": "de"}, wav)
+            await warte_bis(lambda: ra.letzte("stt_lokal"), was="stt_lokal")
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is False)
+    run(t())
+
+
+def test_kette_ohne_rechner_und_ui():
+    async def t():
+        async with kette(ui=True, rechner_da=False) as (att, d, ra, logs):
+            sp = d.schnappschuss()["sprache"]
+            assert sp["mikro"] == "aus" and sp["grund"] == "kein_rechner"
+            o = {"Origin": UI, "Content-Type": "application/json"}
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/zuhoeren", data="{}", headers=o) as r:
+                    assert r.status == 409
+                async with s.post(UI + "/api/timer_stopp", data='{"id": "x"}', headers=o) as r:
+                    assert r.status == 404
+            d.timer.append({"id": "t1", "name": "Tee", "ende": time.time() + 60, "dauer": 60})
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/timer_stopp", data='{"id": "t1"}', headers=o) as r:
+                    assert r.status == 200
+            assert d.timer == []
+            assert any("Sprachdienst nicht erreichbar" in z for z in logs)
+    run(t())
+
+
+def test_kette_timer_laeuft_ab():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.sprache_antworten.append({"sagen": "Timer läuft.", "client_actions": [{"art": "timer", "name": "Ei", "sekunden": 1}]})
+            ra.senden({"ev": "text", "text": "timer eine sekunde"})
+            await warte_bis(lambda: d.timer)
+            await warte_bis(lambda: [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"], timeout=5, was="Wecker")
+            assert not d.timer and "Ei" in d.hinweis
+    run(t())
+
+
+def test_kette_sperre_schaltet_mikro_ab():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.erzwingen("/zustand", 403, {"code": "raum_gesperrt"}, dauer=True)
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is False, was="inaktiv")
+            att.aufheben()
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is True, timeout=15, was="wieder aktiv")
+    run(t())
+
+
+def test_konfig_sprache(tmp_path):
+    p = tmp_path / "raum.toml"
+    p.write_text('[sprache]\nan = false\nsprache = "th"\nsteuer = "/run/x.sock"\nstille_s = 1.2\n')
+    k = laden(str(p))
+    assert (k.sprache_an, k.sprache, k.sprache_socket) == (False, "th", "/run/x.sock")
+    p.write_text('[sprache]\nsprache = "fr"\n')
+    with pytest.raises(KonfigFehler):
+        laden(str(p))

@@ -1,0 +1,31 @@
+# systemd-User-Dienst: Audio-Helfer des Raumdisplays in der Sitzung des Kiosk-Benutzers.
+# Nur fuer den Kiosk-Benutzer einschalten (Mitglied der Gruppe saga-raum-audio):
+#   systemctl --user -M <kiosk-benutzer>@ enable --now saga-raum-audio.service
+[Unit]
+Description=Saga-Raumdisplay: Audio-Helfer (PipeWire <-> Sprach-Rechner, nur PCM)
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/saga-raum/saga-raum-audio
+Restart=always
+RestartSec=3
+UMask=0077
+# Kein Netz (nur Unix-Sockets: PipeWire und der Rechner), keine Geheimnisse, keine Dateien
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

@@ -33,6 +33,7 @@ from saga_raum.backoff import Backoff
 from saga_raum.konfig import KonfigFehler, adresse_pruefen
 from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaClient, SagaFehler,
                                 ZuViele)
+from saga_raum.sprache import Sprachkette
 
 SIG_PREFIX = "saga-raum-koppeln|v1|"
 TOKEN_RX = re.compile(r"sgr_[A-Za-z0-9_-]{16,96}")
@@ -120,7 +121,7 @@ class Dienst:
         self.offline_info = None      # {seit, naechste}
         self.bestaetigung_bis = 0.0
         self.hinweis = ""
-        self.timer = []               # Andockstelle Sprachkette (Ticket 11): [{name, ende}]
+        self.timer = []               # Timer aus der Sprachkette (client_actions): [{id, name, ende, dauer}]
         self._undo = {}               # lokale id -> (rg-token, ablauf)
         self._beobachter = set()
         self._jetzt = asyncio.Event()
@@ -133,6 +134,8 @@ class Dienst:
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
         self._tok = None              # Token im Arbeitsspeicher: None = noch nicht gelesen, "" = keins
         self.bei_abbruch = None       # wird aufgerufen, wenn der Ablauf unerwartet abbricht (__main__: Dienst beenden)
+        self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
+                                       an=bool(getattr(konfig, "sprache_an", False)), log=log)
 
     # --- Adresse ------------------------------------------------------------------------------------------------
     @property
@@ -166,7 +169,8 @@ class Dienst:
         return {"v": 1, "version": self.version, "ansicht": self.ansicht(), "jetzt": time.time(),
                 "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
-                "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis}
+                "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis,
+                "sprache": self.sprachkette.schnappschuss()}
 
     def beobachten(self, fn):
         self._beobachter.add(fn)
@@ -175,6 +179,7 @@ class Dienst:
         self._beobachter.discard(fn)
 
     def melden(self):
+        self.sprachkette.lage()
         s = self.schnappschuss()
         for fn in list(self._beobachter):
             try:
@@ -187,6 +192,7 @@ class Dienst:
     def starten(self):
         if self._task is None or self._task.done():
             self._task = asyncio.ensure_future(self._lauf())
+        self.sprachkette.starten()
         return self._task
 
     async def anhalten(self):
@@ -200,6 +206,7 @@ class Dienst:
 
     async def beenden(self):
         await self.anhalten()
+        await self.sprachkette.beenden()
         if self.client is not None:
             await self.client.schliessen()
 
@@ -634,6 +641,19 @@ class Dienst:
         st, d = await self._mit_token(lambda api, t: api.rueckgaengig(t, v[0]))
         self.jetzt_abfragen()
         return st, ({"ok": True} if st == 200 else d)
+
+    async def zuhoeren(self):
+        if self.phase != "betrieb" or self.sperre is not None:
+            return 409, {"fehler": "Nicht gekoppelt."}
+        return await self.sprachkette.zuhoeren()
+
+    async def sprache_schliessen(self):
+        return await self.sprachkette.schliessen()
+
+    async def timer_stoppen(self, tid):
+        if not isinstance(tid, str) or not self.sprachkette.timer_stoppen(tid):
+            return 404, {"fehler": "Timer nicht gefunden."}
+        return 200, {"ok": True}
 
     async def aktion(self, aid):
         # Andockstelle Home Assistant (Ticket 5/7): Szenen kommen ueber /zustand "aktionen"; ausloesen gibt es noch nicht

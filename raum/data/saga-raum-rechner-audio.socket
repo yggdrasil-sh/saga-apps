@@ -1,0 +1,14 @@
+[Unit]
+Description=Saga-Raumdisplay: Audio-Socket des Sprach-Rechners (nur Gruppe saga-raum-audio)
+
+[Socket]
+ListenStream=/run/saga-raum-rechner/audio.sock
+SocketUser=saga-raum-rechner
+SocketGroup=saga-raum-audio
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=audio
+Service=saga-raum-rechner.service
+
+[Install]
+WantedBy=sockets.target

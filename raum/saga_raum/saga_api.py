@@ -19,6 +19,8 @@ import aiohttp
 
 ANTWORT_MAX = 2 * 1024 * 1024
 TIMEOUT_S = 15
+SPRACHE_TIMEOUT_S = 50          # Server: hoechstens 45 s je Anfrage
+HOEREN_TIMEOUT_S = 40
 BASIS = "/api/raum/v1/"
 CODE_ENTKOPPELT = "raum_entkoppelt"
 CODE_ANMELDUNG_FEHLT = "raum_anmeldung_fehlt"
@@ -110,14 +112,19 @@ class SagaClient:
             raise ValueError("Pfad ausserhalb der Raum-API")
         return self.adresse + pfad
 
-    async def anfrage(self, methode, pfad, body=None, token=None):
-        """-> dict (2xx) oder SagaFehler."""
+    async def anfrage(self, methode, pfad, body=None, token=None, timeout_s=None, roh=None, roh_typ=None):
+        """-> dict (2xx) oder SagaFehler. roh/roh_typ: Koerper als Bytes (z. B. audio/wav) statt JSON."""
         url = self.url(pfad)
         headers = {}
         if token:
             headers["Authorization"] = "Bearer " + token
         kw = {"headers": headers, "allow_redirects": False}
-        if body is not None:
+        if timeout_s is not None:
+            kw["timeout"] = aiohttp.ClientTimeout(total=timeout_s, connect=min(10, timeout_s))
+        if roh is not None:
+            kw["data"] = roh
+            headers["Content-Type"] = roh_typ or "application/octet-stream"
+        elif body is not None:
             kw["data"] = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         s = await self._sitzung()
@@ -171,3 +178,23 @@ class SagaClient:
 
     async def rueckgaengig(self, token, rg):
         return await self.anfrage("POST", BASIS + "rueckgaengig", {"token": rg}, token)
+
+    # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
+    async def sprache(self, token, text, sprache=None, gespraech=None):
+        """POST /sprache {text, sprache?, gespraech?} -> {sagen, sprache, karten, client_actions, weiter_zuhoeren,
+        gespraech}. Der Server rechnet bis 45 s (Modell mit Werkzeugen) - eigene, laengere Frist."""
+        body = {"text": text}
+        if sprache:
+            body["sprache"] = sprache
+        if gespraech:
+            body["gespraech"] = gespraech
+        return await self.anfrage("POST", BASIS + "sprache", body, token, timeout_s=SPRACHE_TIMEOUT_S)
+
+    async def hoeren_status(self, token):
+        return await self.anfrage("GET", BASIS + "hoeren", None, token)
+
+    async def hoeren(self, token, wav, sprache):
+        """Rueckfall: Aufnahme (WAV, nur im Arbeitsspeicher) -> {text, dur, lang, cut}."""
+        lang = sprache if sprache in ("de", "en", "es", "ru", "th") else "de"
+        return await self.anfrage("POST", BASIS + "hoeren?lang=" + lang, None, token, timeout_s=HOEREN_TIMEOUT_S,
+                                  roh=wav, roh_typ="audio/wav")

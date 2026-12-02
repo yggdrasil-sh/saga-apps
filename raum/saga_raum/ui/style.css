@@ -2,14 +2,14 @@
 :root {
   --grund: #101218; --flaeche: #1B1E27; --flaeche2: #232733; --linie: #2A2E3A; --text: #ECEEF3; --leise: #A3AABA;
   --akzent: #F4A6B8; --akzent-text: #101218; --gefahr: #FF8A80; --warn: #F6C177; --taste: #2A2E3A; --taste-steuer: #343947;
-  --schatten: rgba(0, 0, 0, .45); --tastatur-h: 0px;
+  --schatten: rgba(0, 0, 0, .45); --tastatur-h: 0px; --ok: #8BD5A0;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root {
     --grund: #F3F4F7; --flaeche: #FFFFFF; --flaeche2: #ECEEF3; --linie: #D9DCE4; --text: #15171C; --leise: #596070;
     --akzent: #B23A60; --akzent-text: #FFFFFF; --gefahr: #B3261E; --warn: #8A5A00; --taste: #FFFFFF; --taste-steuer: #DADDE5;
-    --schatten: rgba(0, 0, 0, .18);
+    --schatten: rgba(0, 0, 0, .18); --ok: #2E7D4F;
     color-scheme: light;
   }
 }
@@ -28,8 +28,15 @@ header { display: flex; justify-content: space-between; align-items: center; fon
 .kopf-rechts { display: flex; align-items: center; gap: 1.4vh; }
 .pille { display: flex; align-items: center; gap: 1vh; padding: 1vh 2vh; border-radius: 999px; background: var(--flaeche); color: var(--leise); }
 .pille.warnung { color: var(--warn); }
-.punkt { width: 1.2vh; height: 1.2vh; border-radius: 50%; background: var(--akzent); }
-.pille.warnung .punkt { background: var(--warn); }
+.punkt { width: 1.2vh; height: 1.2vh; border-radius: 50%; background: var(--leise); flex: none; }
+/* Punkt = Mikrofon: gruen bereit, leerer Ring aus (kein Rechner/Helfer, nicht gekoppelt), Akzent pulsierend beim Zuhoeren */
+.punkt[data-mikro="bereit"] { background: var(--ok); }
+.punkt[data-mikro="aus"] { background: transparent; box-shadow: inset 0 0 0 .22vh var(--leise); }
+.punkt[data-mikro="hoert"] { background: var(--akzent); animation: puls 1.2s ease-in-out infinite; }
+.pille.warnung .punkt { background: var(--warn); box-shadow: none; animation: none; }
+@keyframes puls { 50% { transform: scale(1.5); opacity: .6; } }
+.mikro-knopf svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mikro-knopf svg rect { fill: currentColor; stroke: none; }
 .rund { min-width: 56px; min-height: 56px; border-radius: 50%; border: none; background: var(--flaeche); color: var(--leise); font-size: 30px; line-height: 1; }
 
 .ansicht { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
@@ -131,3 +138,28 @@ body.tastatur-offen .ueber { justify-content: flex-start; }
 @media (max-width: 900px) {
   .raster, .koppeln { grid-template-columns: 1fr; }
 }
+
+/* Sprache: hört zu / denkt / Antwort (Ruhezustand bleibt darunter, Uhr und Timer laufen weiter) */
+.sprache-ueber { background: rgba(11, 12, 17, .9); z-index: 15; }
+@media (prefers-color-scheme: light) { .sprache-ueber { background: rgba(243, 244, 247, .94); } }
+.sprache-buehne { width: min(1100px, 100%); display: flex; flex-direction: column; align-items: center; gap: 2.2vh; text-align: center; }
+.ring { --pegel: 0; position: relative; width: 24vh; height: 24vh; display: grid; place-items: center; }
+.ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: .6vh solid var(--akzent); opacity: .35;
+  animation: ring-puls 1.8s ease-out infinite; }
+.ring .kern { width: 13vh; height: 13vh; border-radius: 50%; background: var(--akzent);
+  transform: scale(calc(1 + var(--pegel) * .55)); transition: transform .12s ease-out; }
+.sprache-ueber[data-phase="denkt"] .ring::before { animation: none; opacity: .2; }
+.sprache-ueber[data-phase="denkt"] .ring .kern { animation: atmen 1.4s ease-in-out infinite; opacity: .75; }
+.sprache-ueber[data-phase="antwort"] .ring { display: none; }
+@keyframes ring-puls { 0% { transform: scale(.7); opacity: .5; } 100% { transform: scale(1.15); opacity: 0; } }
+@keyframes atmen { 50% { transform: scale(.82); } }
+.sprache-titel { font-size: 4.6vh; font-weight: 600; }
+.sprache-frage { font-size: 3vh; margin: 0; }
+.erkannt { font-size: 3vh; color: var(--leise); margin: 0; max-width: 100%; overflow-wrap: anywhere; }
+.sagen { font-size: 4.4vh; font-weight: 600; line-height: 1.3; margin: 0; max-width: 100%; overflow-wrap: anywhere; }
+.sprache-karten { display: grid; gap: 1.6vh; width: min(900px, 100%); text-align: left; }
+.sprache-karte .kopfzeile .text { font-size: 3vh; white-space: normal; }
+.sprache-karte .zeichen { color: var(--akzent); font-weight: 700; }
+.sprache-karte .kopfzeile.erledigt .text { text-decoration: line-through; color: var(--leise); }
+.timer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .ring::before, .ring .kern, .punkt { animation: none !important; } }

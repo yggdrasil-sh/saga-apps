@@ -1,2 +1,4 @@
-#Type Name      ID GECOS                     Home              Shell
-u     saga-raum -  "Saga-Raumdisplay (Dienst)" /var/lib/saga-raum /usr/sbin/nologin
+#Type Name            ID GECOS                     Home              Shell
+u     saga-raum       -  "Saga-Raumdisplay (Dienst)" /var/lib/saga-raum /usr/sbin/nologin
+# Darf den Audio-Socket des Sprach-Rechners benutzen: nur der Kiosk-Benutzer (usermod -aG saga-raum-audio <benutzer>)
+g     saga-raum-audio -

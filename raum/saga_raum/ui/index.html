@@ -12,7 +12,10 @@
   <header>
     <span id="ort" class="ort">Raumdisplay</span>
     <span class="kopf-rechts">
-      <span class="pille" id="pille"><span class="punkt"></span><span id="pille-text">Startet …</span></span>
+      <span class="pille" id="pille"><span class="punkt" id="punkt" role="img" aria-label="Mikrofon aus"></span><span id="pille-text">Startet …</span></span>
+      <button type="button" class="rund mikro-knopf" id="mikro-knopf" aria-label="Sprechen" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
+      </button>
       <button type="button" class="rund" id="menue-knopf" aria-label="Einstellungen">⚙</button>
     </span>
   </header>
@@ -120,6 +123,19 @@
       <p class="leise" id="offline-naechste"></p>
     </div>
   </section>
+</div>
+
+<!-- Sprache: hört zu, denkt, Antwort -->
+<div class="ueber sprache-ueber" id="sprache" hidden data-phase="ruhe" role="dialog" aria-live="polite" aria-labelledby="sprache-titel">
+  <div class="sprache-buehne">
+    <div class="ring" id="sprache-ring" aria-hidden="true"><div class="kern"></div></div>
+    <p class="sprache-frage leise" id="sprache-frage" hidden></p>
+    <div class="sprache-titel" id="sprache-titel">Ich höre zu …</div>
+    <p class="erkannt" id="sprache-erkannt" hidden></p>
+    <p class="sagen" id="sprache-sagen" hidden></p>
+    <div class="sprache-karten" id="sprache-karten"></div>
+    <div class="knopfreihe"><button type="button" class="knopf" id="sprache-zu">Schließen</button></div>
+  </div>
 </div>
 
 <!-- Menü -->
