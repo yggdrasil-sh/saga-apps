@@ -8,6 +8,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Nacharbeiten Client (3001):** Wird ein Task während des Speicherns oder Löschens des Tokens abgebrochen (z. B.
+  lokales Trennen), wartet er auf den Thread und das Token wird nicht danach doch noch gesetzt. Beim Löschen läuft nur das Entfernen
+  im Thread. Ein nicht lesbares Token führt in Aktionen, Einrichtung und „Adresse ändern“ zu einer 503-Meldung statt einem 500.
+  Dauerhaft unlesbar: der Abstand der Versuche wächst von 30 s bis 10 min (ein Logeintrag je Versuch), ab dem dritten Versuch steht
+  ein Hinweis in der Startansicht. Ein Fehler beim Sichern des Verzeichnisses (Dateisystem ohne fsync für Verzeichnisse) lässt das
+  Speichern nicht mehr scheitern. Die gespeicherte Saga-Adresse wird beim Laden erneut geprüft. Der Kopplungs-Link wird mit
+  IDN und Punycode gleich verglichen; die Log-Warnung nennt Saga-Adresse des Displays und `BASE_URL`.
 - **Raumdisplay: Bildschirmtastatur und Felder barrierefrei (3005):** Felder mit Rolle, Namen, Fehlerbeschreibung und Ansage für Screenreader
   (Passwort verborgen), Tastatur per Pfeiltasten, Enter und Leertaste bedienbar (Roving Tabindex), Fokusring nur bei Tastaturbedienung,
   Kontraste nach WCAG AA, Ziele mindestens 44 px. Touch-Verhalten unverändert.

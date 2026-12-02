@@ -120,6 +120,12 @@ class Einstellungen:
                 d = json.load(f)
             if isinstance(d, dict):
                 self.werte = d
+            a = self.werte.get("saga_adresse")
+            if a is not None:                # von Hand veraendert oder alt: wie eine Eingabe pruefen, sonst verwerfen
+                try:
+                    self.werte["saga_adresse"] = adresse_pruefen(a)
+                except KonfigFehler:
+                    del self.werte["saga_adresse"]
         except (OSError, ValueError):
             self.werte = {}
 

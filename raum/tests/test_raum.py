@@ -151,6 +151,7 @@ def test_qr_link_nur_zur_konfigurierten_adresse():
             assert "boese" not in d.qr_svg
             hinweis = [z for z in logs if "Kopplungs-Link" in z]
             assert hinweis and all(code not in z and "boese" not in z for z in hinweis)
+            assert all("Saga-Adresse des Displays" in z and "BASE_URL" in z for z in hinweis)
         async with umgebung() as (att, d, sp, tmp, logs):             # passender Link: kein Hinweis
             d.starten()
             await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet")
@@ -866,3 +867,166 @@ def test_langsames_systemd_creds_blockiert_die_event_loop_nicht():
             await att.stoppen()
             shutil.rmtree(tmp, ignore_errors=True)
     run(t())
+
+
+# --- Nacharbeiten 10b (Bugs-DB 3001) -------------------------------------------------------------------------------
+def test_abbruch_waehrend_token_speichern_wartet_auf_den_thread():
+    """Wird der Task waehrend des Schreibens abgebrochen, ist der Thread danach fertig - das Token wird nicht erst nach
+    dem Abbruch gesetzt. Der Zwischenspeicher gilt danach als ungelesen (kein falscher Stand)."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            ereignisse = []
+            echt = sp.schreiben
+
+            def langsam(name, daten):
+                time.sleep(0.4)
+                echt(name, daten)
+                ereignisse.append("geschrieben")
+            sp.schreiben = langsam
+            task = asyncio.ensure_future(d._token_speichern("sgr_" + "S" * 43))
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert ereignisse == ["geschrieben"]                  # Thread war beim Abbruch-Ende fertig
+            assert d._tok is None
+            assert sp.lesen(geheim.TOKEN) == ("sgr_" + "S" * 43).encode()
+    run(t())
+
+
+def test_token_loeschen_nur_loeschen_im_thread_rest_in_der_schleife():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            import threading
+            vorkoppeln(att, sp)
+            threads = []
+            echt = sp.loeschen
+
+            def loeschen(name):
+                threads.append(threading.current_thread())
+                echt(name)
+            sp.loeschen = loeschen
+            d.konto, d.zustand, d.hinweis = {"name": "x"}, {"heute": "x"}, ""
+            d._undo["a"] = ("rg_x", time.time() + 60)
+            d.sperre, d.offline_info, d.bestaetigung_bis = {"code": "x"}, {"seit": 1}, 5.0
+            main = threading.current_thread()
+            await d._token_loeschen()
+            assert len(threads) == 1 and threads[0] is not main
+            assert d.konto is None and d.zustand is None and d.sperre is None and d.offline_info is None
+            assert d.bestaetigung_bis == 0.0 and not d._undo and d._tok == ""
+            assert not sp.vorhanden(geheim.TOKEN)
+    run(t())
+
+
+def test_unlesbares_token_in_aktionen_ist_503_statt_500():
+    async def t():
+        async with umgebung(adresse=False) as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            sp.lesen = lambda name: None                          # liegt vor, ist aber nicht lesbar
+            d.phase = "betrieb"
+            assert (await d.abhaken(1, 1))[0] == 503
+            assert (await d.eintrag(1, "Milch"))[0] == 503
+            st, body = await d.einrichten("saga.example")
+            assert st == 503 and "nicht lesbar" in body["fehler"]
+            assert (await d.adresse_aendern())[0] == 503
+            assert (await d.trennen())[0] == 503
+        # ueber HTTP: JSON-Fehler statt Traceback
+        async with umgebung(ui=True, adresse=False) as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            sp.lesen = lambda name: None
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/einrichtung", json={"adresse": "saga.example"},
+                                  headers={"Origin": UI}) as r:
+                    assert r.status == 503
+            assert not [z for z in logs if "Traceback" in z]
+    run(t())
+
+
+def test_dauerhaft_unlesbares_token_waechst_im_abstand_und_zeigt_hinweis():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            tok = vorkoppeln(att, sp)
+            echt = sp.lesen
+            sp.lesen = lambda name: None
+            d.unlesbar_zeiten = (0.05, 0.4)
+            d.starten()
+            await warte_bis(lambda: d.start_hinweis, was="Hinweis in der Startansicht")
+            assert d.ansicht() == "start" and d.schnappschuss()["start_hinweis"] == d.start_hinweis
+            assert "nicht lesbar" in d.start_hinweis and tok not in d.start_hinweis
+            zeilen = [z for z in logs if "Token gerade nicht lesbar" in z]
+            assert len(zeilen) >= 3 and all(tok not in z for z in zeilen)
+            assert att.zahl("koppeln/start") == 0
+            sp.lesen = echt                                       # wieder lesbar
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.ansicht() == "ruhe", was="ruhe nach Lesen")
+            assert d.start_hinweis == ""
+    run(t())
+
+
+def test_standardabstand_unlesbar_wird_gross():
+    from saga_raum.dienst import UNLESBAR_BASIS_S, UNLESBAR_DECKEL_S
+    b = Backoff(UNLESBAR_BASIS_S, UNLESBAR_DECKEL_S, rng=random.Random(3))
+    zeiten = [b.naechste() for _ in range(8)]
+    assert UNLESBAR_DECKEL_S >= 600 and max(zeiten) > 300 and sum(zeiten[:3]) > 60
+
+
+def test_ordner_sichern_fehler_laesst_speichern_nicht_scheitern(monkeypatch):
+    """Dateisystem ohne fsync fuer Verzeichnisse (EINVAL): Token wird trotzdem gespeichert, die andere Form entfernt."""
+    tmp = tempfile.mkdtemp(prefix="raum-fsyncfehler-")
+    try:
+        ordner = os.path.join(tmp, "z")
+        sp = geheim.Speicher(ordner, "datei", log=lambda m: None)
+        with open(os.path.join(ordner, "token.cred"), "wb") as f:
+            f.write(b"alt")
+        dirfds = []
+        echt_open, echt_fsync = os.open, os.fsync
+
+        def open_(pfad, flags, *a, **kw):
+            fd = echt_open(pfad, flags, *a, **kw)
+            if os.path.isdir(pfad):
+                dirfds.append(fd)
+            return fd
+
+        def fsync_(fd):
+            if fd in dirfds:
+                raise OSError(22, "EINVAL")
+            return echt_fsync(fd)
+        monkeypatch.setattr(os, "open", open_)
+        monkeypatch.setattr(os, "fsync", fsync_)
+        sp.schreiben(geheim.TOKEN, "sgr_" + "f" * 43)
+        assert dirfds
+        monkeypatch.undo()
+        assert sp.lesen(geheim.TOKEN) == ("sgr_" + "f" * 43).encode()
+        assert not os.path.exists(os.path.join(ordner, "token.cred"))
+        # auch os.open auf das Verzeichnis scheitert: kein Fehler
+        monkeypatch.setattr(os, "open", lambda p, f, *a, **kw: (_ for _ in ()).throw(OSError(13, "x")) if os.path.isdir(p)
+                            else echt_open(p, f, *a, **kw))
+        sp.schreiben(geheim.TOKEN, "sgr_" + "g" * 43)
+        monkeypatch.undo()
+        assert sp.lesen(geheim.TOKEN) == ("sgr_" + "g" * 43).encode()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_link_vergleich_idn_und_punycode_gleich():
+    from saga_raum.dienst import _link_passt
+    uni, puny = "https://bücher.example", "https://xn--bcher-kva.example"
+    assert _link_passt("https://xn--bcher-kva.example/raum/koppeln?c=K7Q4MX", uni, "K7Q4MX")
+    assert _link_passt("https://bücher.example/raum/koppeln?c=K7Q4MX", puny, "K7Q4MX")
+    assert _link_passt("https://xn--bcher-kva.example:8443/sub/raum/koppeln?c=K7Q4MX", "https://bücher.example:8443/sub", "K7Q4MX")
+    assert not _link_passt("https://xn--bcher-kvb.example/raum/koppeln?c=K7Q4MX", uni, "K7Q4MX")
+    assert not _link_passt("https://xn--bcher-kva.example:8443/raum/koppeln?c=K7Q4MX", uni, "K7Q4MX")
+
+
+def test_einstellungen_pruefen_gespeicherte_adresse_beim_laden():
+    tmp = tempfile.mkdtemp(prefix="raum-einst-")
+    try:
+        pfad = os.path.join(tmp, "einstellungen.json")
+        for roh, soll in (('{"saga_adresse": "http://x.example"}', None), ('{"saga_adresse": "https://u@x.example"}', None),
+                          ('{"saga_adresse": 5}', None), ('{"saga_adresse": "HTTPS://Saga.Example/"}', "https://saga.example"),
+                          ('{"anderes": 1}', None)):
+            with open(pfad, "w") as f:
+                f.write(roh)
+            assert Einstellungen(tmp).get("saga_adresse") == soll, roh
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

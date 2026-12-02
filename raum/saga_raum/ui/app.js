@@ -411,6 +411,7 @@
     for (const v of ANSICHTEN) zeigen("v-" + v, v === a);
     if (vorher && vorher !== a && Tastatur.feld && Tastatur.feld.el.closest(".ansicht")) Tastatur.schliessen();
     kopfZeichnen();
+    if (a === "start") setText("start-text", s.start_hinweis || "Raumdisplay startet …");
     if (a === "einrichten") einrichtenZeichnen();
     if (a === "koppeln") koppelnZeichnen();
     if (a === "gekoppelt") {

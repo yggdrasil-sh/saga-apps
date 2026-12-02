@@ -47,7 +47,12 @@ TEXT_MAX = 200
 UNDO_MAX = 50
 WLAN_TIMEOUT_S = 90
 SSID_MAX, PASSWORT_MAX = 32, 128
-UNLESBAR_S = 30                 # Token vorhanden, aber nicht lesbar: so lange warten, dann erneut lesen
+UNLESBAR_BASIS_S, UNLESBAR_DECKEL_S = 30, 600   # Token vorhanden, aber nicht lesbar: wachsender Abstand beim erneuten Lesen
+UNLESBAR_HINWEIS_AB = 3         # ab dem so vielten Fehlversuch steht ein Hinweis in der Startansicht
+TEXT_UNLESBAR = "Das Token ist gerade nicht lesbar. Bitte gleich noch einmal versuchen."
+TEXT_START_UNLESBAR = ("Das gespeicherte Token ist nicht lesbar. Das Display koppelt sich nicht neu und versucht es weiter. "
+                       "Dauert es an: Display in Saga entfernen, die Token-Datei löschen und neu koppeln (README, "
+                       "„Token vorhanden, aber nicht lesbar“).")
 
 TEXTE_SPERRE = {
     "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Verbindungen › Raumdisplays.",
@@ -100,6 +105,23 @@ def zustand_bereinigen(z):
             "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30]}
 
 
+async def _thread_ganz(fn, *args):
+    """fn im Thread ausfuehren. Wird der aufrufende Task waehrenddessen abgebrochen (z. B. lokales /api/trennen), wartet
+    der Helfer, bis der Thread fertig ist, und gibt den Abbruch dann weiter - sonst laeuft der Thread weiter und setzt
+    z. B. das Token nachtraeglich doch noch."""
+    fut = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    fut.add_done_callback(lambda f: f.cancelled() or f.exception())       # Fehler nach einem Abbruch nicht als unbeachtet melden
+    try:
+        return await asyncio.shield(fut)
+    except asyncio.CancelledError:
+        while not fut.done():
+            try:
+                await asyncio.wait({fut})
+            except asyncio.CancelledError:
+                pass
+        raise
+
+
 class Dienst:
     def __init__(self, konfig, speicher, einstellungen, version, ssl_kontext=None, log=print, rng=None):
         self.k = konfig
@@ -114,6 +136,7 @@ class Dienst:
         self.zustand_s = float(konfig.zustand_s)
         self.offline = (OFFLINE_BASIS_S, OFFLINE_DECKEL_S)
         self.sperre_zeiten = (SPERRE_BASIS_S, SPERRE_DECKEL_S)
+        self.unlesbar_zeiten = None   # Tests: (Basis, Deckel) statt UNLESBAR_*
         self.bestaetigung_s = BESTAETIGUNG_S
         # Zustand fuer die Oberflaeche
         self.phase = "start"
@@ -125,6 +148,7 @@ class Dienst:
         self.offline_info = None      # {seit, naechste}
         self.bestaetigung_bis = 0.0
         self.hinweis = ""
+        self.start_hinweis = ""       # Startansicht: dauerhaft unlesbares Token
         self.timer = []               # Timer aus der Sprachkette (client_actions): [{id, name, ende, dauer}]
         self._undo = {}               # lokale id -> (rg-token, ablauf)
         self._beobachter = set()
@@ -174,6 +198,7 @@ class Dienst:
                 "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
                 "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis,
+                "start_hinweis": self.start_hinweis,
                 "sprache": self.sprachkette.schnappschuss()}
 
     def beobachten(self, fn):
@@ -215,6 +240,10 @@ class Dienst:
             await self.client.schliessen()
 
     async def _lauf(self):
+        unlesbar = 0
+        unlesbar_backoff = Backoff(UNLESBAR_BASIS_S, UNLESBAR_DECKEL_S, rng=self.rng)
+        if self.unlesbar_zeiten is not None:
+            unlesbar_backoff = Backoff(*self.unlesbar_zeiten, rng=self.rng)
         try:
             while True:
                 if not self.adresse:
@@ -225,16 +254,23 @@ class Dienst:
                     continue
                 try:
                     token = await asyncio.to_thread(self._token)
+                    if token is None:
+                        await self._koppeln()
                 except geheim.Unlesbar:
-                    # nicht neu koppeln - das wuerde das vorhandene Token ersetzen; spaeter erneut lesen
-                    self.log(f"saga-raum: Token gerade nicht lesbar - neuer Versuch in {UNLESBAR_S} s")
+                    # nicht neu koppeln - das wuerde das vorhandene Token ersetzen; spaeter erneut lesen, mit wachsendem
+                    # Abstand (dauerhaft unlesbar: kein Log-Fluss alle 30 s) und ab dem dritten Versuch mit Hinweis
+                    unlesbar += 1
+                    w = unlesbar_backoff.naechste()
+                    self.log(f"saga-raum: Token gerade nicht lesbar (Versuch {unlesbar}) - naechster Versuch in {w:.0f} s")
                     self.phase = "start"
+                    if unlesbar >= UNLESBAR_HINWEIS_AB:
+                        self.start_hinweis = TEXT_START_UNLESBAR
                     self.melden()
-                    await self._warten(UNLESBAR_S)
+                    await self._warten(w)
                     continue
-                if token is None:
-                    await self._koppeln()
-                else:
+                unlesbar, self.start_hinweis = 0, ""
+                unlesbar_backoff.zuruecksetzen()
+                if token is not None:
                     await self._betrieb(token)
         except asyncio.CancelledError:
             raise
@@ -266,12 +302,16 @@ class Dienst:
             self._tok = t if TOKEN_RX.fullmatch(t) else ""
         return self._tok or None
 
-    def _token_speichern(self, t):
-        self.speicher.schreiben(geheim.TOKEN, t)
+    async def _token_speichern(self, t):
+        """Nur das Schreiben laeuft im Thread (und wird bei Abbruch abgewartet); der Zwischenspeicher wird in der
+        Ereignisschleife gesetzt. Bis dahin (und nach einem Fehler oder Abbruch) gilt er als ungelesen."""
+        self._tok = None
+        await _thread_ganz(self.speicher.schreiben, geheim.TOKEN, t)
         self._tok = t
 
-    def _token_weg(self):
-        self.speicher.loeschen(geheim.TOKEN)
+    async def _token_weg(self):
+        self._tok = None
+        await _thread_ganz(self.speicher.loeschen, geheim.TOKEN)
         self._tok = ""
 
     def _schluessel(self):
@@ -283,8 +323,8 @@ class Dienst:
                                                                   serialization.NoEncryption()))
         return k
 
-    def _token_loeschen(self):
-        self._token_weg()
+    async def _token_loeschen(self):
+        await self._token_weg()
         self.konto = None
         self.zustand = None
         self.sperre = None
@@ -301,7 +341,7 @@ class Dienst:
         link = r.get("link")
         if link is not None and not _link_passt(link, self.adresse, code):
             self.log("saga-raum: Kopplungs-Link des Servers passt nicht zur konfigurierten Saga-Adresse "
-                     "- QR-Code nutzt die konfigurierte Adresse (BASE_URL des Servers pruefen)")
+                     "- QR-Code nutzt die konfigurierte Adresse (Saga-Adresse des Displays oder BASE_URL des Servers pruefen)")
         return eigen
 
     def _kopplung_setzen(self, **kw):
@@ -417,7 +457,7 @@ class Dienst:
             token = s.get("token")
             if not isinstance(token, str) or not TOKEN_RX.fullmatch(token):
                 continue
-            await asyncio.to_thread(self._token_speichern, token)                      # zuerst sichern, dann melden
+            await self._token_speichern(token)                      # zuerst sichern, dann melden
             self.konto = {"besitzer_name": _s(s.get("besitzer_name"), 80), "name": _s(s.get("name"), 60),
                           "raum": _s(s.get("raum"), 60)}
             self._kopplung_setzen(status="abschluss")
@@ -426,7 +466,7 @@ class Dienst:
             # gerade gespeicherte Token beim ersten hallo ab (z. B. am Handy sofort entfernt), wird NICHT erneut status
             # gefragt - das koennte ein eben entferntes Geraet zurueckholen -, sondern neu gekoppelt (neuer Code).
             if await self._erstes_hallo(token) == "entkoppelt":
-                await asyncio.to_thread(self._token_weg)
+                await self._token_weg()
                 self.konto = None
                 self.hinweis = "Saga hat die Kopplung nicht angenommen. Bitte neu koppeln."
                 return "neu"
@@ -483,7 +523,7 @@ class Dienst:
                 z = await api.zustand(token)
             except Entkoppelt:
                 self.log("saga-raum: Display entkoppelt - Token geloescht")
-                await asyncio.to_thread(self._token_loeschen)
+                await self._token_loeschen()
                 self.hinweis = "Dieses Display ist nicht mehr gekoppelt."
                 return
             except (Gesperrt, NichtAngemeldet) as ex:
@@ -520,7 +560,11 @@ class Dienst:
     async def einrichten(self, adresse):
         if self.k.saga_adresse:
             return 409, {"fehler": "Die Saga-Adresse ist fest eingestellt."}
-        if await asyncio.to_thread(self._token) is not None:
+        try:
+            vorhanden = await asyncio.to_thread(self._token) is not None
+        except geheim.Unlesbar:
+            return 503, {"fehler": TEXT_UNLESBAR}
+        if vorhanden:
             return 409, {"fehler": "Erst trennen, dann eine andere Adresse einstellen."}
         try:
             a = adresse_pruefen(adresse)
@@ -536,7 +580,11 @@ class Dienst:
 
     async def adresse_aendern(self):
         """Zurueck zum Assistenten (nur ohne Kopplung und ohne feste Adresse)."""
-        if self.k.saga_adresse or await asyncio.to_thread(self._token) is not None:
+        try:
+            gekoppelt = bool(self.k.saga_adresse) or await asyncio.to_thread(self._token) is not None
+        except geheim.Unlesbar:
+            return 503, {"fehler": TEXT_UNLESBAR}
+        if gekoppelt:
             return 409, {"fehler": "Nicht möglich, solange das Display gekoppelt ist."}
         async with self._aktion_lock:
             await self.anhalten()
@@ -568,7 +616,7 @@ class Dienst:
                 token = await asyncio.to_thread(self._token)
             except geheim.Unlesbar:
                 self.starten()
-                return 503, {"fehler": "Das Token ist gerade nicht lesbar. Bitte gleich noch einmal versuchen."}
+                return 503, {"fehler": TEXT_UNLESBAR}
             am_server = True
             if token is not None:
                 try:
@@ -578,21 +626,24 @@ class Dienst:
                 except SagaFehler as ex:                      # auch 401 raum_anmeldung_fehlt (Proxy): am Server unbestaetigt
                     am_server = False
                     self.log(f"saga-raum: entkoppeln am Server nicht moeglich ({type(ex).__name__})")
-            await asyncio.to_thread(self._token_loeschen)
+            await self._token_loeschen()
             self.hinweis = "" if am_server else ("Getrennt. Saga war nicht erreichbar – das Display steht dort evtl. noch "
                                                  "unter Einstellungen › Verbindungen › Raumdisplays und kann dort entfernt werden.")
             self.starten()
         return 200, {"ok": True, "am_server": am_server}
 
     async def _mit_token(self, fn):
-        token = await asyncio.to_thread(self._token)
+        try:
+            token = await asyncio.to_thread(self._token)
+        except geheim.Unlesbar:
+            return 503, {"fehler": TEXT_UNLESBAR}
         if token is None or self.phase != "betrieb":
             return 409, {"fehler": "Nicht gekoppelt."}
         try:
             return 200, await fn(self._client(), token)
         except Entkoppelt:
             await self.anhalten()
-            await asyncio.to_thread(self._token_loeschen)
+            await self._token_loeschen()
             self.starten()
             return 409, {"fehler": "Dieses Display ist nicht mehr gekoppelt."}
         except (Gesperrt, NichtAngemeldet):
@@ -696,6 +747,18 @@ def _link_passt(link, adresse, code):
         u = urlsplit(link)
         if u.scheme.lower() != "https" or u.fragment or u.query != f"c={code}" or not u.path.endswith("/raum/koppeln"):
             return False
-        return adresse_pruefen(f"https://{u.netloc}{u.path[:-len('/raum/koppeln')]}") == adresse
+        return _norm(adresse_pruefen(f"https://{u.netloc}{u.path[:-len('/raum/koppeln')]}")) == _norm(adresse)
     except (ValueError, KonfigFehler):
         return False
+
+
+def _norm(adresse):
+    """Host mit Umlauten (IDN) und Punycode-Schreibweise vergleichbar machen (beide -> Punycode)."""
+    u = urlsplit(adresse)
+    host = u.hostname or ""
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    host = f"[{host}]" if ":" in host else host
+    return f"{u.scheme}://{host}{f':{u.port}' if u.port else ''}{u.path}"

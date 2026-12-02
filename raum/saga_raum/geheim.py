@@ -46,10 +46,17 @@ def _schreiben_0600(pfad, daten):
 
 
 def _ordner_sichern(ordner):
-    """Verzeichniseintrag auf den Datentraeger bringen (Strom weg direkt nach dem Speichern darf das Token nicht verlieren)."""
-    fd = os.open(ordner, os.O_RDONLY)
+    """Verzeichniseintrag auf den Datentraeger bringen (Strom weg direkt nach dem Speichern darf das Token nicht verlieren).
+    Best effort: Die Datei selbst ist schon gesichert und ersetzt. Kann das Dateisystem Verzeichnisse nicht sichern
+    (z. B. EINVAL), ist das kein Grund, das Speichern scheitern zu lassen - sonst bliebe etwa eine alte .geheim-Datei liegen."""
+    try:
+        fd = os.open(ordner, os.O_RDONLY)
+    except OSError:
+        return
     try:
         os.fsync(fd)
+    except OSError:
+        pass
     finally:
         os.close(fd)
 

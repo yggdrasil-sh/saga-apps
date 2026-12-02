@@ -43,7 +43,8 @@ mindestens 44 px groß, Texte erreichen WCAG AA (4,5:1), Ränder und Fokusring 3
 
 **Token vorhanden, aber nicht lesbar** (z. B. TPM zurückgesetzt, System neu installiert, Datei von einem anderen Gerät
 kopiert): Das Display koppelt sich bewusst **nicht** neu, damit ein nur vorübergehend unlesbares Token (TPM beim Booten
-noch nicht bereit) nicht überschrieben wird. Es bleibt in der Startansicht und versucht alle 30 s erneut zu lesen. Ist das
+noch nicht bereit) nicht überschrieben wird. Es bleibt in der Startansicht und versucht erneut zu lesen, zuerst nach 30 s, dann
+mit wachsendem Abstand bis 10 min (ein Logeintrag je Versuch). Ab dem dritten Versuch steht ein Hinweis in der Startansicht. Ist das
 Token dauerhaft verloren: in Saga unter „Einstellungen › Verbindungen › Raumdisplays“ das alte Display entfernen, auf dem Gerät
 `/var/lib/saga-raum/token.cred` (ohne systemd-creds: `token.geheim`) löschen und `systemctl restart saga-raum` – danach startet die Kopplung neu.
 
