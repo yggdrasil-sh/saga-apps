@@ -123,6 +123,11 @@ async def main():
         att.sprache_antworten.append(b)
         return web.json_response({"ok": True})
 
+    async def zustand_extra(request):
+        att.zustand_extra = await request.json()          # 3018: z. B. {"sprache": "th"}
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
     async def rechner_cmds(request):
         return web.json_response(rechner["cmds"])
 
@@ -141,6 +146,7 @@ async def main():
     app.router.add_post("/rechner_weg", rechner_weg)
     app.router.add_post("/sprache_antwort", sprache_antwort)
     app.router.add_get("/rechner_cmds", rechner_cmds)
+    app.router.add_post("/zustand_extra", zustand_extra)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

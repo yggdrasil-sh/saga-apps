@@ -1,5 +1,6 @@
 # Modelle des Sprach-Rechners (Pfade relativ zu [sprache] modelle, Standard /var/lib/saga-raum-modelle).
-# Quelle und Stand je Datei: raum/tools/modelle-laden.sh. Eigene Ergaenzungen (z. B. eine Thai-Stimme): /etc/saga-raum/modelle.sha256
+# Quelle und Stand je Datei: raum/tools/modelle-laden.sh. Eigene Ergaenzungen (z. B. eine Thai-Stimme im Slot
+# stimmen/th/, README): /etc/saga-raum/modelle.sha256
 # Whisper base (Systran/faster-whisper-base, Revision ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66, MIT)
 56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a  whisper/base/config.json
 d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9  whisper/base/model.bin

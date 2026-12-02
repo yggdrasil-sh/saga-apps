@@ -123,8 +123,31 @@ vor dem Laden geprüft, eine Datei ohne passende Summe wird nicht geladen):
 - `piper/de_DE-thorsten-medium.onnx` (+ `.onnx.json`) – Stimme Deutsch
 - `wach/hey_jarvis_v0.1.onnx`, `wach/melspectrogram.onnx`, `wach/embedding_model.onnx` – openWakeWord (Testmodell)
 
-Eigene Ergänzungen (z. B. eine Thai-Stimme in `[sprache] stimme_th`) brauchen einen Eintrag in
-`/etc/saga-raum/modelle.sha256`. Ohne Stimme für die eingestellte Sprache antwortet das Display auf Deutsch.
+**Stimmen je Sprache (Stimmen-Slots):** Für jede Sprache außer Deutsch gibt es einen Ordner
+`/var/lib/saga-raum-modelle/stimmen/<sprache>/` (`en`, `es`, `ru`, `th`). Mitgeliefert wird nur die deutsche Stimme;
+eine weitere legst du selbst ab – genau **eine** Piper-Stimme je Ordner, die `.onnx` und daneben ihre `.onnx.json`.
+Achte auf die Lizenz der Stimme (manche sind nur für nicht-kommerzielle Nutzung freigegeben, Saga liefert keine davon
+aus). Danach die Prüfsummen eintragen und den Rechner neu starten:
+
+```
+cd /var/lib/saga-raum-modelle
+install -d -m 0755 stimmen/th
+cp <pfad>/th_TH-<name>.onnx <pfad>/th_TH-<name>.onnx.json stimmen/th/
+chmod -R a+rX stimmen
+sha256sum stimmen/th/th_TH-<name>.onnx stimmen/th/th_TH-<name>.onnx.json >> /etc/saga-raum/modelle.sha256
+systemctl restart saga-raum-rechner
+journalctl -u saga-raum-rechner -b | grep Stimme      # "stimme_th geladen", "Stimmen de, th"
+```
+
+Der Rechner lädt eine Stimme nur, wenn beide Dateien eine passende Prüfsumme haben, die `.onnx.json` ein JSON-Objekt
+mit `audio.sample_rate` ist und – wenn sie eine Sprache angibt (`language`, `espeak.voice`) – genau die Sprache des
+Ordners. Liegen mehrere `.onnx` im Ordner, lädt er keine. Statt des Ordners geht auch ein fester Pfad in `raum.toml`
+(`[sprache] stimme_th = "piper/…onnx"`, relativ zu `modelle`). Andere Formate als Piper lädt der Rechner nicht.
+
+**Keine Stimme für die Sprache:** Die deutsche Stimme liest nie Text einer anderen Sprache. Saga antwortet trotzdem in
+der eingestellten Sprache; das Display sagt dann auf Deutsch „Für Thai habe ich noch keine Stimme – die Antwort steht
+auf dem Display.“ und zeigt die Antwort 30 s lang als Text (Thai-Schrift: Paket `google-noto-sans-thai-vf-fonts`, das
+RPM zieht es über `font(notosansthai)`). Eigene Meldungen des Displays (offline, gesperrt, Timer) sind Deutsch.
 
 **Sprache:** Erkennungs- und Antwortsprache stellt der Besitzer in Saga je Display ein (Einstellungen › Verbindungen ›
 Raumdisplays; „automatisch“ = Sprache seines Kontos). `saga-raum` übernimmt sie mit jedem `/zustand` (höchstens 30 s

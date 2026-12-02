@@ -246,6 +246,8 @@ def test_rechner_ohne_stimme_und_ohne_erkennung():
     stt = Stt()
     with rechner(stimmen={}) as (r, helfer, steuer, uhr):
         r.befehl({"cmd": "sagen", "text": "x", "sprache": "th"})
+        assert steuer.evs("gesprochen")[-1]["fehler"] == "keine_stimme" and r.zustand == "lauschen"
+        r.befehl({"cmd": "sagen", "text": "x", "sprache": "de"})
         assert steuer.evs("gesprochen")[-1]["fehler"] == "tts" and r.zustand == "lauschen"
         r.m.stt = None
         r.befehl({"cmd": "zuhoeren"})
@@ -255,13 +257,108 @@ def test_rechner_ohne_stimme_und_ohne_erkennung():
     assert not stt.aufrufe
 
 
-def test_rechner_thai_faellt_auf_deutsche_stimme():
-    de = Stimme()
+def test_rechner_deutsche_stimme_liest_nie_thai():
+    """3022: ohne Thai-Stimme keine Ausgabe (frueher las die deutsche Stimme den Thai-Text); ohne Angabe Deutsch."""
+    de, th = Stimme(), Stimme()
     with rechner(stimmen={"de": de}) as (r, helfer, steuer, uhr):
         r.befehl({"cmd": "sagen", "text": "สวัสดี", "sprache": "th"})
-        assert de.texte == ["สวัสดี"]
-        st = steuer.evs("status")[-1]
-        assert st["stimmen"] == ["de"]
+        assert de.texte == [] and steuer.evs("gesprochen")[-1] == {"ev": "gesprochen", "fehler": "keine_stimme"}
+        assert steuer.evs("status")[-1]["stimmen"] == ["de"]
+        r.befehl({"cmd": "sagen", "text": "Hallo"})
+        assert de.texte == ["Hallo"]
+    with rechner(stimmen={"de": de, "th": th}) as (r, helfer, steuer, uhr):
+        r.befehl({"cmd": "sagen", "text": "สวัสดี", "sprache": "th"})
+        assert th.texte == ["สวัสดี"] and de.texte == ["Hallo"]
+        assert steuer.evs("status")[-1]["stimmen"] == ["de", "th"]
+
+
+def _slot(tmp_path, sprache="th", name="th_TH-test-medium", cfg=None, summe=True):
+    """Stimme im Slot stimmen/<sprache>/ ablegen -> (wurzel, summen)."""
+    from saga_raum import rechner_modelle as rm
+    import hashlib
+    w = tmp_path / "modelle"
+    d = w / "stimmen" / sprache
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.onnx").write_bytes(b"onnx-" + name.encode())
+    c = {"audio": {"sample_rate": 22050}, "language": {"code": "th_TH", "family": "th"}} if cfg is None else cfg
+    (d / f"{name}.onnx.json").write_text(json.dumps(c))
+    zeilen = []
+    for f in (f"{name}.onnx", f"{name}.onnx.json"):
+        zeilen.append(f"{hashlib.sha256((d / f).read_bytes()).hexdigest()}  stimmen/{sprache}/{f}")
+    liste = tmp_path / "eigen.sha256"
+    liste.write_text("\n".join(zeilen if summe else zeilen[:1]) + "\n")
+    return str(w), rm.pruefsummen([str(liste)])
+
+
+class StimmeAusDatei:
+    def __init__(self, onnx, cfg):
+        self.onnx, self.cfg, self.rate = onnx, cfg, 22050
+
+
+def test_stimmen_slot_laden(tmp_path):
+    from saga_raum import rechner_modelle as rm
+    w, summen = _slot(tmp_path)
+    st = rm.stimme_laden(w, "", "stimmen", "th", summen, klasse=StimmeAusDatei)
+    assert st.onnx.endswith("stimmen/th/th_TH-test-medium.onnx") and st.cfg.endswith(".onnx.json")
+    assert rm.stimme_laden(w, "", "stimmen", "en", summen, klasse=StimmeAusDatei) is None       # leerer Slot
+    # fester Pfad aus raum.toml geht vor dem Slot
+    with pytest.raises(rm.ModellFehler, match="keine Pruefsumme"):
+        rm.stimme_laden(w, "piper/anders.onnx", "stimmen", "th", summen, klasse=StimmeAusDatei)
+    for ordner in ("../x", "/etc", ""):
+        with pytest.raises(rm.ModellFehler, match="Stimmen-Ordner"):
+            rm.stimme_laden(w, "", ordner, "th", summen, klasse=StimmeAusDatei)
+
+
+@pytest.mark.parametrize("fall,muster", [
+    ("ohne_summe", "keine Pruefsumme"),
+    ("deutsche_im_thai_slot", "nicht fuer 'th'"),
+    ("espeak_de", "nicht fuer 'th'"),
+    ("ohne_rate", "sample_rate"),
+    ("kein_json", "unlesbar"),
+    ("zwei", "mehrere Stimmen"),
+])
+def test_stimmen_slot_abgelehnt(tmp_path, fall, muster):
+    from saga_raum import rechner_modelle as rm
+    if fall == "ohne_summe":
+        w, summen = _slot(tmp_path, summe=False)
+    elif fall == "deutsche_im_thai_slot":
+        w, summen = _slot(tmp_path, cfg={"audio": {"sample_rate": 22050}, "language": {"code": "de_DE", "family": "de"}})
+    elif fall == "espeak_de":
+        w, summen = _slot(tmp_path, cfg={"audio": {"sample_rate": 22050}, "espeak": {"voice": "de"}})
+    elif fall == "ohne_rate":
+        w, summen = _slot(tmp_path, cfg={"audio": {}, "language": {"family": "th"}})
+    elif fall == "kein_json":
+        w, summen = _slot(tmp_path)
+        p = os.path.join(w, "stimmen", "th", "th_TH-test-medium.onnx.json")
+        with open(p, "w") as f:
+            f.write("{kaputt")
+        import hashlib
+        summen["stimmen/th/th_TH-test-medium.onnx.json"] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    else:
+        w, summen = _slot(tmp_path)
+        _slot(tmp_path, name="th_TH-zweite")
+    with pytest.raises(rm.ModellFehler, match=muster):
+        rm.stimme_laden(w, "", "stimmen", "th", summen, klasse=StimmeAusDatei)
+
+
+def test_stimmen_slot_ohne_sprachangabe_erlaubt(tmp_path):
+    from saga_raum import rechner_modelle as rm
+    w, summen = _slot(tmp_path, cfg={"audio": {"sample_rate": 16000}})
+    assert rm.stimme_laden(w, "", "stimmen", "th", summen, klasse=StimmeAusDatei) is not None
+
+
+def test_modelle_laden_stimmen_je_sprache(tmp_path, monkeypatch):
+    """modelle_laden: Thai aus dem Slot, fehlende deutsche Datei -> Fehler stimme_de, leere Slots ohne Fehler."""
+    from saga_raum import rechner_modelle as rm
+    w, summen = _slot(tmp_path)
+    monkeypatch.setattr(rm, "pruefsummen", lambda *a: summen)
+    monkeypatch.setattr(rm, "Stimme", StimmeAusDatei)
+    logs = []
+    k = dict(rmod.STANDARD, modelle=w)
+    m = rmod.modelle_laden(k, log=logs.append)
+    assert sorted(m.stimmen) == ["th"]
+    assert "stimme_de" in m.fehler and not {"stimme_en", "stimme_es", "stimme_ru", "stimme_th"} & set(m.fehler)
+    assert "saga-raum-rechner: Stimmen th" in logs
 
 
 def test_rechner_rueckfall_wav_und_lokal():
@@ -691,6 +788,45 @@ def test_kette_sperre_schaltet_mikro_ab():
             att.aufheben()
             d.jetzt_abfragen()
             await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is True, timeout=15, was="wieder aktiv")
+    run(t())
+
+
+def test_kette_ohne_stimme_deutsche_ansage_und_text():
+    """3022: Sprache th ohne Thai-Stimme: Saga antwortet auf Thai, die deutsche Stimme sagt nur die Ansage, die Antwort
+    steht als Text da (laenger). Eigene Fehlertexte bleiben Deutsch. Mit Thai-Stimme wird die Antwort gesprochen."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.zustand_extra = {"sprache": "th"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["sprache"] == "th", was="th")
+            att.sprache_antworten.append({"sagen": "ตอนนี้เที่ยงตรงค่ะ", "sprache": "th"})
+            ra.senden({"ev": "text", "text": "กี่โมงแล้ว"})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert att.sprache_anfragen[-1]["sprache"] == "th"                  # nicht mehr "de" ohne Stimme
+            assert ra.letzte("sagen")[-1] == {"cmd": "sagen", "sprache": "de", "danach": "ruhe",
+                                              "text": "Für Thai habe ich noch keine Stimme – die Antwort steht auf dem Display."}
+            sp = d.schnappschuss()["sprache"]
+            assert sp["phase"] == "antwort" and sp["sagen"] == "ตอนนี้เที่ยงตรงค่ะ" and sp["nur_text"] is True
+            assert sp["sagen_sprache"] == "th"
+            ra.senden({"ev": "gesprochen"})
+            await warte_bis(lambda: d.sprachkette.bis > 0)
+            assert d.sprachkette.bis - time.time() > 25                          # Zeit zum Lesen
+            # eigener Fehlertext (gesperrt) ist Deutsch und wird gesprochen
+            att.erzwingen("/sprache", 401, {"code": "raum_gesperrt"})
+            ra.senden({"ev": "text", "text": "hallo"})
+            await warte_bis(lambda: len(ra.letzte("sagen")) == 2, was="sagen 2")
+            assert ra.letzte("sagen")[-1]["text"] == "Dieses Display ist gerade gesperrt."
+            assert ra.letzte("sagen")[-1]["sprache"] == "de" and d.schnappschuss()["sprache"]["nur_text"] is False
+            await warte_bis(lambda: d.sperre is None and d.zustand, timeout=15, was="wieder frei")
+            # mit Thai-Stimme: die Antwort selbst
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
+                       "stimmen": ["de", "th"], "zustand": "lauschen"})
+            await warte_bis(lambda: "th" in (d.sprachkette.rechner or {}).get("stimmen", []))
+            att.sprache_antworten.append({"sagen": "สวัสดีค่ะ", "sprache": "th"})
+            ra.senden({"ev": "text", "text": "สวัสดี"})
+            await warte_bis(lambda: len(ra.letzte("sagen")) == 3, was="sagen 3")
+            assert ra.letzte("sagen")[-1] == {"cmd": "sagen", "text": "สวัสดีค่ะ", "sprache": "th", "danach": "ruhe"}
+            assert d.schnappschuss()["sprache"]["nur_text"] is False
     run(t())
 
 

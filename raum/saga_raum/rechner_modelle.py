@@ -10,6 +10,7 @@ model.Model.predict fuer 80-ms-Bloecke), damit das Paket selbst (mit scipy, scik
 Abgeglichen mit openwakeword.Model auf denselben Daten (tests/test_sprache.py, Abschnitt Wake Word, nur mit Modellen)."""
 import hashlib
 import importlib.util
+import json
 import logging
 import os
 import sys
@@ -154,6 +155,67 @@ class Erkennung:
 
 
 # --- Sprachausgabe -----------------------------------------------------------------------------------------------------
+STIMME_JSON_MAX = 1 << 20              # .onnx.json einer Piper-Stimme (Phoneme, Sprecher) - deutlich kleiner
+
+
+def _stimme_sprache(cfg):
+    """Sprache einer Piper-Konfiguration (language.family, language.code, espeak.voice) -> 'th' o. ae. oder ''."""
+    lang = cfg.get("language") if isinstance(cfg.get("language"), dict) else {}
+    esp = cfg.get("espeak") if isinstance(cfg.get("espeak"), dict) else {}
+    for v in (lang.get("family"), lang.get("code"), esp.get("voice")):
+        if isinstance(v, str) and v.strip():
+            return v.strip().lower().replace("-", "_").split("_")[0]
+    return ""
+
+
+def stimme_pruefen(json_pfad, sprache):
+    """Format der Piper-Konfiguration pruefen -> dict oder ModellFehler: JSON-Objekt mit audio.sample_rate (8-48 kHz)
+    und - wenn sie eine Sprache angibt - genau der Sprache des Slots."""
+    try:
+        if os.path.getsize(json_pfad) > STIMME_JSON_MAX:
+            raise ModellFehler("Stimme: Konfiguration zu gross")
+        with open(json_pfad, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as ex:
+        raise ModellFehler(f"Stimme: Konfiguration unlesbar ({type(ex).__name__})") from None
+    if not isinstance(cfg, dict):
+        raise ModellFehler("Stimme: Konfiguration kein Objekt")
+    audio = cfg.get("audio") if isinstance(cfg.get("audio"), dict) else {}
+    rate = audio.get("sample_rate")
+    if not isinstance(rate, int) or isinstance(rate, bool) or not 8000 <= rate <= 48000:
+        raise ModellFehler("Stimme: audio.sample_rate fehlt")
+    eigen = _stimme_sprache(cfg)
+    if eigen and eigen != sprache:
+        raise ModellFehler(f"Stimme ist fuer '{eigen[:8]}', nicht fuer '{sprache}'")
+    return cfg
+
+
+def stimme_slot(wurzel, ordner, sprache):
+    """Relativer Pfad der einen .onnx im Slot <ordner>/<sprache>/ -> str, None (leer/fehlt) oder ModellFehler."""
+    if not ordner or ordner.startswith("/") or ".." in ordner.split("/"):
+        raise ModellFehler(f"Stimmen-Ordner ungueltig: {ordner}")
+    rel_dir = f"{ordner.rstrip('/')}/{sprache}"
+    try:
+        namen = sorted(n for n in os.listdir(os.path.join(wurzel, rel_dir)) if n.endswith(".onnx") and not n.startswith("."))
+    except OSError:
+        return None
+    if len(namen) > 1:
+        raise ModellFehler(f"{rel_dir}: mehrere Stimmen ({len(namen)}), genau eine .onnx ablegen")
+    return f"{rel_dir}/{namen[0]}" if namen else None
+
+
+def stimme_laden(wurzel, rel, ordner, sprache, summen, klasse=None):
+    """Stimme fuer sprache: fester Pfad rel (raum.toml) oder der Slot. -> Stimme, None (keine abgelegt) oder ModellFehler.
+    Beide Dateien (.onnx, .onnx.json) brauchen eine Pruefsumme; die Konfiguration wird vor dem Laden geprueft."""
+    rel = rel or stimme_slot(wurzel, ordner, sprache)
+    if not rel:
+        return None
+    onnx = geprueft(wurzel, rel, summen)
+    cfg = geprueft(wurzel, rel + ".json", summen)
+    stimme_pruefen(cfg, sprache)
+    return (klasse or Stimme)(onnx, cfg)
+
+
 class Stimme:
     """bloecke(text) -> Iterator ueber PCM-Bytes (S16LE mono) je Satz; rate = Abtastrate der Stimme."""
 

@@ -340,6 +340,9 @@
     zeigen("sprache-frage", sp.phase === "hoert" && sp.folge && !!sp.sagen);
     setText("sprache-erkannt", sp.erkannt ? "„" + sp.erkannt + "“" : "");
     zeigen("sprache-erkannt", !!sp.erkannt && sp.phase !== "hoert");
+    // 3022: Sprache der Antwort als lang (Schrift, Zeilenumbruch z. B. fuer Thai), nur_text = keine Stimme dafuer
+    for (const id of ["sprache-frage", "sprache-sagen"]) $(id).lang = /^[a-z]{2}$/.test(sp.sagen_sprache || "") ? sp.sagen_sprache : "de";
+    $("sprache-sagen").classList.toggle("nur-text", !!sp.nur_text);
     setText("sprache-sagen", sp.phase === "antwort" ? (sp.sagen || "") : "");
     zeigen("sprache-sagen", sp.phase === "antwort" && !!sp.sagen);
     const marke = sp.phase === "antwort" ? JSON.stringify(sp.karten || []) : "";

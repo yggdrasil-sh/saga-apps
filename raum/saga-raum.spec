@@ -16,6 +16,8 @@ Requires:       python3dist(aiohttp)
 Requires:       python3dist(cryptography)
 # QR-Code der Kopplung als SVG, ohne Pillow (Fedora: python3-qrcode; segno ginge auch, gibt es aber nicht als RPM)
 Requires:       python3dist(qrcode)
+# Antworten ohne Stimme stehen als Text da, auch in Thai (Fedora: google-noto-sans-thai-vf-fonts; Bugs-DB 3022)
+Requires:       font(notosansthai)
 # Geheimnisse ueber "systemd-creds --user" (systemd >= 256); aeltere Systeme: Datei mit 0600
 Requires:       systemd
 Recommends:     systemd >= 256

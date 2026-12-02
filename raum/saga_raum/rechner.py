@@ -40,8 +40,12 @@ STANDARD = {
     "sprache": "de",
     "modelle": "/var/lib/saga-raum-modelle",
     "whisper": "whisper/base",
-    "stimme_de": "piper/de_DE-thorsten-medium.onnx",
+    "stimme_de": "piper/de_DE-thorsten-medium.onnx",   # mitgeliefert (modelle-laden.sh)
+    "stimme_en": "",                                    # leer: Stimmen-Slot stimmen/<sprache>/ (Bugs-DB 3022)
+    "stimme_es": "",
+    "stimme_ru": "",
     "stimme_th": "",
+    "stimmen": "stimmen",                               # Ordner der Slots, relativ zu modelle
     "wachwort": "wach/hey_jarvis_v0.1.onnx",
     "schwelle": 0.5,
     "stille_s": 1.4,
@@ -130,6 +134,8 @@ def modelle_laden(k, log=log):
             log(f"saga-raum-rechner: {name} nicht geladen ({type(ex).__name__})")
             m.fehler.append(name)
             return None
+        if r is None:                  # nichts abgelegt (leerer Stimmen-Slot) - kein Fehler
+            return None
         log(f"saga-raum-rechner: {name} geladen ({time.monotonic() - t0:.1f} s)")
         return r
     ww = os.path.dirname(k["wachwort"])
@@ -143,12 +149,13 @@ def modelle_laden(k, log=log):
             rm.geprueft(w, os.path.join(k["whisper"], f), summen)
         return rm.Erkennung(ordner)
     m.stt = teil("whisper", whisper)
-    for sp in ("de", "th"):
-        rel = k.get("stimme_" + sp)
-        if rel:
-            s = teil("stimme_" + sp, lambda rel=rel: rm.Stimme(rm.geprueft(w, rel, summen), rm.geprueft(w, rel + ".json", summen)))
-            if s is not None:
-                m.stimmen[sp] = s
+    for sp in SPRACHEN:
+        # je Sprache eine Stimme: fester Pfad aus [sprache] stimme_<sp> oder die eine .onnx im Slot stimmen/<sp>/.
+        # Keine Stimme -> keine Ausgabe in dieser Sprache (nie eine andere Stimme, Bugs-DB 3022)
+        s = teil("stimme_" + sp, lambda sp=sp: rm.stimme_laden(w, k.get("stimme_" + sp), k["stimmen"], sp, summen))
+        if s is not None:
+            m.stimmen[sp] = s
+    log("saga-raum-rechner: Stimmen " + (", ".join(sorted(m.stimmen)) or "keine"))
     return m
 
 
@@ -468,12 +475,13 @@ class Rechner:
         if not self.aktiv:
             nach = "lauschen"
         stimmen = self.m.stimmen if self.m is not None else {}
-        st = stimmen.get(d.get("sprache")) or stimmen.get("de")
+        sp = d.get("sprache") or "de"
+        st = stimmen.get(sp)           # nur die Stimme dieser Sprache - die deutsche liest nie anderen Text (3022)
         self._stopp()
         self._letzte = None
         self._auf = None
         if st is None:
-            self.melden({"ev": "gesprochen", "fehler": "tts"})
+            self.melden({"ev": "gesprochen", "fehler": "tts" if sp == "de" or sp not in SPRACHEN else "keine_stimme"})
             if nach == "folge" and self.helfer is not None:
                 self._aufnahme_start(folge=True)
             else:

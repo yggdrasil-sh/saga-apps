@@ -29,6 +29,7 @@ TIMER_MAX = 10
 TIMER_MAX_S = 24 * 3600
 ANTWORT_ZEIGEN_S = 8.0            # Antwort nach dem Sprechen noch so lange zeigen
 ANTWORT_UNDO_S = 20.0             # ... mit Rueckgaengig-Knopf laenger
+ANTWORT_TEXT_S = 30.0             # ... nur als Text (keine Stimme fuer die Sprache, 3022) - zum Lesen
 KARTEN_MAX = 6
 
 TEXTE = {
@@ -38,6 +39,10 @@ TEXTE = {
     "stt": "Ich kann gerade keine Sprache erkennen.",
     "leer": "Das habe ich leider nicht verstanden.",
 }
+# Fehlt die Stimme fuer die Sprache der Antwort (Bugs-DB 3022): diese Ansage spricht die deutsche Stimme, die Antwort
+# steht nur als Text auf dem Display. Die deutsche Stimme liest nie Text einer anderen Sprache.
+SPRACH_NAMEN = {"de": "Deutsch", "en": "Englisch", "es": "Spanisch", "ru": "Russisch", "th": "Thai"}
+OHNE_STIMME = "Für {name} habe ich noch keine Stimme – die Antwort steht auf dem Display."
 MIKRO_GRUENDE = {
     "aus": "Sprachsteuerung ausgeschaltet",
     "kein_rechner": "Sprachdienst nicht verbunden",
@@ -69,6 +74,8 @@ class Sprachkette:
         self.pegel = 0.0
         self.erkannt = ""
         self.sagen = ""
+        self.sagen_sprache = "de"        # Sprache von sagen (Oberflaeche: lang-Attribut)
+        self.nur_text = False            # Antwort nur als Text (keine Stimme fuer ihre Sprache)
         self.karten = []
         self.bis = 0.0                   # Antwort zeigen bis
         self.gespraech = None
@@ -102,7 +109,7 @@ class Sprachkette:
         r = self.rechner or {}
         return {"mikro": m, "grund": grund, "grund_text": MIKRO_GRUENDE.get(grund, ""), "wachwort": bool(r.get("wach")),
                 "phase": self.phase, "folge": self.folge, "pegel": self.pegel, "erkannt": self.erkannt, "sagen": self.sagen,
-                "karten": self.karten, "bis": self.bis}
+                "sagen_sprache": self.sagen_sprache, "nur_text": self.nur_text, "karten": self.karten, "bis": self.bis}
 
     def _phase(self, p, **kw):
         self.phase = p
@@ -143,9 +150,8 @@ class Sprachkette:
         d = self.d
         return bool(self.an and d.phase == "betrieb" and d.sperre is None and d._tok)
 
-    def antwort_sprache(self):
-        stimmen = (self.rechner or {}).get("stimmen") or []
-        return self.sprache if self.sprache in stimmen else "de"
+    def stimme_da(self, sprache):
+        return sprache in ((self.rechner or {}).get("stimmen") or [])
 
     def server_sprache(self, v):
         """Wirksame Sprache aus /zustand (Bugs-DB 3018). Fehlt sie (aelterer Server) oder ist sie unbekannt, gilt die
@@ -233,7 +239,7 @@ class Sprachkette:
         elif ev in ("wach", "zuhoeren"):
             folge = ev == "zuhoeren" and d.get("folge") is True
             if ev == "wach" or not folge:
-                self._phase("hoert", folge=False, pegel=0.0, erkannt="", sagen="", karten=[], bis=0.0)
+                self._phase("hoert", folge=False, pegel=0.0, erkannt="", sagen="", karten=[], bis=0.0, nur_text=False)
             else:
                 self._phase("hoert", folge=True, pegel=0.0, erkannt="", bis=0.0)
         elif ev == "pegel":
@@ -259,7 +265,8 @@ class Sprachkette:
         elif ev == "gesprochen":
             if self.phase == "antwort":
                 undo = any(k.get("undo") for k in self.karten)
-                self.bis = time.time() + (ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S)
+                self.bis = time.time() + max(ANTWORT_TEXT_S if self.nur_text else 0.0,
+                                             ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S)
                 self.d.melden()
 
     def _messen(self, t_start):
@@ -276,7 +283,7 @@ class Sprachkette:
 
     # --- Antworten ----------------------------------------------------------------------------------------------------
     async def _lokal_sagen(self, text, danach="ruhe"):
-        self._phase("antwort", sagen=text, karten=[], bis=0.0)
+        self._phase("antwort", sagen=text, karten=[], bis=0.0, nur_text=False, sagen_sprache="de")
         self.senden({"cmd": "sagen", "text": text, "sprache": "de", "danach": danach})
 
     async def _rueckfall(self, wav, info):
@@ -308,7 +315,7 @@ class Sprachkette:
         d = self.d
         token = await asyncio.to_thread(d._token)
         gid = self.gespraech if self.gespraech and time.monotonic() < self.gespraech_bis else None
-        sprache = self.antwort_sprache()
+        sprache = self.sprache           # Saga antwortet in der Sprache des Displays, auch ohne Stimme dafuer (3022)
         t0 = time.monotonic()
         try:
             if token is None:
@@ -317,19 +324,24 @@ class Sprachkette:
         except (Entkoppelt, Gesperrt, NichtAngemeldet) as ex:
             self._fehler_melden(ex)
             d.jetzt_abfragen()
-            r = {"sagen": TEXTE["gesperrt"]}
+            r = {"sagen": TEXTE["gesperrt"], "sprache": "de"}       # eigene Texte sind Deutsch
         except Offline as ex:
             self._fehler_melden(ex)
             # 502 raum_ki_fehler bringt Karten und Timer der Werkzeuge mit, die vor dem Fehler schon gelaufen sind
-            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or TEXTE["offline"], "karten": ex.daten.get("karten"),
-                 "client_actions": ex.daten.get("client_actions")}
+            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX), "sprache": ex.daten.get("sprache"),
+                 "karten": ex.daten.get("karten"), "client_actions": ex.daten.get("client_actions")}
+            if not r["sagen"]:
+                r.update(sagen=TEXTE["offline"], sprache="de")
             if ex.status == 0:
                 d.jetzt_abfragen()
         except SagaFehler as ex:                            # 409 beschaeftigt, 429 Kontingent/zu viele, 400
             self._fehler_melden(ex)
-            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX) or ex.daten.get("error") or TEXTE["fehler"]}
-            if not isinstance(r["sagen"], str):
-                r["sagen"] = TEXTE["fehler"]
+            r = {"sagen": _s(ex.daten.get("sagen"), SAGEN_MAX), "sprache": ex.daten.get("sprache")}
+            if not r["sagen"]:
+                # "error" ohne "sagen" (z. B. 429 raum_zu_viele): Text in der Sprache des Kontos - Sprache unbekannt
+                err = ex.daten.get("error")
+                r = {"sagen": _s(err, SAGEN_MAX), "sprache": None} if isinstance(err, str) and err.strip() else \
+                    {"sagen": TEXTE["fehler"], "sprache": "de"}
         self._mess["saga_s"] = round(time.monotonic() - t0, 3)
         g = r.get("gespraech")
         if isinstance(g, str) and 0 < len(g) <= 100:
@@ -338,13 +350,24 @@ class Sprachkette:
             self.gespraech = None
         karten = self._karten(r.get("karten"))
         self._timer_aus(r.get("client_actions"))
-        sagen = _s(r.get("sagen"), SAGEN_MAX) or TEXTE["fehler"]
-        weiter = r.get("weiter_zuhoeren") is True
+        sagen = _s(r.get("sagen"), SAGEN_MAX)
         antwort_sprache = r.get("sprache") if r.get("sprache") in SPRACHEN else sprache
-        self._phase("antwort", sagen=sagen, karten=karten, folge=False, bis=0.0)
+        if not sagen:
+            sagen, antwort_sprache = TEXTE["fehler"], "de"
+        weiter = r.get("weiter_zuhoeren") is True
+        danach = "zuhoeren" if weiter else "ruhe"
+        nur_text = not self.stimme_da(antwort_sprache) and antwort_sprache != "de"
+        self._phase("antwort", sagen=sagen, karten=karten, folge=False, bis=0.0, nur_text=nur_text,
+                    sagen_sprache=antwort_sprache)
         if karten:
             d.jetzt_abfragen()
-        self.senden({"cmd": "sagen", "text": sagen, "sprache": antwort_sprache, "danach": "zuhoeren" if weiter else "ruhe"})
+        if nur_text:
+            # Keine Stimme fuer diese Sprache: deutsche Ansage, die Antwort bleibt als Text stehen (nie die deutsche
+            # Stimme mit fremdem Text - auch nicht bei einem aelteren Rechner, der sonst auf Deutsch zurueckfiele)
+            self.senden({"cmd": "sagen", "text": OHNE_STIMME.format(name=SPRACH_NAMEN[antwort_sprache]), "sprache": "de",
+                         "danach": danach})
+        else:
+            self.senden({"cmd": "sagen", "text": sagen, "sprache": antwort_sprache, "danach": danach})
 
     def _fehler_melden(self, ex):
         """Fehler einer Sprachanfrage ins Journal: nur Typ, Status und Code (nie Text oder Antwort)."""

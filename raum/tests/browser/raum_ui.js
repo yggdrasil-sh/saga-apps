@@ -396,6 +396,27 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Overlay geschlossen', await until(() => page.isHidden('#sprache')));
     await page.locator('#v-ruhe .timer .timer-stopp').click();
     ok('Timer gestoppt', await until(async () => (await page.locator('#v-ruhe .timer').count()) === 0));
+    // 3018/3022: Sprache Thai aus Saga, keine Thai-Stimme -> deutsche Ansage, Antwort als Text in Thai-Schrift
+    await ctl('/zustand_extra', { sprache: 'th', assistent: 'Saga' });
+    ok('Rechner bekommt Sprache th', await until(async () => (await ctl('/rechner_cmds')).some((c) => c.cmd === 'einstellen' && c.sprache === 'th')));
+    const THAI = 'ตอนนี้เวลาเที่ยงตรง พรุ่งนี้มีนัดหมอฟันตอนสิบโมงเช้าค่ะ';
+    await ctl('/sprache_antwort', { sagen: THAI, sprache: 'th', weiter_zuhoeren: false });
+    await ctl('/rechner_ev', { ev: 'text', text: 'กี่โมงแล้ว', t_satzende: 0 });
+    ok('Thai-Antwort als Text sichtbar', await until(async () => (await page.textContent('#sprache-sagen')) === THAI));
+    ok('Antwort mit lang=th', (await page.getAttribute('#sprache-sagen', 'lang')) === 'th');
+    const sagenTh = (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'sagen').pop() || {};
+    ok('Rechner spricht nur die deutsche Ansage', sagenTh.sprache === 'de' && sagenTh.text.startsWith('Für Thai habe ich noch keine Stimme'), sagenTh);
+    const thaiSchrift = await page.evaluate(() => {
+      const el = document.getElementById('sprache-sagen');
+      return { breit: el.getBoundingClientRect().width > 100, font: getComputedStyle(el).fontFamily };
+    });
+    ok('Thai-Schrift zuerst in der Liste', thaiSchrift.breit && thaiSchrift.font.startsWith('"Noto Sans Thai"'), thaiSchrift);
+    await shot('raum-sprache-thai-text.png');
+    await page.click('#sprache-zu');
+    ok('Overlay geschlossen (Thai)', await until(() => page.isHidden('#sprache')));
+    await ctl('/zustand_extra', {});
+    ok('ohne Sprache von Saga wieder raum.toml (de)', await until(async () => {
+      const e = (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'einstellen').pop(); return e && e.sprache === 'de'; }));
     await ctl('/rechner_weg', {});
     ok('Punkt: Mikrofon aus ohne Rechner', await until(async () => (await page.getAttribute('#punkt', 'data-mikro')) === 'aus', 8000));
     ok('Mikro-Knopf weg', await page.isHidden('#mikro-knopf'));

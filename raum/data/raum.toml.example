@@ -29,8 +29,11 @@ speicher = "auto"
 # Modelle (Pruefsummen: /usr/share/saga-raum/modelle.sha256, eigene Ergaenzungen in /etc/saga-raum/modelle.sha256)
 # modelle = "/var/lib/saga-raum-modelle"
 # whisper = "whisper/base"
+# Stimmen: je Sprache genau eine Piper-Stimme (.onnx + .onnx.json, Pruefsummen in /etc/saga-raum/modelle.sha256).
+# Leer = Stimmen-Slot <modelle>/<stimmen>/<sprache>/ (README). Ohne Stimme: deutsche Ansage, Antwort als Text.
 # stimme_de = "piper/de_DE-thorsten-medium.onnx"
 # stimme_th = ""
+# stimmen = "stimmen"
 # wachwort = "wach/hey_jarvis_v0.1.onnx"
 # schwelle = 0.5
 # Ende der Aeusserung: Stille in Sekunden, Faktor ueber dem Grundpegel, hoechstens max_s Sekunden

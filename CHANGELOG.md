@@ -11,6 +11,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 - **Raumdisplay: Bildschirmtastatur und Felder barrierefrei (3005):** Felder mit Rolle, Namen, Fehlerbeschreibung und Ansage für Screenreader
   (Passwort verborgen), Tastatur per Pfeiltasten, Enter und Leertaste bedienbar (Roving Tabindex), Fokusring nur bei Tastaturbedienung,
   Kontraste nach WCAG AA, Ziele mindestens 44 px. Touch-Verhalten unverändert.
+- **Raumdisplay: Stimmen-Slot je Sprache (3022):** Der Sprach-Rechner lädt je Sprache genau eine Piper-Stimme aus
+  `/var/lib/saga-raum-modelle/stimmen/<sprache>/` (oder einem festen Pfad in `raum.toml`), nur mit Prüfsumme und
+  passender `.onnx.json` (Abtastrate, Sprache des Ordners). Mitgeliefert bleibt nur die deutsche Stimme. Die deutsche
+  Stimme liest **nie** mehr Text einer anderen Sprache: Fehlt die Stimme, sagt das Display auf Deutsch „Für Thai habe
+  ich noch keine Stimme – die Antwort steht auf dem Display.“ und zeigt die Antwort (in der Sprache des Displays) 30 s
+  als Text, mit Thai-Schrift (`Requires: font(notosansthai)`). Bisher fragte das Display ohne Stimme Deutsch an.
 - **Raumdisplay: Sprache aus Saga (3018):** `saga-raum` übernimmt die in Saga je Display eingestellte Sprache aus
   `/zustand` (neues Feld `sprache`, dazu `assistent`), meldet sie dem Sprach-Rechner und schickt sie bei
   `POST /sprache` mit. `[sprache] sprache` in `raum.toml` ist nur noch Rückfall für ältere Server; offline bleibt die
