@@ -22,6 +22,14 @@ Alle Eingabefelder nutzen eine eigene Bildschirmtastatur (`saga_raum/ui/tastatur
 Vorschläge, keine Passwort-Speicherung. Passwortfelder sind verborgen, auch das zuletzt getippte Zeichen wird nicht
 eingeblendet. Die Rücktaste löscht ein ganzes Graphem.
 
+Barrierefreiheit: Felder tragen `role="textbox"`, Name (`aria-labelledby`), `aria-describedby` auf den Fehlertext und
+`aria-invalid` bei Fehlern, das Passwortfeld zusätzlich die Rollenbeschreibung „Passwortfeld“. Eine unsichtbare
+Statusmeldung (`aria-live`) sagt Zeichen, Löschen und Cursor an, beim Passwort nur die Anzahl. Die Tastatur ist eine
+Werkzeugleiste mit Roving Tabindex (ein Tab-Stopp, Pfeile, Home/Ende, Enter/Leertaste drücken, Escape schließt und
+führt den Fokus ins Feld zurück). Am Feld öffnen Enter, Leertaste oder Pfeil nach unten die Tastatur. Der Fokusring
+erscheint nur bei Bedienung per Tastatur (`:focus-visible`), Touch bleibt unverändert. Tasten und Felder sind
+mindestens 44 px groß, Texte erreichen WCAG AA (4,5:1), Ränder und Fokusring 3:1 (Prüfung im Browser-Test).
+
 ## Verhalten bei Fehlern
 
 | Antwort von Saga | Display |

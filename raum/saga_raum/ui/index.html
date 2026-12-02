@@ -33,7 +33,7 @@
       <h1>Raumdisplay einrichten</h1>
       <p class="leise">Gib die Adresse deines Saga-Servers ein. Danach zeigt das Display einen QR-Code zum Koppeln.</p>
       <label class="feld-label" id="lbl-adresse">Saga-Adresse</label>
-      <div class="feld" id="feld-adresse" data-art="url" data-platzhalter="saga.example.org" aria-labelledby="lbl-adresse"></div>
+      <div class="feld" id="feld-adresse" data-fehler="einrichten-fehler" data-art="url" data-platzhalter="saga.example.org" aria-labelledby="lbl-adresse"></div>
       <p class="fehler" id="einrichten-fehler" role="alert"></p>
       <div class="knopfreihe">
         <button type="button" class="knopf haupt" id="einrichten-weiter">Weiter</button>
@@ -167,9 +167,9 @@
   <div class="karte dialog">
     <h1>WLAN einrichten</h1>
     <label class="feld-label" id="lbl-ssid">Netzwerkname (SSID)</label>
-    <div class="feld" id="feld-ssid" data-art="text" aria-labelledby="lbl-ssid"></div>
+    <div class="feld" id="feld-ssid" data-fehler="wlan-fehler" data-art="text" aria-labelledby="lbl-ssid"></div>
     <label class="feld-label" id="lbl-passwort">WLAN-Passwort</label>
-    <div class="feld" id="feld-passwort" data-art="passwort" aria-labelledby="lbl-passwort"></div>
+    <div class="feld" id="feld-passwort" data-fehler="wlan-fehler" data-art="passwort" aria-labelledby="lbl-passwort"></div>
     <p class="fehler" id="wlan-fehler" role="alert"></p>
     <div class="knopfreihe">
       <button type="button" class="knopf haupt" id="wlan-verbinden">Verbinden</button>
@@ -183,7 +183,7 @@
   <div class="karte dialog">
     <h1 id="eintrag-titel">Neuer Eintrag</h1>
     <label class="feld-label" id="lbl-eintrag">Text</label>
-    <div class="feld" id="feld-eintrag" data-art="text" data-max="200" aria-labelledby="lbl-eintrag"></div>
+    <div class="feld" id="feld-eintrag" data-fehler="eintrag-fehler" data-art="text" data-max="200" aria-labelledby="lbl-eintrag"></div>
     <p class="fehler" id="eintrag-fehler" role="alert"></p>
     <div class="knopfreihe">
       <button type="button" class="knopf haupt" id="eintrag-ok">Hinzufügen</button>
@@ -197,7 +197,7 @@
   <button type="button" class="knopf" id="toast-knopf" hidden>Rückgängig</button>
 </div>
 
-<div class="tastatur" id="tastatur" hidden aria-label="Bildschirmtastatur"></div>
+<div class="tastatur" id="tastatur" hidden></div>
 
 <script src="/tastatur.js"></script>
 <script src="/app.js"></script>

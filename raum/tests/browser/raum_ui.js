@@ -74,6 +74,159 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     const alleFelder = attrs.map((a) => a.id).sort();
     const getestet = new Set();
 
+    // --- Barrierefreiheit (Ticket 3005): Rollen, Labels, Bedienung per Tastatur, Fokusring, Kontraste, 44 px ---
+    const hex = (c) => { const m = c.match(/rgba?\((\d+), (\d+), (\d+)/); return m ? [1, 2, 3].map((i) => +m[i]) : null; };
+    const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const kontrast = (a, b) => { const x = lum(hex(a)), y = lum(hex(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fokusId = () => page.evaluate(() => { const a = document.activeElement; return a ? (a.id || (a.classList.contains('taste') ? 'taste:' + a.dataset.aktion + '|' + (a.dataset.z || '') : a.tagName)) : ''; });
+    const inTastatur = () => page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('taste'));
+    const tabstops = () => page.evaluate(() => [...document.querySelectorAll('#tastatur .taste')].filter((b) => b.tabIndex === 0).length);
+    const ansage = () => page.textContent('#tastatur-ansage');
+
+    const rollen = await page.evaluate(() => [...document.querySelectorAll('.feld')].map((f) => ({ id: f.id, role: f.getAttribute('role'), ro: f.getAttribute('aria-readonly'),
+      name: (f.getAttribute('aria-labelledby') || '').split(' ').map((i) => (document.getElementById(i) || {}).textContent || '').join(' ').trim(),
+      desc: !!document.getElementById(f.getAttribute('aria-describedby') || '-'), rd: f.getAttribute('aria-roledescription'), tab: f.tabIndex })));
+    ok('Felder: Rolle textbox, nicht schreibgeschuetzt, Name und Fehlerbeschreibung verknuepft',
+      rollen.length >= 4 && rollen.every((r) => r.role === 'textbox' && r.ro === 'false' && r.name && r.desc && r.tab === 0), rollen);
+    ok('Passwortfeld traegt die Rollenbeschreibung "Passwortfeld", die anderen nicht',
+      rollen.every((r) => (r.id === 'feld-passwort') === (r.rd === 'Passwortfeld')), rollen);
+    ok('Adressfeld per Rolle und Name auffindbar', (await page.getByRole('textbox', { name: 'Saga-Adresse' }).count()) === 1);
+    ok('Tastatur ist eine Werkzeugleiste mit Namen', (await page.getAttribute('#tastatur', 'role')) === 'toolbar' && (await page.getAttribute('#tastatur', 'aria-label')) === 'Bildschirmtastatur');
+    ok('Ansage-Bereich (hoeflich, unsichtbar) vorhanden', (await page.getAttribute('#tastatur-ansage', 'aria-live')) === 'polite' && (await page.getAttribute('#tastatur-ansage', 'role')) === 'status');
+
+    // Bedienung nur mit der Tastatur: Feld per Tab/Fokus, Enter oeffnet, Pfeil nach unten geht in die Tasten
+    await page.focus('#feld-adresse');
+    ok('Feld hat Fokus', (await fokusId()) === 'feld-adresse');
+    await page.keyboard.press('Enter');
+    ok('Enter am Feld oeffnet die Tastatur, Fokus bleibt im Feld', (await tastaturOffen()) && (await fokusId()) === 'feld-adresse');
+    const tasten = await page.evaluate(() => [...document.querySelectorAll('#tastatur .taste')].map((b) => ({ a: b.dataset.aktion, z: b.dataset.z || '', name: b.getAttribute('aria-label') || b.textContent.trim(), t: b.tabIndex })));
+    ok('jede Taste hat einen Namen', tasten.length > 30 && tasten.every((t) => t.name), tasten.filter((t) => !t.name));
+    const namen = Object.fromEntries(tasten.filter((t) => t.a !== 'zeichen').map((t) => [t.a, t.name]));
+    ok('Sondertasten sinnvoll beschriftet (Umschalt, Ruecktaste, Cursor links/rechts, Ziffern, Fertig)',
+      namen.umschalt === 'Umschalt' && namen.ruecktaste === 'Rücktaste' && /links/.test(namen.links) && /rechts/.test(namen.rechts) && namen.ebene === 'Ziffern und Zeichen' && namen.fertig === 'Fertig' && /Feststell/.test(namen.feststell), namen);
+    ok('Satzzeichen mit Wort statt Symbol', await page.evaluate(() => { const b = document.querySelector('#tastatur .taste[data-z="-"]'); return !b || b.getAttribute('aria-label') === 'Bindestrich'; }));
+    ok('Roving Tabindex: genau eine Taste per Tab erreichbar', (await tabstops()) === 1);
+    ok('Umschalt/Feststell tragen aria-pressed', (await page.getAttribute('#tastatur [data-aktion="umschalt"]', 'aria-pressed')) === 'false');
+    await page.keyboard.press('ArrowDown');
+    ok('Pfeil nach unten im Feld geht in die Tasten', await inTastatur());
+    const f0 = await fokusId();
+    await page.keyboard.press('ArrowRight');
+    const f1 = await fokusId();
+    ok('Pfeil rechts bewegt den Fokus, Tabindex wandert mit', f1 !== f0 && (await inTastatur()) && (await tabstops()) === 1 && (await page.evaluate(() => document.activeElement.tabIndex)) === 0, { f0, f1 });
+    await page.keyboard.press('ArrowDown');
+    const f2 = await fokusId();
+    ok('Pfeil nach unten wechselt die Reihe', f2 !== f1 && (await inTastatur()), { f1, f2 });
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Home');
+    const fHome = await page.evaluate(() => { const a = document.activeElement; return a === a.parentElement.querySelector('.taste'); });
+    ok('Home springt an den Reihenanfang', fHome);
+    await page.keyboard.press('End');
+    ok('Ende springt ans Reihenende', await page.evaluate(() => { const a = document.activeElement; const l = a.parentElement.querySelectorAll('.taste'); return a === l[l.length - 1]; }));
+    await page.keyboard.press('Home');
+    // Zeichentaste mit Enter und mit Leertaste druecken: je genau ein Zeichen, Fokus bleibt auf der Taste
+    const erstes = await page.evaluate(() => document.activeElement.dataset.z);
+    ok('erste Taste der oberen Reihe ist ein Zeichen', !!erstes, erstes);
+    await page.keyboard.press('Enter');
+    ok('Enter auf der Taste tippt genau ein Zeichen', (await feldWert('feld-adresse')) === erstes, await feldWert('feld-adresse'));
+    ok('Fokus bleibt auf der Taste', (await inTastatur()) && (await fokusId()) === 'taste:zeichen|' + erstes, await fokusId());
+    await page.keyboard.press(' ');
+    ok('Leertaste auf der Taste tippt genau ein weiteres Zeichen, kein Leerzeichen', (await feldWert('feld-adresse')) === erstes + erstes, await feldWert('feld-adresse'));
+    ok('Ansage nennt das Zeichen', (await ansage()).replace(/​/g, '') === erstes, await ansage());
+    // Umschalt mit der Tastatur: Tastatur wird neu gebaut, der Fokus bleibt in der Tastatur auf Umschalt
+    await page.locator('#tastatur [data-aktion="umschalt"]').first().focus();
+    await page.keyboard.press('Enter');
+    ok('Umschalt per Tastatur: Fokus bleibt auf Umschalt (nach Neuaufbau)', (await fokusId()) === 'taste:umschalt|' && (await page.getAttribute('#tastatur [data-aktion="umschalt"]', 'aria-pressed')) === 'true', await fokusId());
+    ok('weiter genau ein Tab-Stopp', (await tabstops()) === 1);
+    await page.keyboard.press('Enter');
+    // angesteckte Tastatur: Buchstabe tippt ins Feld, Ruecktaste loescht
+    await page.keyboard.type('q');
+    ok('physische Taste tippt ins Feld, auch mit Fokus in der Tastatur', (await feldWert('feld-adresse')) === erstes + erstes + 'q', await feldWert('feld-adresse'));
+    await page.keyboard.press('Backspace');
+    ok('Ruecktaste loescht', (await feldWert('feld-adresse')) === erstes + erstes);
+    // Tab verlaesst die Werkzeugleiste (ein Tab-Stopp, kein Fokus-Gefangener)
+    await page.keyboard.press('Tab');
+    ok('Tab verlaesst die Tastatur', !(await inTastatur()), await fokusId());
+    await page.keyboard.press('Shift+Tab');
+    ok('Shift+Tab kommt zur Tastatur zurueck (ein Stopp)', await inTastatur());
+    // Fokusring sichtbar (nur per Tastatur)
+    const ring = await page.evaluate(() => { const a = document.activeElement, c = getComputedStyle(a), p = getComputedStyle(document.getElementById('tastatur'));
+      return { stil: c.outlineStyle, breite: parseFloat(c.outlineWidth), farbe: c.outlineColor, grund: p.backgroundColor, visible: a.matches(':focus-visible') }; });
+    ok('Fokusring: durchgezogen, mind. 3 px, :focus-visible', ring.visible && ring.stil === 'solid' && ring.breite >= 3, ring);
+    ok('Fokusring dunkel: Kontrast >= 3:1 zur Tastatur', kontrast(ring.farbe, ring.grund) >= 3, ring);
+    await shot('raum-a11y-tastatur-dunkel.png');
+    await page.keyboard.press('Escape');
+    ok('Escape schliesst die Tastatur, Fokus zurueck im Feld', !(await tastaturOffen()) && (await fokusId()) === 'feld-adresse', await fokusId());
+    await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
+
+    // Bedienung per Touch darf sich nicht verschlechtern: ein Tipp = ein Zeichen, Fokus bleibt im Feld, kein Fokusring
+    {
+      const tctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, colorScheme: 'dark', locale: 'de-DE' });
+      const tp = await tctx.newPage();
+      await tp.goto(UI + '/');
+      await tp.waitForSelector('#v-einrichten:not([hidden])');
+      await tp.touchscreen.tap(300, (await tp.locator('#feld-adresse').boundingBox()).y + 20);
+      await tp.waitForSelector('#tastatur:not([hidden])');
+      const z1 = tp.locator('#tastatur .taste[data-z="q"]').first();
+      const bb = await z1.boundingBox();
+      await tp.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      await tp.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      const t = await tp.evaluate(() => ({ wert: Tastatur.registrieren(document.getElementById('feld-adresse')).wert, aktiv: document.activeElement.id,
+        ring: [document.getElementById('feld-adresse'), document.activeElement].some((e) => e.matches(':focus-visible')), taste: document.querySelectorAll('#tastatur .taste:focus').length }));
+      ok('Touch: zwei Tipps = genau zwei Zeichen, kein Doppel', t.wert === 'qq', t);
+      ok('Touch: Fokus bleibt im Feld, keine Taste nimmt ihn, kein Fokusring', t.aktiv === 'feld-adresse' && t.taste === 0 && !t.ring, t);
+      await tp.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
+      await tctx.close();
+    }
+
+    // Kontraste und Groesse in hell und dunkel (WCAG AA: Text 4.5:1, Bedienelemente und Rahmen 3:1; Ziele mind. 44 px)
+    await page.focus('#feld-adresse');
+    await page.keyboard.press('Enter');
+    for (const schema of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: schema });
+      const m = await page.evaluate(() => {
+        const c = (e) => getComputedStyle(e);
+        const such = (sel) => document.querySelector(sel);
+        const tastatur = c(such('#tastatur')).backgroundColor, karte = c(such('#v-einrichten .karte')).backgroundColor;
+        const taste = (sel) => { const e = such(sel); return { t: c(e).color, b: c(e).backgroundColor, r: c(e).borderTopColor }; };
+        const feld = c(such('#feld-adresse'));
+        return { tastatur, karte, feldRand: feld.borderTopColor, feldBg: feld.backgroundColor, label: c(such('#lbl-adresse')).color,
+          zeichen: taste('#tastatur .taste[data-aktion="zeichen"]'), steuer: taste('#tastatur .taste.steuer'), fertig: taste('#tastatur .taste.fertig'),
+          leer: taste('#tastatur .taste.leertaste'), fehler: c(such('#einrichten-fehler')).color, leise: c(such('.leise')).color,
+          fokus: getComputedStyle(document.documentElement).getPropertyValue('--fokus').trim(), grund: c(document.body).backgroundColor };
+      });
+      const k = (a, b) => kontrast(a, b);
+      const n = schema === 'dark' ? 'dunkel' : 'hell';
+      ok(`Kontrast ${n}: Tastentext >= 4.5`, [m.zeichen, m.steuer, m.fertig, m.leer].every((x) => k(x.t, x.b) >= 4.5), m);
+      ok(`Kontrast ${n}: Tastenrand zur Tastatur >= 3`, [m.zeichen, m.steuer, m.fertig].every((x) => k(x.r, m.tastatur) >= 3), m);
+      ok(`Kontrast ${n}: Feldrand zu Karte und Feldflaeche >= 3`, k(m.feldRand, m.karte) >= 3 && k(m.feldRand, m.feldBg) >= 3, m);
+      ok(`Kontrast ${n}: Beschriftung und Hinweis >= 4.5`, k(m.label, m.karte) >= 4.5 && k(m.leise, m.grund) >= 4.5 && k(m.leise, m.karte) >= 4.5, m);
+      ok(`Kontrast ${n}: Fehlerfarbe >= 4.5`, k(m.fehler, m.karte) >= 4.5, m);
+      const fokusFarbe = await page.evaluate(() => { const d = document.createElement('i'); d.style.color = 'var(--fokus)'; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; });
+      ok(`Kontrast ${n}: Fokusfarbe >= 3 zu Tastatur, Tasten, Karte und Grund`, [m.tastatur, m.zeichen.b, m.steuer.b, m.karte, m.grund].every((b) => k(fokusFarbe, b) >= 3), { fokusFarbe, m });
+      const gr = await page.evaluate(() => {
+        const ziele = [...document.querySelectorAll('#tastatur .taste, .feld, #v-einrichten .knopf')].filter((e) => e.offsetParent);
+        return { n: ziele.length, min: Math.min(...ziele.map((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height); })) };
+      });
+      ok(`Zielgroesse ${n}: Tasten, Felder und Knoepfe mind. 44 px`, gr.n > 30 && gr.min >= 44, gr);
+      await page.focus('#feld-adresse');
+      await page.keyboard.press('ArrowDown');
+      await shot(`raum-a11y-tastatur-${n}.png`);
+    }
+    await page.keyboard.press('Escape');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
+    // Anmeldung (Einrichten) mit Fokusring am Feld, hell und dunkel
+    for (const schema of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: schema });
+      await page.focus('#feld-adresse');
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      ok('Fokusring am Feld ' + schema, await page.evaluate(() => { const c = getComputedStyle(document.getElementById('feld-adresse')); return document.activeElement.id === 'feld-adresse' && c.outlineStyle === 'solid' && parseFloat(c.outlineWidth) >= 3; }));
+      await shot(`raum-a11y-einrichten-${schema === 'dark' ? 'dunkel' : 'hell'}.png`);
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => document.activeElement.blur());
+
     // --- Adressfeld: Tastatur erscheint, Feld bleibt sichtbar ---
     await page.click('#feld-adresse');
     ok('Tastatur erscheint im Adressfeld', await until(tastaturOffen));
@@ -110,6 +263,8 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     // Grapheme im Browser zaehlen (Intl.Segmenter des System-node stuerzt auf dem Testrechner ab)
     const n = await page.evaluate((p) => [...new Intl.Segmenter('de', { granularity: 'grapheme' }).segment(p)].length, PW);
     ok('verborgen: nur Punkte im DOM', (await feldText('feld-passwort')) === '•'.repeat(n));
+    ok('Passwort: Ansage nennt nur die Anzahl, nie Zeichen', /^Zeichen \d+\u200b?$/.test(await ansage()), await ansage());
+    ok('Passwortfeld: Rolle textbox mit Rollenbeschreibung und Name', (await page.getByRole('textbox', { name: 'WLAN-Passwort' }).count()) === 1 && (await page.getAttribute('#feld-passwort', 'aria-roledescription')) === 'Passwortfeld');
     ok('Passwort nicht im DOM', !(await page.evaluate((p) => document.documentElement.outerHTML.includes(p) || document.body.textContent.includes(p), PW)));
     await steuer('auge');
     ok('Anzeigen zeigt Klartext', (await feldText('feld-passwort')) === PW);

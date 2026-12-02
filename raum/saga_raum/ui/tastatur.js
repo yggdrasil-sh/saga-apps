@@ -18,7 +18,30 @@
     return SEG ? Array.from(SEG.segment(s), (x) => x.segment) : Array.from(s);
   }
 
-  const ATTR = { role: "textbox", tabindex: "0", "aria-multiline": "false", autocomplete: "off", autocorrect: "off",
+  // Aussprache fuer Screenreader: Satzzeichen als Wort (Deutsch), sonst bleibt der Tastentext
+  const NAMEN = { " ": "Leerzeichen", ".": "Punkt", ",": "Komma", ":": "Doppelpunkt", ";": "Strichpunkt", "-": "Bindestrich",
+    "_": "Unterstrich", "@": "At-Zeichen", "/": "Schrägstrich", "\\": "Umgekehrter Schrägstrich", "!": "Ausrufezeichen",
+    "?": "Fragezeichen", "#": "Raute", "+": "Plus", "*": "Stern", "=": "Gleichheitszeichen", "(": "Klammer auf",
+    ")": "Klammer zu", "\"": "Anführungszeichen", "'": "Apostroph", "&": "Und-Zeichen", "%": "Prozent", "$": "Dollar",
+    "€": "Euro", "~": "Tilde", "^": "Zirkumflex", "<": "Kleiner-als", ">": "Größer-als", "|": "senkrechter Strich",
+    "[": "eckige Klammer auf", "]": "eckige Klammer zu", "{": "geschweifte Klammer auf", "}": "geschweifte Klammer zu",
+    "`": "Gravis", "§": "Paragraph", "°": "Grad" };
+
+  function sprechen(z) {
+    if (NAMEN[z]) return NAMEN[z];
+    if (z.length === 1 && z !== z.toLowerCase() && z === z.toUpperCase() && /\p{L}/u.test(z)) return "Großbuchstabe " + z;
+    return z;
+  }
+
+  // Ansage fuer Screenreader (unsichtbar, hoeflich): Wert und Cursor, beim Passwort nie der Klartext
+  function ansagen(text) {
+    const a = T.ansage;
+    if (!a || !text) return;
+    a.dataset.n = a.dataset.n === "1" ? "0" : "1";
+    a.textContent = text + (a.dataset.n === "1" ? "\u200b" : "");
+  }
+
+  const ATTR = { role: "textbox", tabindex: "0", "aria-multiline": "false", "aria-readonly": "false", autocomplete: "off", autocorrect: "off",
     autocapitalize: "off", spellcheck: "false", inputmode: "none", translate: "no", "data-form-type": "other",
     "data-lpignore": "true", "data-1p-ignore": "true" };
 
@@ -32,6 +55,32 @@
       this.sichtbar = false;
       this.aktiv = false;
       for (const [k, v] of Object.entries(ATTR)) el.setAttribute(k, v);
+      if (this.passwort) el.setAttribute("aria-roledescription", "Passwortfeld");
+      // Fehlertext des Dialogs: als Beschreibung verknuepfen, bei Text ist das Feld ungueltig
+      const fe = el.dataset.fehler && document.getElementById(el.dataset.fehler);
+      if (fe) {
+        el.setAttribute("aria-describedby", fe.id);
+        const pruefen = () => { if (fe.textContent.trim()) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid"); };
+        new MutationObserver(pruefen).observe(fe, { childList: true, characterData: true, subtree: true });
+        pruefen();
+      }
+      el.addEventListener("focus", () => {
+        // nur beim Wechsel mit der Tastatur (Tab): per Touch nicht, sonst verschiebt sich das Layout mitten im Tippen
+        if (T.feld && T.feld !== this && !T.el.hidden && el.matches(":focus-visible")) { this.pos = this.laenge(); T.oeffnen(this); }
+      });
+      el.addEventListener("keydown", (ev) => {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (!this.aktiv && (ev.key === "Enter" || ev.key === " " || ev.key === "ArrowDown")) {
+          this.pos = this.laenge();
+          T.oeffnen(this);
+        } else if (this.aktiv && ev.key === "ArrowDown" && !T.el.hidden) {
+          T.fokusTaste();
+        } else {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+      });
       el.addEventListener("click", (ev) => {
         const z = ev.target.closest && ev.target.closest(".z");
         if (z && el.contains(z)) {
@@ -62,20 +111,28 @@
       this.wert = neu;
       this.pos = Math.min(grapheme(vor + s).length, n);
       this.render();
+      ansagen(this.passwort && !this.sichtbar ? "Zeichen " + this.laenge() : sprechen(s));
       return true;
     }
 
     ruecktaste() {
       if (this.pos <= 0) return;
       const g = grapheme(this.wert);
-      g.splice(this.pos - 1, 1);
+      const weg = g.splice(this.pos - 1, 1)[0];
       this.wert = g.join("");
       this.pos = Math.min(grapheme(g.slice(0, this.pos - 1).join("")).length, this.laenge());
       this.render();
+      ansagen("Gelöscht" + (this.passwort && !this.sichtbar ? "" : " " + sprechen(weg)) + ", " + this.laenge() + " Zeichen");
     }
 
-    links() { this.pos = Math.max(0, this.pos - 1); this.render(); }
-    rechts() { this.pos = Math.min(this.laenge(), this.pos + 1); this.render(); }
+    links() { this.pos = Math.max(0, this.pos - 1); this.render(); this.cursorAnsagen(); }
+    rechts() { this.pos = Math.min(this.laenge(), this.pos + 1); this.render(); this.cursorAnsagen(); }
+
+    cursorAnsagen() {
+      const g = grapheme(this.wert);
+      const vorn = this.pos >= g.length ? "Ende" : (this.passwort && !this.sichtbar ? "Zeichen " + (this.pos + 1) : sprechen(g[this.pos]));
+      ansagen("Cursor " + (this.pos >= g.length ? "am Ende" : "vor " + vorn));
+    }
 
     leeren() {
       this.wert = "";
@@ -130,9 +187,22 @@
     feststell: false,
     feld: null,
     beimSchliessen: [],
+    ansage: null,
+    rove: "",                // Roving Tabindex: Schluessel (Aktion|Zeichen) der Taste mit tabindex=0
 
     async init(el) {
       this.el = el;
+      el.setAttribute("role", "toolbar");
+      el.setAttribute("aria-label", "Bildschirmtastatur");
+      // unsichtbare, hoefliche Ansage fuer Screenreader (Wert und Cursor, Passwort nie im Klartext)
+      const a = document.createElement("div");
+      a.id = "tastatur-ansage";
+      a.className = "nur-sr";
+      a.setAttribute("role", "status");
+      a.setAttribute("aria-live", "polite");
+      a.setAttribute("aria-atomic", "true");
+      document.body.appendChild(a);
+      this.ansage = a;
       let liste = ["de"];
       try {
         const r = await fetch("/tastatur/sprachen.json", { cache: "no-store" });
@@ -193,12 +263,16 @@
     schliessen() {
       if (!this.feld && this.el.hidden) return;
       const f = this.feld;
+      const hatteFokus = this.el.contains(document.activeElement);
       this.feldWeg();
       this.feld = null;
       this.el.hidden = true;
+      if (this.ansage) this.ansage.textContent = "";
       while (this.el.firstChild) this.el.removeChild(this.el.firstChild);
       document.body.classList.remove("tastatur-offen");
       document.documentElement.style.setProperty("--tastatur-h", "0px");
+      // Fokus nicht verlieren, wenn er in der Tastatur lag (Bedienung per Tastatur): zurueck ins Feld
+      if (hatteFokus && f) f.el.focus({ preventScroll: true });
       for (const fn of this.beimSchliessen) { try { fn(f); } catch (e) { /* weiter */ } }
     },
 
@@ -210,6 +284,22 @@
       return (this.gross() ? lay.ebenen.gross : lay.ebenen.klein) || [];
     },
 
+    schluessel(b) { return b.dataset.aktion + "|" + (b.dataset.z || ""); },
+
+    tasten() { return Array.from(this.el.querySelectorAll(".taste")); },
+
+    // genau eine Taste ist per Tab erreichbar (tabindex=0), alle anderen nur per Pfeiltasten
+    roveSetzen(b) {
+      for (const t of this.tasten()) t.tabIndex = t === b ? 0 : -1;
+      if (b) this.rove = this.schluessel(b);
+    },
+
+    fokusTaste() {
+      const t = this.tasten();
+      const b = t.find((x) => x.tabIndex === 0) || t[0];
+      if (b) b.focus();
+    },
+
     knopf(text, aktion, cls, label) {
       const b = document.createElement("button");
       b.type = "button";
@@ -218,11 +308,17 @@
       b.dataset.aktion = aktion;
       if (label) b.setAttribute("aria-label", label);
       b.tabIndex = -1;
+      if (aktion === "umschalt" || aktion === "feststell") b.setAttribute("aria-pressed", /\ban\b/.test(cls) ? "true" : "false");
+      if (aktion === "zeichen") b.setAttribute("aria-label", sprechen(text));
       return b;
     },
 
     bauen() {
       const el = this.el;
+      // Fokus (nur bei Bedienung per Tastatur/Schalter in der Tastatur) ueber den Neuaufbau retten
+      const ae = document.activeElement;
+      const hatFokus = !!(ae && ae !== el && el.contains(ae) && ae.classList.contains("taste"));
+      if (hatFokus) this.rove = this.schluessel(ae);
       while (el.firstChild) el.removeChild(el.firstChild);
       const reihen = this.reihen();
       const buchstaben = this.ebene !== "zeichen";
@@ -244,7 +340,7 @@
       u.className = "reihe unten";
       u.appendChild(this.knopf(buchstaben ? "?123" : "ABC", "ebene", "steuer breit", buchstaben ? "Ziffern und Zeichen" : "Buchstaben"));
       const lay = this.layouts[this.sprache];
-      u.appendChild(this.knopf("🌐 " + (lay ? lay.kurz : ""), "sprache", "steuer", "Sprache der Tastatur"));
+      u.appendChild(this.knopf("🌐 " + (lay ? lay.kurz : ""), "sprache", "steuer", "Sprache der Tastatur wechseln" + (lay ? ", aktuell " + (lay.name || lay.kurz) : "")));
       u.appendChild(this.knopf("←", "links", "steuer", "Cursor nach links"));
       u.appendChild(this.knopf("Leertaste", "leer", "leertaste", "Leertaste"));
       u.appendChild(this.knopf("→", "rechts", "steuer", "Cursor nach rechts"));
@@ -256,8 +352,13 @@
       }
       u.appendChild(this.knopf("Fertig", "fertig", "steuer fertig breit", "Fertig"));
       el.appendChild(u);
+      const alle = this.tasten();
+      const merk = alle.find((x) => this.schluessel(x) === this.rove) || alle[0];
+      this.roveSetzen(merk);
+      if (hatFokus && merk) merk.focus();
       if (!el.dataset.bereit) {
         el.dataset.bereit = "1";
+        el.addEventListener("focusin", (ev) => { const b = ev.target.closest && ev.target.closest(".taste"); if (b && b.tabIndex !== 0) this.roveSetzen(b); });
         el.addEventListener("pointerdown", (ev) => { if (ev.target.closest(".taste")) ev.preventDefault(); });
         el.addEventListener("click", (ev) => {
           const b = ev.target.closest(".taste");
@@ -293,10 +394,45 @@
       }
     },
 
+    // Bedienung der Tasten per Tastatur/Schalter: Pfeile bewegen den Fokus (Roving Tabindex), Enter/Leertaste druecken die
+    // Taste (Klick des Knopfes), Escape schliesst. true = erledigt, nicht ins Feld tippen.
+    taste_nav(ev) {
+      const b = ev.target.closest && ev.target.closest(".taste");
+      if (ev.key === "Escape") { this.schliessen(); ev.preventDefault(); return true; }
+      if (!b) return false;
+      if (ev.key === "Enter" || ev.key === " ") return true;      // natives Klick-Ereignis des Knopfes
+      const reihen = Array.from(this.el.querySelectorAll(".reihe"));
+      const r = reihen.indexOf(b.parentElement);
+      const reihe = Array.from(b.parentElement.querySelectorAll(".taste"));
+      const i = reihe.indexOf(b);
+      let ziel = null;
+      if (ev.key === "ArrowRight") ziel = reihe[Math.min(reihe.length - 1, i + 1)];
+      else if (ev.key === "ArrowLeft") ziel = reihe[Math.max(0, i - 1)];
+      else if (ev.key === "Home") ziel = reihe[0];
+      else if (ev.key === "End") ziel = reihe[reihe.length - 1];
+      else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+        const nach = reihen[r + (ev.key === "ArrowUp" ? -1 : 1)];
+        if (!nach) { if (ev.key === "ArrowUp" && this.feld) this.feld.el.focus({ preventScroll: true }); ev.preventDefault(); return true; }
+        const mitte = b.getBoundingClientRect().left + b.offsetWidth / 2;
+        let best = 1e9;
+        for (const t of nach.querySelectorAll(".taste")) {
+          const d = Math.abs(t.getBoundingClientRect().left + t.offsetWidth / 2 - mitte);
+          if (d < best) { best = d; ziel = t; }
+        }
+      } else return false;
+      if (ziel) ziel.focus();
+      ev.preventDefault();
+      return true;
+    },
+
     physisch(ev) {
       // angesteckte Tastatur (z. B. Type Cover): nur solange ein Feld offen ist; nichts wird gespeichert
       const f = this.feld;
       if (!f || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const ziel = ev.target;
+      if (ziel && this.el.contains(ziel) && this.taste_nav(ev)) return;
+      // Fokus auf einem Knopf ausserhalb der Tastatur (z. B. "Verbinden"): Enter und Leertaste gehoeren dem Knopf
+      if (ziel && ziel.closest && ziel.closest("button, a[href]") && !this.el.contains(ziel) && (ev.key === "Enter" || ev.key === " ")) return;
       if (ev.key === "Backspace") f.ruecktaste();
       else if (ev.key === "ArrowLeft") f.links();
       else if (ev.key === "ArrowRight") f.rechts();

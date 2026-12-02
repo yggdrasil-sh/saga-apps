@@ -3,6 +3,8 @@
   --grund: #101218; --flaeche: #1B1E27; --flaeche2: #232733; --linie: #2A2E3A; --text: #ECEEF3; --leise: #A3AABA;
   --akzent: #F4A6B8; --akzent-text: #101218; --gefahr: #FF8A80; --warn: #F6C177; --taste: #2A2E3A; --taste-steuer: #343947;
   --schatten: rgba(0, 0, 0, .45); --tastatur-h: 0px; --ok: #8BD5A0;
+  /* Rand von Feldern/Tasten (mind. 3:1 zum Grund) und Fokusring (mind. 3:1 zu Flaechen und Tasten) */
+  --rand: #8089A0; --fokus: #7CC4FF;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -10,6 +12,7 @@
     --grund: #F3F4F7; --flaeche: #FFFFFF; --flaeche2: #ECEEF3; --linie: #D9DCE4; --text: #15171C; --leise: #596070;
     --akzent: #B23A60; --akzent-text: #FFFFFF; --gefahr: #B3261E; --warn: #8A5A00; --taste: #FFFFFF; --taste-steuer: #DADDE5;
     --schatten: rgba(0, 0, 0, .18); --ok: #2E7D4F;
+    --rand: #6B7385; --fokus: #0A56C2;
     color-scheme: light;
   }
 }
@@ -62,10 +65,10 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 /* Einrichten */
 .assistent { max-width: 900px; margin: 2vh auto; }
 .feld-label { display: block; color: var(--leise); font-size: 2vh; margin: 2vh 0 .8vh; }
-.feld { min-height: 64px; padding: 1.4vh 2vh; border-radius: 1.4vh; border: 2px solid var(--linie); background: var(--grund);
+.feld { min-height: 64px; padding: 1.4vh 2vh; border-radius: 1.4vh; border: 2px solid var(--rand); background: var(--grund);
   font-size: 3vh; line-height: 1.4; white-space: pre; overflow: hidden; cursor: text; display: flex; align-items: center; flex-wrap: nowrap; }
 .feld.aktiv { border-color: var(--akzent); }
-.feld .platzhalter { color: var(--leise); opacity: .7; }
+.feld .platzhalter { color: var(--leise); }
 .feld .z { white-space: pre; }
 .feld.verborgen .z { letter-spacing: .3vh; }
 .caret { display: inline-block; width: 3px; height: 1.2em; background: var(--akzent); margin: 0 -1px; animation: blinken 1s steps(1) infinite; }
@@ -122,11 +125,16 @@ body.tastatur-offen .ueber { justify-content: flex-start; }
   color: var(--text); border-radius: 1.6vh; padding: 1.4vh 2.4vh; display: flex; align-items: center; gap: 2.4vh;
   box-shadow: 0 1vh 4vh var(--schatten); font-size: 2.4vh; z-index: 30; max-width: 90vw; }
 
+/* Fokusring fuer Bedienung per Tastatur/Schalter (nur :focus-visible, per Touch erscheint er nicht) */
+button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid var(--fokus); outline-offset: 3px; }
+.taste:focus-visible { outline-offset: 2px; position: relative; z-index: 1; }
+.nur-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (forced-colors: active) { button:focus-visible, .feld:focus-visible { outline-color: Highlight; } }
 /* Bildschirmtastatur: Tasten mind. 48 px, gut mit dem Finger am 10-Zoll-Display */
 .tastatur { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--flaeche); border-top: 1px solid var(--linie);
   padding: 1vh 1vw 1.4vh; display: flex; flex-direction: column; gap: .8vh; box-shadow: 0 -1vh 4vh var(--schatten); }
 .reihe { display: flex; gap: .6vw; justify-content: center; }
-.taste { flex: 1 1 0; min-width: 48px; max-width: 110px; min-height: 56px; height: 7vh; border-radius: 1.2vh; border: 1px solid var(--linie);
+.taste { flex: 1 1 0; min-width: 48px; max-width: 110px; min-height: 56px; height: 7vh; border-radius: 1.2vh; border: 1px solid var(--rand);
   background: var(--taste); color: var(--text); font: inherit; font-size: max(22px, 3vh); padding: 0; touch-action: manipulation; cursor: pointer; }
 .taste:active { background: var(--akzent); color: var(--akzent-text); }
 .taste.steuer { background: var(--taste-steuer); font-size: max(18px, 2.4vh); }

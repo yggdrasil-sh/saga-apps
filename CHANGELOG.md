@@ -8,6 +8,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Bildschirmtastatur und Felder barrierefrei (3005):** Felder mit Rolle, Namen, Fehlerbeschreibung und Ansage für Screenreader
+  (Passwort verborgen), Tastatur per Pfeiltasten, Enter und Leertaste bedienbar (Roving Tabindex), Fokusring nur bei Tastaturbedienung,
+  Kontraste nach WCAG AA, Ziele mindestens 44 px. Touch-Verhalten unverändert.
 - **Raumdisplay: Grundgerüst `saga-raum` (2965):** Neuer Dienst für das Saga-Raumdisplay (Ordner `raum/`, RPM `saga-raum`
   mit gehärteter systemd-Unit unter eigenem Benutzer). Koppelt das Display per QR-Code, Code und vier Vergleichssymbolen,
   die das Display selbst aus seinem Schlüssel berechnet (Spezifikation v1 des Servers); übernimmt nach einer verlorenen
