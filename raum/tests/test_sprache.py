@@ -978,3 +978,121 @@ def test_rechner_konfig_max_s_begrenzt(tmp_path):
     assert rmod.konfig_laden(str(tmp_path / "fehlt.toml"), log=meldungen.append)["max_s"] == 8.0
     # eine Aufnahme mit der Obergrenze passt als WAV in einen Rahmen
     assert len(rmod.wav(np.zeros(int(rmod.MAX_S_GRENZE * rahmen.PCM_RATE), dtype=np.int16))) <= rahmen.MAX[b"W"]
+
+
+def test_echter_rechner_meldet_vor_jeder_aeusserung_wach_oder_zuhoeren():
+    """Pruefung 3019: Die Sprachkette verwirft text/aufnahme in phase "ruhe". Mit dem echten Rechner (Attrappen-Modelle)
+    erreicht jede Aeusserung die Sprachkette: Wake Word, Antippen, Folgefrage (weiter_zuhoeren), Rueckfall ueber Saga,
+    Rueckfall lokal aus (stt_lokal) und Folgefrage ohne Stimme."""
+    from saga_raum.sprache import Sprachkette
+
+    class Client:
+        def __init__(self):
+            self.texte, self.wavs, self.antworten = [], [], []
+
+        async def sprache(self, token, text, sprache, gid):
+            self.texte.append(text)
+            return self.antworten.pop(0) if self.antworten else {"sagen": "Gut.", "sprache": "de"}
+
+        async def hoeren(self, token, wav, sprache):
+            self.wavs.append(len(wav))
+            return {"text": "über saga erkannt"}
+
+    class D:
+        phase, sperre, _tok = "betrieb", None, "sgr_" + "A" * 43
+
+        def __init__(self):
+            self.timer, self.c = [], Client()
+
+        def melden(self):
+            pass
+
+        def jetzt_abfragen(self):
+            pass
+
+        def _undo_merken(self, x):
+            return None
+
+        def _token(self):
+            return self._tok
+
+        def _client(self):
+            return self.c
+
+    async def t():
+        d = D()
+        kette_ = Sprachkette(d, log=lambda m: None)
+        with rechner() as (r, helfer, steuer, uhr):
+            kette_._w = object()                                       # nur fuer mikro(); senden geht direkt an den Rechner
+            kette_.senden = lambda x: (r.befehl(x), True)[1]
+            reader = asyncio.StreamReader()
+            lesen = asyncio.ensure_future(kette_._lesen(reader))
+            steuer.s.setblocking(False)
+
+            async def pumpen():
+                for _ in range(5):
+                    try:
+                        while True:
+                            b = steuer.s.recv(1 << 20)
+                            if not b:
+                                break
+                            reader.feed_data(b)
+                    except BlockingIOError:
+                        pass
+                    for _ in range(5):
+                        await asyncio.sleep(0)
+                    await asyncio.sleep(0.01)
+
+            async def sprechen():
+                await pumpen()
+                fertig_melden(r, helfer)                               # Piep bzw. Antwort zu Ende
+                await pumpen()
+                assert r.zustand == "aufnahme" and kette_.phase == "hoert"
+                uhr.t += 0.2
+                aeusserung(r, uhr)
+                await pumpen()
+
+            # 1. Wake Word; Antwort mit Folgefrage
+            d.c.antworten.append({"sagen": "Auf welche Liste?", "sprache": "de", "weiter_zuhoeren": True})
+            speisen(r, uhr, [block()] * 10 + [block(WACH)])
+            await sprechen()
+            assert d.c.texte == ["wie spät ist es"]
+            # 2. Folgefrage ohne Wake Word (nach der gesprochenen Antwort)
+            await sprechen()
+            assert d.c.texte == ["wie spät ist es"] * 2 and kette_.phase == "antwort"
+            fertig_melden(r, helfer)
+            await pumpen()
+            # 3. Antippen
+            await pumpen()
+            assert (await kette_.zuhoeren())[0] == 200
+            await sprechen()
+            assert len(d.c.texte) == 3
+            fertig_melden(r, helfer)
+            await pumpen()
+            # 4. Rueckfall ueber Saga (WAV an Saga, Text von Saga)
+            kette_.rueckfall = True
+            r.befehl({"cmd": "einstellen", "rueckfall": True})
+            speisen(r, uhr, [block()] * 10 + [block(WACH)])
+            await sprechen()
+            assert d.c.wavs and d.c.texte[-1] == "über saga erkannt"
+            fertig_melden(r, helfer)
+            await pumpen()
+            # 5. Rueckfall beim Rechner noch an, in saga-raum schon aus: lokal erkannt, kein Upload
+            kette_.rueckfall = False
+            n_wav = len(d.c.wavs)
+            speisen(r, uhr, [block()] * 10 + [block(WACH)])
+            await sprechen()
+            assert len(d.c.wavs) == n_wav and d.c.texte[-1] == "wie spät ist es" and len(d.c.texte) == 5
+            fertig_melden(r, helfer)
+            await pumpen()
+            # 6. Folgefrage ohne Stimme fuer die Sprache (Antwort nur als Text, deutsche Ansage)
+            r.befehl({"cmd": "einstellen", "rueckfall": False})
+            d.c.antworten.append({"sagen": "สวัสดี", "sprache": "th", "weiter_zuhoeren": True})
+            speisen(r, uhr, [block()] * 10 + [block(WACH)])
+            await sprechen()
+            await sprechen()
+            assert len(d.c.texte) == 7
+            lesen.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await lesen
+    run(t())
