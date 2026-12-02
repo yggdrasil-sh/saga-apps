@@ -10,6 +10,7 @@ Rechner (Piper) -> im Folgemodus (3045, je Display abschaltbar, Standard an) hoe
 ("ki": true in der Antwort; nicht nach Schnellweg und Fehlern) ca. 5 s ohne Wake Word weiter, erst wenn Piper fertig ist;
 die naechste Aeusserung geht mit derselben gespraech-ID (gilt beim Server 90 s). Hoechstens FOLGE_MAX Aeusserungen
 hintereinander ohne Wake Word. Aelterer Server ohne "ki": wie frueher nur bei weiter_zuhoeren (Frage mit "?").
+Wird nach dem Wake Word nichts verstanden, sagt das Display das (3047); im Folgemodus bleibt Stille still.
 Fehler von Saga werden ausgesprochen (Feld "sagen" der Antwort oder ein eigener kurzer Satz); die Oberflaeche bleibt bedienbar.
 
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
@@ -34,6 +35,7 @@ ANTWORT_UNDO_S = 20.0             # ... mit Rueckgaengig-Knopf laenger
 ANTWORT_TEXT_S = 30.0             # ... nur als Text (keine Stimme fuer die Sprache, 3022) - zum Lesen
 KARTEN_MAX = 6
 FOLGE_MAX = 5                     # so viele Aeusserungen hintereinander ohne Wake Word, dann wieder Wake Word (3045)
+NICHT_ZEIGEN_S = 5.0              # "nicht verstanden" nur anzeigen (keine Stimme)
 
 TEXTE = {
     "offline": "Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal.",
@@ -41,6 +43,14 @@ TEXTE = {
     "fehler": "Das hat gerade nicht geklappt. Bitte versuch es gleich noch einmal.",
     "stt": "Ich kann gerade keine Sprache erkennen.",
     "leer": "Das habe ich leider nicht verstanden.",
+}
+# 3047: nach dem Wake Word nichts erkannt - kurz in der Sprache des Displays (Stimme nur, wenn es eine fuer die Sprache gibt)
+NICHT_VERSTANDEN = {
+    "de": "Ich hab dich nicht verstanden.",
+    "en": "Sorry, I didn't catch that.",
+    "es": "No te he entendido.",
+    "ru": "Не удалось тебя понять.",
+    "th": "ฟังไม่เข้าใจ",
 }
 # Fehlt die Stimme fuer die Sprache der Antwort (Bugs-DB 3022): diese Ansage spricht die deutsche Stimme, die Antwort
 # steht nur als Text auf dem Display. Die deutsche Stimme liest nie Text einer anderen Sprache.
@@ -276,7 +286,12 @@ class Sprachkette:
             if self.phase == "hoert":
                 self._phase("denkt")
         elif ev == "leer":
+            # 3047: nach Wake Word (oder Antippen) nichts gehoert -> kurz sagen; nicht im Folgemodus (Stille ist dort normal)
+            # und nicht, wenn die Aufnahme schon beendet/abgebrochen ist (phase ist dann nicht mehr "hoert")
+            sagen = self.phase == "hoert" and not self._aufn_folge
             self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
+            if sagen:
+                self._starte(self._nicht_verstanden())
         elif ev == "text" and self.phase == "ruhe":
             pass                                           # "Schliessen" waehrend der Erkennung: Text verwerfen, nichts senden
         elif ev == "text":
@@ -286,8 +301,10 @@ class Sprachkette:
             if not text and self._aufn_folge:                  # Folgemodus: nichts erkannt (Rauschen) -> still zurueck (3045)
                 self.senden({"cmd": "abbrechen"})
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
+            elif not text and d.get("fehler") == "stt":
+                self._starte(self._lokal_sagen(TEXTE["stt"]))
             elif not text:
-                self._starte(self._lokal_sagen(TEXTE["stt"] if d.get("fehler") == "stt" else TEXTE["leer"]))
+                self._starte(self._nicht_verstanden())
             else:
                 self._starte(self._antworten(text))
         elif ev == "spricht":
@@ -316,6 +333,19 @@ class Sprachkette:
         self._phase("antwort", sagen=text, karten=[], bis=0.0, nur_text=False, sagen_sprache="de")
         self.senden({"cmd": "sagen", "text": text, "sprache": "de", "danach": danach})
 
+    async def _nicht_verstanden(self):
+        """3047: "Ich hab dich nicht verstanden" in der Sprache des Displays. Gesprochen nur mit einer Stimme fuer diese
+        Sprache (nie die deutsche Stimme mit fremdem Text, 3022); sonst nur angezeigt. Danach Ruhezustand."""
+        sp = self.sprache
+        text = NICHT_VERSTANDEN[sp]
+        if sp == "de" or self.stimme_da(sp):
+            self._phase("antwort", sagen=text, karten=[], bis=0.0, nur_text=False, sagen_sprache=sp, folge=False)
+            self.senden({"cmd": "sagen", "text": text, "sprache": sp, "danach": "ruhe"})
+        else:
+            self.senden({"cmd": "abbrechen"})              # Rechner wartet sonst auf eine Antwort (Zustand "warten")
+            self._phase("antwort", sagen=text, karten=[], bis=time.time() + NICHT_ZEIGEN_S, nur_text=True,
+                        sagen_sprache=sp, folge=False)
+
     async def _rueckfall(self, wav, info):
         """Spracherkennung ueber Saga (freigegeben); bei einem Fehler erkennt der Rechner selbst."""
         self._mess = {"t_satzende": info.get("t_satzende"), "stille_s": info.get("stille_s")}
@@ -343,7 +373,7 @@ class Sprachkette:
                 self.senden({"cmd": "abbrechen"})
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[])
             else:
-                await self._lokal_sagen(TEXTE["leer"])
+                await self._nicht_verstanden()
             return
         await self._antworten(text)
 

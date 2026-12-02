@@ -104,7 +104,8 @@ erkennt der Rechner lokal.
 Sprachausgabe `folge_start_s` (5 s) ohne Wake Word weiter zu; die Oberfläche zeigt dazu einen ablaufenden Ring (Ereignis `zuhoeren`
 mit `frist_s`, Ereignis `pegel` mit `stimme`). Ohne Sprache geht es still zurück zum Wake Word, nichts wird erkannt oder gesendet;
 mit Sprache läuft die normale Kette, höchstens 5 Äußerungen hintereinander. Je Display abschaltbar (`/zustand`-Feld `folgemodus`,
-Standard an, fehlt es: an; aus = nie ohne Wake Word).
+Standard an, fehlt es: an; aus = nie ohne Wake Word). **Nicht verstanden (3047):** Nach dem Wake Word ohne erkannte Sprache sagt das
+Display „Ich hab dich nicht verstanden“ in der Sprache des Displays (ohne Stimme dafür nur Anzeige), nicht im Folgemodus.
 
 **Selbsthören:** Während der eigenen Ausgabe und 0,3 s danach verwirft der Rechner das Mikrofon und setzt das Wake Word
 danach zurück. Echo-Unterdrückung (PipeWire echo-cancel) ist nicht eingerichtet; Reden während der Ausgabe

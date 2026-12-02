@@ -721,7 +721,7 @@ def test_kette_unsinn_vom_rechner_beendet_nichts():
             ra.w.write(rahmen.packen(b"J", b'{"ev": "pegel", "v": 1' + b"0" * 400 + b"}"))
             await warte_bis(lambda: any("verworfen" in z for z in logs), was="verworfen")
             ra.senden({"ev": "leer"})
-            await warte_bis(lambda: d.sprachkette.phase == "ruhe", was="weiter verbunden")
+            await warte_bis(lambda: d.sprachkette.phase == "antwort", was="weiter verbunden")   # 3047: "nicht verstanden"
             assert d.sprachkette._w is not None
     run(t())
 
@@ -730,8 +730,11 @@ def test_kette_leer_und_stt_fehler():
     async def t():
         async with kette() as (att, d, ra, logs):
             ra.senden({"ev": "wach"})
-            ra.senden({"ev": "leer"})
-            await warte_bis(lambda: d.sprachkette.phase == "ruhe")
+            ra.senden({"ev": "leer"})                                   # 3047: nach dem Wake Word -> "nicht verstanden"
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert ra.letzte("sagen")[-1] == {"cmd": "sagen", "text": "Ich hab dich nicht verstanden.", "sprache": "de",
+                                              "danach": "ruhe"}
+            ra.cmds.clear()
             ra.senden({"ev": "wach"})
             await warte_bis(lambda: d.sprachkette.phase == "hoert")
             ra.senden({"ev": "text", "text": "", "fehler": "stt"})
@@ -1112,7 +1115,7 @@ def test_echter_rechner_meldet_vor_jeder_aeusserung_wach_oder_zuhoeren():
     run(t())
 
 
-# --- Folgemodus (3045) ------------------------------------------------------------------
+# --- Folgemodus (3045) und "nicht verstanden" (3047) ------------------------------------------------------------------
 async def frage(att, d, ra, antwort, folge=False, text="frage"):
     """Eine Aeusserung (nach Wake Word oder im Folgemodus) mit der gegebenen Antwort des Servers; liefert das sagen-Kommando."""
     n = len(ra.letzte("sagen"))
@@ -1191,7 +1194,7 @@ def test_folge_ring_zustand_stille_und_stimme():
     run(t())
 
 
-def test_folge_leerer_text_still():
+def test_folge_leerer_text_still_aber_nach_wake_word_nicht_verstanden():
     async def t():
         async with kette() as (att, d, ra, logs):
             ra.senden({"ev": "zuhoeren", "folge": True, "frist_s": 5.0})
@@ -1200,6 +1203,50 @@ def test_folge_leerer_text_still():
             await warte_bis(lambda: ra.letzte("abbrechen"), was="abbrechen")
             await warte_bis(lambda: d.sprachkette.phase == "ruhe", was="ruhe")
             assert not ra.letzte("sagen") and not att.sprache_anfragen
+            await hoert(ra, d)
+            ra.senden({"ev": "text", "text": ""})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert ra.letzte("sagen")[-1]["text"] == "Ich hab dich nicht verstanden." and not att.sprache_anfragen
+    run(t())
+
+
+def test_nicht_verstanden_abbruch_antippen_und_sprachen():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            # bewusst abgebrochen (Schliessen) -> spaetes "leer" bleibt still
+            await hoert(ra, d)
+            await d.sprachkette.schliessen()
+            ra.senden({"ev": "leer"})
+            await asyncio.sleep(0.3)
+            assert not ra.letzte("sagen") and d.sprachkette.phase == "ruhe"
+            # Antippen (zuhoeren ohne folge) zaehlt wie das Wake Word
+            ra.senden({"ev": "zuhoeren", "folge": False})
+            await warte_bis(lambda: d.sprachkette.phase == "hoert", was="hoert")
+            ra.senden({"ev": "leer"})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            ra.cmds.clear()
+            # Englisch mit Stimme: gesprochen und angezeigt
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
+                       "stimmen": ["de", "en"], "zustand": "lauschen"})
+            att.zustand_extra = {"sprache": "en"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["sprache"] == "en", was="en")
+            await hoert(ra, d)
+            ra.senden({"ev": "leer"})
+            await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
+            assert ra.letzte("sagen")[-1] == {"cmd": "sagen", "text": "Sorry, I didn't catch that.", "sprache": "en", "danach": "ruhe"}
+            assert d.schnappschuss()["sprache"]["sagen_sprache"] == "en"
+            ra.cmds.clear()
+            # Thai ohne Stimme: nur anzeigen, nie die deutsche Stimme, kurz
+            att.zustand_extra = {"sprache": "th"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["sprache"] == "th", was="th")
+            await hoert(ra, d)
+            ra.senden({"ev": "leer"})
+            await warte_bis(lambda: d.sprachkette.phase == "antwort", was="antwort")
+            sp = d.schnappschuss()["sprache"]
+            assert sp["sagen"] == "ฟังไม่เข้าใจ" and sp["nur_text"] is True and sp["sagen_sprache"] == "th"
+            assert not ra.letzte("sagen") and 0 < sp["bis"] - time.time() <= 5.5
     run(t())
 
 

@@ -440,6 +440,15 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
         (await nSagen()) === sagen0);
     }
     await ctl('/zustand_extra', {});
+    // 3047: nach dem Wake Word nichts erkannt -> "Ich hab dich nicht verstanden" angezeigt und gesagt
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await until(async () => (await page.getAttribute('#punkt', 'data-mikro')) === 'hoert');
+    await ctl('/rechner_ev', { ev: 'leer' });
+    ok('Nicht verstanden angezeigt', await until(async () => (await page.textContent('#sprache-sagen')).includes('Ich hab dich nicht verstanden')));
+    ok('... und gesagt', (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'sagen' && c.text === 'Ich hab dich nicht verstanden.').length === 1 && (await nSagen()) === sagen0 + 1);
+    await shot('raum-nicht-verstanden.png');
+    await page.click('#sprache-zu');
+    await until(() => page.isHidden('#sprache'));
     // 3027: Theme aus /zustand; ohne Feld oder "hell" kein Attribut und kein Schmuck (Standard unveraendert)
     const thema = () => page.evaluate(() => document.documentElement.dataset.theme || '');
     ok('Ohne theme kein data-theme, Schmuck verborgen', (await thema()) === '' && await page.isHidden('.deko') && await page.isHidden('.uhr-runen'));

@@ -14,6 +14,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   verarbeitet und der Folgemodus gilt danach erneut (höchstens 5 Äußerungen hintereinander, dann wieder Wake Word). Je Display in
   Saga abschaltbar (Feld `folgemodus` in `/zustand`, Standard an; aus = nie ohne Wake Word). Erkennung über das Feld `ki` der
   Sprachantwort; ein älterer Server ohne `ki` verhält sich wie bisher (nur bei Fragen mit „?“).
+- **Raumdisplay: „Ich hab dich nicht verstanden“ (3047):** Wird nach dem Wake Word (oder Antippen) keine Sprache erkannt, sagt und
+  zeigt das Display das kurz in der Sprache des Displays (ohne Stimme für diese Sprache nur Anzeige) und geht zurück in den
+  Ruhezustand. Nicht im Folgemodus und nicht nach „Schließen“.
 - **Raumdisplay: Themes Saga, Sayuri, Pergament und Dunkel (3027):** Ruhezustand und Zuhören übernehmen das Theme, das in Saga
   unter Einstellungen › Verbindungen › Raumdisplays gewählt ist (Feld `theme` in `/zustand`). Ohne Angabe oder mit „Hell“ bleibt
   die Oberfläche exakt wie bisher; Einrichtung und Kopplung bleiben immer im Standard. Schriften (Fraunces, Noto Sans Runic,
