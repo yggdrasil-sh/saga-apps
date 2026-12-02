@@ -33,8 +33,8 @@ container_bau() {
   "$_ce" run --rm --security-opt label=disable \
     -v "$_root:/src:ro" -v "$(pwd)/dist:/out" \
     -e SAGA_VERSION_LABEL="$_label" -e RAUM_RELEASE="${RAUM_RELEASE:-}" -e RAUM_DIST=/out \
-    -e RAUM_UID="$(id -u)" -e RAUM_GID="$(id -g)" \
     "$_img" sh -euc "dnf -y -q install $_pakete >/dev/null
       sh /src/raum/$_skript
-      chown \"\$RAUM_UID:\$RAUM_GID\" /out/*.rpm"
+      # Besitzer wie dist/ selbst: stimmt fuer rootful und rootless (podman ohne root bildet die Host-UID auf 0 ab)
+      chown --reference=/out /out/*.rpm"
 }
