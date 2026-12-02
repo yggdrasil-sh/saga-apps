@@ -72,6 +72,7 @@ class Attrappe:
         self.listen = [{"id": 11, "titel": "Einkauf", "icon": "🛒", "bearbeiten": True, "mehr": False,
                         "eintraege": [{"id": 101, "text": "Milch"}, {"id": 102, "text": "Brot"}, {"id": 103, "text": "Äpfel"}]}]
         self.termine = []
+        self.zustand_extra = {}           # 3018: z. B. {"sprache": "th", "assistent": "Marin"} (leer = aelterer Server)
         self.undo = {}
         self.code_fest = None
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
@@ -253,7 +254,8 @@ class Attrappe:
         g["gemeldet"] = True
         heute = datetime.date.today().isoformat()
         return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
-                                  "termine_mehr": False, "kalender": [], "listen": self.listen, "ha_anzeigen": [], "aktionen": []})
+                                  "termine_mehr": False, "kalender": [], "listen": self.listen, "ha_anzeigen": [], "aktionen": [],
+                                  **self.zustand_extra})
 
     async def h_entkoppeln(self, request):
         h = request.headers.get("Authorization", "")

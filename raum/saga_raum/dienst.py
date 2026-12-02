@@ -13,7 +13,8 @@ Kopplung (Spezifikation v1, Server saga/raum_koppeln.py):
   ersten erfolgreichen hallo ist die Kopplung abgeschlossen. 401 raum_entkoppelt beim ersten hallo: Token loeschen und
   neu koppeln (kein weiteres status - das koennte ein gerade entferntes Geraet zurueckholen).
 
-Betrieb: hallo mit App-Version beim Start, /zustand alle zustand_s Sekunden und sofort nach jeder eigenen Aktion.
+Betrieb: hallo mit App-Version beim Start, /zustand alle zustand_s Sekunden und sofort nach jeder eigenen Aktion
+(bringt seit 3018 die wirksame Sprache des Displays -> Sprachkette.server_sprache, raum.toml nur als Rueckfall).
 Nur 401 raum_entkoppelt loescht das Token (-> neue Kopplung). raum_gesperrt/raum_konto_gesperrt/raum_nicht_erlaubt,
 raum_anmeldung_fehlt und unbekannte 401 behalten es: Anzeige "gesperrt" bzw. Hinweis, neue Pruefung mit wachsenden
 Abstaenden und Zufallsanteil (Deckel SPERRE_DECKEL_S). Netzfehler: Anzeige "offline", Uhr und Timer laufen weiter."""
@@ -33,7 +34,7 @@ from saga_raum.backoff import Backoff
 from saga_raum.konfig import KonfigFehler, adresse_pruefen
 from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaClient, SagaFehler,
                                 ZuViele)
-from saga_raum.sprache import Sprachkette
+from saga_raum.sprache import SPRACHEN, Sprachkette
 
 SIG_PREFIX = "saga-raum-koppeln|v1|"
 TOKEN_RX = re.compile(r"sgr_[A-Za-z0-9_-]{16,96}")
@@ -92,8 +93,11 @@ def zustand_bereinigen(z):
         if isinstance(a, dict) and isinstance(a.get("id"), (str, int)) and len(aktionen) < 12:
             aktionen.append({"id": str(a["id"])[:64], "name": _s(a.get("name") or a.get("titel"), 60)})
     zeit = z.get("zeit")
+    sp = z.get("sprache")
     return {"zeitzone": tz, "heute": _s(z.get("heute"), 10), "zeit": zeit if isinstance(zeit, (int, float)) else None,
-            "termine": termine, "termine_mehr": z.get("termine_mehr") is True, "listen": listen, "aktionen": aktionen}
+            "termine": termine, "termine_mehr": z.get("termine_mehr") is True, "listen": listen, "aktionen": aktionen,
+            # 3018: wirksame Sprache und Name des Assistenten (aeltere Server: fehlen -> "" bzw. raum.toml)
+            "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30]}
 
 
 class Dienst:
@@ -505,6 +509,7 @@ class Dienst:
             self.sperre = None
             self.offline_info = None
             self.zustand = zustand_bereinigen(z)
+            self.sprachkette.server_sprache(self.zustand["sprache"])
             self.melden()
             await self._warten(self.zustand_s)
 

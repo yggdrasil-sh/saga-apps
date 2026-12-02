@@ -23,7 +23,8 @@ speicher = "auto"
 # Sprachkette (Wake Word, Whisper, Piper). Braucht das Paket saga-raum-rechner, die Modelle und den Audio-Helfer in der
 # Sitzung des Kiosk-Benutzers (README, Abschnitt Sprachkette). Ohne sie bleibt das Mikrofon aus.
 # an = true
-# Erkennungs- und Antwortsprache: de, en, es, ru, th. Ohne Stimme fuer diese Sprache antwortet das Display auf Deutsch.
+# Erkennungs- und Antwortsprache: de, en, es, ru, th. Gilt nur, solange Saga keine liefert (aelterer Server) - sonst die
+# Sprache aus Saga (Einstellungen > Verbindungen > Raumdisplays).
 # sprache = "de"
 # Modelle (Pruefsummen: /usr/share/saga-raum/modelle.sha256, eigene Ergaenzungen in /etc/saga-raum/modelle.sha256)
 # modelle = "/var/lib/saga-raum-modelle"

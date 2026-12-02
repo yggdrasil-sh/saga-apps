@@ -60,6 +60,7 @@ class Sprachkette:
         self.d = dienst
         self.pfad = pfad
         self.sprache = sprache if sprache in SPRACHEN else "de"
+        self.sprache_konfig = self.sprache   # [sprache] sprache aus raum.toml: Rueckfall, solange Saga keine liefert
         self.an = an
         self.log = log
         self.rechner = None              # letzter Status des Rechners
@@ -145,6 +146,18 @@ class Sprachkette:
     def antwort_sprache(self):
         stimmen = (self.rechner or {}).get("stimmen") or []
         return self.sprache if self.sprache in stimmen else "de"
+
+    def server_sprache(self, v):
+        """Wirksame Sprache aus /zustand (Bugs-DB 3018). Fehlt sie (aelterer Server) oder ist sie unbekannt, gilt die
+        raum.toml; ohne Antwort (offline, gesperrt) bleibt die zuletzt gemeldete. Wechsel -> Rechner (einstellen),
+        laufendes Gespraech beenden (Verlauf in der alten Sprache)."""
+        neu = v if v in SPRACHEN else self.sprache_konfig
+        if neu == self.sprache:
+            return
+        self.log(f"saga-raum: Sprache {self.sprache} -> {neu}" + ("" if v in SPRACHEN else " (raum.toml)"))
+        self.sprache = neu
+        self.gespraech = None
+        self.lage()
 
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""

@@ -126,6 +126,11 @@ vor dem Laden geprüft, eine Datei ohne passende Summe wird nicht geladen):
 Eigene Ergänzungen (z. B. eine Thai-Stimme in `[sprache] stimme_th`) brauchen einen Eintrag in
 `/etc/saga-raum/modelle.sha256`. Ohne Stimme für die eingestellte Sprache antwortet das Display auf Deutsch.
 
+**Sprache:** Erkennungs- und Antwortsprache stellt der Besitzer in Saga je Display ein (Einstellungen › Verbindungen ›
+Raumdisplays; „automatisch“ = Sprache seines Kontos). `saga-raum` übernimmt sie mit jedem `/zustand` (höchstens 30 s
+Verzug) und meldet sie dem Rechner. `[sprache] sprache` in `raum.toml` gilt nur, solange Saga keine Sprache liefert
+(älterer Server); ist Saga nicht erreichbar, bleibt die zuletzt gemeldete.
+
 Einstellungen in `[sprache]` von `/etc/saga-raum/raum.toml` (Vorlage `data/raum.toml.example`). Status-Pille: grüner
 Punkt = Mikrofon bereit, pulsierend = hört zu, leerer Ring = Mikrofon aus (Grund im Tooltip: kein Rechner, kein
 Helfer, Modelle laden, nicht aktiv).

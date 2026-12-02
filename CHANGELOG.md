@@ -11,6 +11,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 - **Raumdisplay: Bildschirmtastatur und Felder barrierefrei (3005):** Felder mit Rolle, Namen, Fehlerbeschreibung und Ansage für Screenreader
   (Passwort verborgen), Tastatur per Pfeiltasten, Enter und Leertaste bedienbar (Roving Tabindex), Fokusring nur bei Tastaturbedienung,
   Kontraste nach WCAG AA, Ziele mindestens 44 px. Touch-Verhalten unverändert.
+- **Raumdisplay: Sprache aus Saga (3018):** `saga-raum` übernimmt die in Saga je Display eingestellte Sprache aus
+  `/zustand` (neues Feld `sprache`, dazu `assistent`), meldet sie dem Sprach-Rechner und schickt sie bei
+  `POST /sprache` mit. `[sprache] sprache` in `raum.toml` ist nur noch Rückfall für ältere Server; offline bleibt die
+  zuletzt gemeldete Sprache. Ein Sprachwechsel beendet das laufende Gespräch.
 - **Raumdisplay: Grundgerüst `saga-raum` (2965):** Neuer Dienst für das Saga-Raumdisplay (Ordner `raum/`, RPM `saga-raum`
   mit gehärteter systemd-Unit unter eigenem Benutzer). Koppelt das Display per QR-Code, Code und vier Vergleichssymbolen,
   die das Display selbst aus seinem Schlüssel berechnet (Spezifikation v1 des Servers); übernimmt nach einer verlorenen

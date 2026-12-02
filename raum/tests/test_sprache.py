@@ -694,6 +694,49 @@ def test_kette_sperre_schaltet_mikro_ab():
     run(t())
 
 
+def test_kette_sprache_vom_server():
+    """3018: Sprache aus /zustand gilt (Rechner per einstellen, POST /sprache), raum.toml nur als Rueckfall."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            kette_ = d.sprachkette
+            assert kette_.sprache == "de" and ra.letzte("einstellen")[-1]["sprache"] == "de"     # aelterer Server: raum.toml
+            assert d.zustand["sprache"] == "" and d.zustand["assistent"] == ""
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
+                       "stimmen": ["de", "th"], "zustand": "lauschen"})
+            kette_.gespraech, kette_.gespraech_bis = "gs_alt", time.monotonic() + 60
+            att.zustand_extra = {"sprache": "th", "assistent": "  Marin  "}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["sprache"] == "th", was="einstellen th")
+            assert d.zustand["sprache"] == "th" and d.zustand["assistent"] == "Marin" and kette_.gespraech is None
+            n = len(ra.letzte("einstellen"))
+            d.jetzt_abfragen()
+            await asyncio.sleep(0.4)
+            assert len(ra.letzte("einstellen")) == n                                             # gleich -> nichts senden
+            ra.senden({"ev": "text", "text": "wie spät ist es"})
+            await warte_bis(lambda: att.sprache_anfragen, was="sprache")
+            assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th"}
+            # offline: die zuletzt gemeldete Sprache bleibt
+            att.erzwingen("/zustand", 503, {"error": "weg"}, dauer=True)
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.offline_info, was="offline")
+            assert kette_.sprache == "th"
+            att.aufheben()
+            # unbekannte Sprache bzw. Feld fehlt (Server zurueckgerollt) -> raum.toml
+            att.zustand_extra = {"sprache": "fr"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["sprache"] == "de", timeout=15, was="zurueck auf raum.toml")
+            assert any("Sprache th -> de (raum.toml)" in z for z in logs)
+    run(t())
+
+
+def test_zustand_bereinigen_sprache_und_name():
+    from saga_raum.dienst import zustand_bereinigen
+    z = zustand_bereinigen({"sprache": "ru", "assistent": "A" * 80})
+    assert z["sprache"] == "ru" and z["assistent"] == "A" * 30
+    z = zustand_bereinigen({"sprache": ["de"], "assistent": 5})
+    assert z["sprache"] == "" and z["assistent"] == ""
+
+
 def test_konfig_sprache(tmp_path):
     p = tmp_path / "raum.toml"
     p.write_text('[sprache]\nan = false\nsprache = "th"\nsteuer = "/run/x.sock"\nstille_s = 1.2\n')
