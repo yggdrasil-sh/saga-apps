@@ -388,7 +388,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Symbole geladen', await until(() => page.evaluate(() => [...document.querySelectorAll('#symbole img')].every((i) => i.naturalWidth > 0))));
     await shot('raum-koppeln.png');
 
-    await ctl('/einloesen', {});
+    await ctl('/einloesen', { name: '' });          // 3077: wie Saga ab 3056 ohne eigenen Namen (Name = Raum)
     await warteAnsicht('gekoppelt');
     ok('Gekoppelt mit Name', (await page.textContent('#v-gekoppelt h1')).includes('Beispiel Person'));
     ok('Knopf "Das bin ich nicht"', await page.isVisible('#gekoppelt-trennen'));
@@ -763,6 +763,8 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     const vor = await ctl('/status');
     await page.click('#menue-knopf');
     ok('Menue zeigt Konto', (await page.textContent('#m-konto')).includes('Beispiel Person'));
+    ok('3077 Menue: ohne Namen Person · Raum', (await page.textContent('#m-konto')).trim() === 'Beispiel Person · Küche', await page.textContent('#m-konto'));
+    ok('3077 Kopf: ohne Namen nur der Raum', (await page.textContent('#ort')).trim() === 'Küche', await page.textContent('#ort'));
     await page.click('#m-trennen');
     await page.click('#m-trennen-ja');
     await warteAnsicht('koppeln', 15000);

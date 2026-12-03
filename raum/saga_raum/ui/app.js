@@ -528,7 +528,8 @@
     punkt.title = mt;
     zeigen("mikro-knopf", mikro === "bereit" && (a === "ruhe" || a === "offline"));
     $("pille").classList.toggle("warnung", a === "offline" || a === "gesperrt");
-    setText("m-konto", k ? (k.besitzer_name || "–") + (k.name ? " · " + k.name : "") : "Nicht gekoppelt");
+    const mOrt = k && (k.name || k.raum);           // 3077: ohne eigenen Namen (Saga ab 3056 schickt "") der Raum
+    setText("m-konto", k ? (k.besitzer_name || "–") + (mOrt ? " · " + mOrt : "") : "Nicht gekoppelt");
     setText("m-adresse", S.einrichtung.adresse || "–");
     setText("m-version", S.version || "–");
     zeigen("m-trennen", !!k && ["ruhe", "gekoppelt", "gesperrt", "offline"].includes(a));

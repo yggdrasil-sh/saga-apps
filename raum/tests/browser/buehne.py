@@ -83,7 +83,8 @@ async def main():
                                   "listen": att.listen})
 
     async def einloesen(request):
-        att.einloesen()
+        b = await request.json() if request.can_read_body else {}
+        att.einloesen(**{f: b[f] for f in ("besitzer", "name", "raum") if isinstance(b.get(f), str)})   # 3077: z. B. name ""
         return web.json_response({"ok": True})
 
     async def erzwingen(request):

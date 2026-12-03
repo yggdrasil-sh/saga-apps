@@ -445,6 +445,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Kiosk-Menü › Konto zeigt wieder den Raum (3077):** Ohne eigenen Namen schickt Saga (ab 3056) den Namen
+  leer; im Menü stand dann nur „Person“. Jetzt „Person · Küche“ (Name, sonst Raum). Browser-Test koppelt wie Saga ab 3056
+  ohne Namen und prüft Menü und Kopfzeile.
 
 - **Android: strenge Sperre „zweiter Faktor verlangt“** (2786, APP-API „Verlangter zweiter Faktor“): `403` mit `code: mfa_setup_required`
   (auch auf `/app/resume`) und WebSocket-Schließcode 4430 melden nicht mehr ab und löschen nichts (Geräte-Schlüssel, Zwischenspeicher,
