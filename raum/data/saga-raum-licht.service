@@ -9,7 +9,8 @@ Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
 [Service]
 Type=simple
 ExecStart=/usr/libexec/saga-raum/saga-raum-licht
-Restart=always
+# on-failure: ohne Hintergrundbeleuchtung endet der Dienst mit 0 und soll nicht alle 5 s neu starten
+Restart=on-failure
 RestartSec=5
 UMask=0077
 # Nur 127.0.0.1 (saga-raum) und der System-Bus (logind); keine Geheimnisse, schreibt keine Dateien

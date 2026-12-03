@@ -9,6 +9,7 @@ braucht es weder eine udev-Regel noch Schreibrechte auf /sys. Ist brightness fue
 Kennt kein Token. "ziel": null (Automatik aus): einmal zur Helligkeit zurueck, die beim Start eingestellt war, danach
 nichts mehr. Beim Beenden ebenso. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet der Dienst mit 0."""
 import argparse
+import http.client
 import json
 import math
 import os
@@ -98,7 +99,10 @@ class Logind:
         self.sitzung = None
 
     def _rufen(self, *args):
-        r = self.lauf([self.busctl, *args], capture_output=True, text=True, timeout=10)
+        try:
+            r = self.lauf([self.busctl, *args], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:                 # sonst endete der Blende-Thread still
+            raise OSError("busctl: Zeitueberschreitung") from None
         if r.returncode != 0:
             raise OSError((r.stderr or "").strip()[:200] or f"busctl Exit {r.returncode}")
         return r.stdout
@@ -271,7 +275,7 @@ def main(argv=None):
     while True:
         try:
             d = holen(port, stand)
-        except (OSError, ValueError, urllib.error.URLError) as ex:
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as ex:   # saga-raum neu gestartet
             if fehler != type(ex).__name__:
                 fehler = type(ex).__name__
                 log(f"saga-raum nicht erreichbar ({fehler}) - neuer Versuch alle {FEHLER_PAUSE_S:.0f} s")

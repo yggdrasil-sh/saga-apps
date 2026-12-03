@@ -565,6 +565,7 @@ def test_unit_und_paket():
     hier = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     unit = open(os.path.join(hier, "data", "saga-raum-licht.service")).read()
     assert "ExecStart=/usr/libexec/saga-raum/saga-raum-licht" in unit and "WantedBy=default.target" in unit
+    assert "Restart=on-failure" in unit and "Restart=always" not in unit                # ohne Backlight Ende mit 0, kein Neustart
     spec = open(os.path.join(hier, "saga-raum.spec")).read()
     assert "saga-raum-licht.service" in spec and "data/saga-raum-licht " in spec
     abschnitt, kopf = {}, ""                                                   # %install/%files getrennt pruefen
