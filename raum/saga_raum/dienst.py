@@ -32,8 +32,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from saga_raum import geheim, helligkeit, qr, siegel
 from saga_raum.backoff import Backoff
 from saga_raum.konfig import KonfigFehler, adresse_pruefen
-from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaClient, SagaFehler,
-                                ZuViele)
+from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, HaFehler, NichtAngemeldet, Offline, SagaClient,
+                                SagaFehler, ZuViele)
 from saga_raum.sprache import SPRACHEN, Sprachkette
 
 SIG_PREFIX = "saga-raum-koppeln|v1|"
@@ -53,6 +53,9 @@ TEXT_UNLESBAR = "Das Token ist gerade nicht lesbar. Bitte gleich noch einmal ver
 TEXT_START_UNLESBAR = ("Das gespeicherte Token ist nicht lesbar. Das Display koppelt sich nicht neu und versucht es weiter. "
                        "Dauert es an: Display in Saga entfernen, die Token-Datei löschen und neu koppeln (README, "
                        "„Token vorhanden, aber nicht lesbar“).")
+
+TEXT_HA_UNBEKANNT = "Diese Aktion ist hier nicht mehr freigegeben."
+TEXT_HA_FEHLER = "Home Assistant hat die Aktion nicht ausgeführt."
 
 TEXTE_SPERRE = {
     "raum_gesperrt": "Entsperren in Saga unter Einstellungen › Verbindungen › Raumdisplays.",
@@ -121,6 +124,28 @@ def _erledigt(roh):
     return out
 
 
+HA_MAX = 12                     # 3082: hoechstens so viele Kacheln je Liste (Server: 20 Aktionen, 12 Anzeigen)
+HA_NAME_MAX = 60
+HA_ID_RX = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _ha_liste(roh):
+    """3082: Eintraege aus "aktionen" bzw. "ha_anzeigen" mit gueltiger, eindeutiger id und Namen, hoechstens HA_MAX.
+    Die id ist die Kennung der Freigabe in Saga (nie eine Entitaet), Zahlen werden zu Text."""
+    out, ids = [], set()
+    for a in roh if isinstance(roh, list) else []:
+        if len(out) >= HA_MAX:
+            break
+        if not isinstance(a, dict) or isinstance(a.get("id"), bool) or not isinstance(a.get("id"), (str, int)):
+            continue
+        i = str(a["id"])
+        if not HA_ID_RX.fullmatch(i) or i in ids or not _s(a.get("name") or a.get("titel"), HA_NAME_MAX):
+            continue
+        ids.add(i)
+        out.append(dict(a, id=i))
+    return out
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -148,13 +173,18 @@ def zustand_bereinigen(z):
                                    if isinstance(r, str)][:GRUPPEN_MAX + ERLEDIGT_MAX]
         listen.append(x)
     aktionen = []
-    for a in z.get("aktionen") if isinstance(z.get("aktionen"), list) else []:
-        if isinstance(a, dict) and isinstance(a.get("id"), (str, int)) and len(aktionen) < 12:
-            aktionen.append({"id": str(a["id"])[:64], "name": _s(a.get("name") or a.get("titel"), 60)})
+    for a in _ha_liste(z.get("aktionen")):
+        aktionen.append({"id": a["id"], "name": _s(a.get("name") or a.get("titel"), HA_NAME_MAX),
+                         "wirkung": _s(a.get("wirkung"), 40)})
+    # 3082: Anzeigen aus Home Assistant (nur mit ?kann=ha; aeltere Server: fehlt oder leer). zustand ist der Rohwert aus HA
+    anzeigen = [{"id": a["id"], "name": _s(a.get("name"), HA_NAME_MAX), "zustand": _s(a.get("zustand"), 60),
+                 "einheit": _s(a.get("einheit"), 20), "erreichbar": a.get("erreichbar") is True}
+                for a in _ha_liste(z.get("ha_anzeigen"))]
     zeit = z.get("zeit")
     sp = z.get("sprache")
     return {"zeitzone": tz, "heute": _s(z.get("heute"), 10), "zeit": zeit if isinstance(zeit, (int, float)) else None,
             "termine": termine, "termine_mehr": z.get("termine_mehr") is True, "listen": listen, "aktionen": aktionen,
+            "ha_anzeigen": anzeigen,
             # 3018: wirksame Sprache und Name des Assistenten (aeltere Server: fehlen -> "" bzw. raum.toml)
             "sprache": sp if sp in SPRACHEN else "", "assistent": " ".join(_s(z.get("assistent"), 60).split())[:30],
             # 3027: Theme des Displays (aeltere Server: fehlt -> "" = Hell wie bisher)
@@ -221,6 +251,7 @@ class Dienst:
         self._adresse_da = asyncio.Event()
         self._task = None
         self._aktion_lock = asyncio.Lock()
+        self._ha_laeuft = set()       # 3082: ids der HA-Aktionen, deren Anfrage gerade laeuft
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
@@ -775,6 +806,8 @@ class Dienst:
             return 403, {"fehler": "Das Display ist gesperrt."}
         except ZuViele:
             return 429, {"fehler": "Zu viele Anfragen – bitte kurz warten."}
+        except HaFehler as ex:                                   # 3082: ehrlicher Satz von Saga statt "nicht erreichbar"
+            return 502, {"fehler": _s(ex.text, 200) or _s(ex.daten.get("sagen"), 200) or TEXT_HA_FEHLER}
         except Offline:
             return 503, {"fehler": "Saga ist nicht erreichbar."}
         except Abgelehnt as ex:
@@ -850,8 +883,24 @@ class Dienst:
         return 200, {"ok": True}
 
     async def aktion(self, aid):
-        # Andockstelle Home Assistant (Ticket 5/7): Szenen kommen ueber /zustand "aktionen"; ausloesen gibt es noch nicht
-        return 501, {"fehler": "Szenen sind noch nicht verfügbar."}
+        """3082: Knopf einer Home-Assistant-Aktion. Nur eine id aus den zuletzt von Saga gelieferten "aktionen" geht an
+        POST /ha/aktion (Saga prueft die Freigabe erneut); dieselbe Aktion laeuft nie zweimal gleichzeitig."""
+        bekannt = {a["id"] for a in (self.zustand or {}).get("aktionen") or []}
+        if not isinstance(aid, str) or aid not in bekannt:
+            return 404, {"fehler": TEXT_HA_UNBEKANNT}
+        if aid in self._ha_laeuft:
+            return 409, {"fehler": "Läuft schon."}
+        self._ha_laeuft.add(aid)
+        try:
+            st, d = await self._mit_token(lambda api, t: api.ha_aktion(t, aid))
+        finally:
+            self._ha_laeuft.discard(aid)
+        if st == 400 and d.get("code") == "raum_nicht_gefunden":       # inzwischen nicht mehr freigegeben
+            return 404, {"fehler": TEXT_HA_UNBEKANNT}
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()                                           # Anzeigen und Knoepfe gleich neu holen
+        return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200)}
 
     async def wlan(self, ssid, passwort):
         """Andockstelle WLAN (Ticket 13): wlan.befehl bekommt die SSID als Argument und das Passwort (UTF-8, ohne

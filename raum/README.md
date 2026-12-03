@@ -14,8 +14,15 @@ einem eigenen Benutzer. Er
   WebSocket, Aktionen per POST. Der Browser hält **kein** Token.
 
 Ansichten: Einrichten (Saga-Adresse, optional WLAN), Koppeln (QR, Code, Symbole), „Gekoppelt mit *Name*“ mit
-„Das bin ich nicht – trennen“, Ruhezustand (Uhr, Termine, offene Listeneinträge mit Abhaken und Rückgängig, Platz für
-Szenen), Gesperrt und Offline (Uhr und Timer laufen weiter).
+„Das bin ich nicht – trennen“, Ruhezustand (Uhr, Termine, offene Listeneinträge mit Abhaken und Rückgängig, Kacheln für
+Home Assistant), Gesperrt und Offline (Uhr und Timer laufen weiter).
+
+Home Assistant (3082): Das Display fragt `/zustand?kann=ha` ab. Saga (ab 2962) liefert dann die für dieses Display
+freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere Server ignorieren den Parameter, dann bleibt
+alles wie bisher. Anzeigen stehen als Kachel mit Name und Wert (mit dem Zustand-Takt aktualisiert), Aktionen als großer
+Knopf. Ein Tipp geht an den lokalen Dienst (`POST /api/aktion`, Ursprungsprüfung wie alle schreibenden Aufrufe); der
+schickt nur eine id aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion`. Während der Anfrage ist der Knopf
+gesperrt, danach steht kurz ein Haken oder der Fehlersatz von Saga. Höchstens 12 Kacheln je Art, ohne Einträge keine Karte.
 
 Alle Eingabefelder nutzen eine eigene Bildschirmtastatur (`saga_raum/ui/tastatur.js`, Layouts als JSON in
 `saga_raum/ui/tastatur/`, Stufe 1: Deutsch QWERTZ). Es gibt keine `<input>`-Felder: kein System-Keyboard, keine
@@ -330,4 +337,5 @@ sh tests/browser/lauf.sh                           # Playwright (Tastatur, Ansic
 ```
 
 Die Tests brauchen `aiohttp`, `cryptography` und `qrcode` (bzw. `segno`), die Browser-Tests zusätzlich Node mit
-`playwright-core` und Chromium. Sie benutzen nur 127.0.0.1 und die Ports 9021–9028.
+`playwright-core` und Chromium. Sie benutzen nur 127.0.0.1 und die Ports 9021–9028 (`RAUM_TEST_PORT` verschiebt die drei
+Ports der pytest-Reihen, `RAUM_ATT_PORT`/`RAUM_UI_PORT`/`RAUM_CTL_PORT` die der Browser-Tests).

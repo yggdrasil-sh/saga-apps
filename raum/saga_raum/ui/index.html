@@ -101,11 +101,14 @@
       </div>
       <div class="rechts">
         <div class="karte js-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div></div>
+        <!-- 3082: Home Assistant - Anzeigen (Wert) und freigegebene Aktionen (Knopf); ohne Eintraege ganz verborgen -->
+        <section class="karte ha-karte" id="ha-karte" hidden aria-labelledby="ha-titel">
+          <h2 class="titel" id="ha-titel">Zuhause</h2>
+          <dl class="ha-werte" id="ha-werte" hidden></dl>
+          <div class="ha-knoepfe" id="ha-knoepfe" hidden></div>
+          <p class="nur-sr" id="ha-ansage" role="status"></p>
+        </section>
         <div id="listen" class="listen"></div>
-        <div class="karte szenen" id="szenen-karte" hidden>
-          <div class="titel">Szenen</div>
-          <div class="szenen-knoepfe" id="szenen"></div>
-        </div>
       </div>
     </div>
   </section>

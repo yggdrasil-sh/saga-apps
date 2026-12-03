@@ -10,6 +10,7 @@ Fehler (Entscheidung zu Bugs-DB 2957 / Ticket 2965):
   Gesperrt        403 raum_gesperrt / raum_konto_gesperrt / raum_nicht_erlaubt - Token bleibt
   ZuViele         429 (Retry-After)
   Offline         Netz, TLS, Zeitueberschreitung, 5xx, Weiterleitung, unlesbare Antwort
+  HaFehler        502 raum_ha_fehler (Knopf einer HA-Aktion, 3082) - Unterart von Offline, "error" ist der ehrliche Satz
   Abgelehnt       sonstige 4xx (z. B. raum_koppeln_abgelehnt bei status, raum_entzogen beim Abhaken)"""
 import asyncio
 import json
@@ -23,6 +24,10 @@ SPRACHE_TIMEOUT_S = 50          # Server: hoechstens 45 s je Anfrage
 HOEREN_TIMEOUT_S = 40
 BASIS = "/api/raum/v1/"
 KANN = ("nachlesen",)           # 3053: was diese Oberflaeche zeigen kann (aeltere Server ignorieren das Feld)
+# 3082: /zustand?kann=ha - Saga (ab 2962) liefert dann "aktionen" und "ha_anzeigen"; aeltere Server ignorieren unbekannte
+# Query-Parameter (FastAPI) und liefern die Listen leer wie bisher
+KANN_ZUSTAND = ("ha",)
+CODE_HA_FEHLER = "raum_ha_fehler"
 CODE_ENTKOPPELT = "raum_entkoppelt"
 CODE_ANMELDUNG_FEHLT = "raum_anmeldung_fehlt"
 CODES_GESPERRT = ("raum_gesperrt", "raum_konto_gesperrt", "raum_nicht_erlaubt")
@@ -61,6 +66,10 @@ class Abgelehnt(SagaFehler):
     pass
 
 
+class HaFehler(Offline):
+    """502 raum_ha_fehler: Home Assistant hat die Aktion nicht ausgefuehrt. Fuer alle anderen Wege bleibt es Offline."""
+
+
 def einordnen(status, d, retry_after=None):
     """HTTP-Status + JSON -> Ausnahme (oder None bei 2xx)."""
     if 200 <= status < 300:
@@ -81,6 +90,8 @@ def einordnen(status, d, retry_after=None):
         except (TypeError, ValueError):
             r = 60
         return ZuViele(status, code, d, text, retry_s=max(1, min(r, 3600)))
+    if status == 502 and code == CODE_HA_FEHLER:
+        return HaFehler(status, code, d, text)
     if status >= 500 or 300 <= status < 400:
         return Offline(status, code, d, text)
     return Abgelehnt(status, code, d, text)
@@ -166,7 +177,7 @@ class SagaClient:
         return await self.anfrage("POST", BASIS + "hallo", {"app_version": self.version}, token)
 
     async def zustand(self, token):
-        return await self.anfrage("GET", BASIS + "zustand", None, token)
+        return await self.anfrage("GET", BASIS + "zustand?kann=" + ",".join(KANN_ZUSTAND), None, token)
 
     async def entkoppeln(self, token):
         return await self.anfrage("POST", BASIS + "entkoppeln", {}, token)
@@ -182,6 +193,10 @@ class SagaClient:
 
     async def rueckgaengig(self, token, rg):
         return await self.anfrage("POST", BASIS + "rueckgaengig", {"token": rg}, token)
+
+    async def ha_aktion(self, token, aid):
+        """3082: Knopf einer freigegebenen HA-Aktion -> {ok, aktion, sagen, rueckgaengig, gueltig}."""
+        return await self.anfrage("POST", BASIS + "ha/aktion", {"id": aid}, token)
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
     async def sprache(self, token, text, sprache=None, gespraech=None):

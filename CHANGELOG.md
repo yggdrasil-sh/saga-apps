@@ -8,6 +8,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Home-Assistant-Kacheln im Ruhezustand (3082):** saga-raum fragt `/zustand?kann=ha` ab; Saga (ab 2962)
+  liefert dann die freigegebenen Aktionen und Anzeigen dieses Displays, ältere Server ignorieren den Parameter (dann wie
+  bisher). Im Ruhezustand steht oben rechts die Karte „Zuhause“: Anzeigen als Kachel mit Name und Wert (Zahlen deutsch
+  formatiert, häufige HA-Zustände wie `playing` übersetzt, nicht erreichbar als „–“, aktualisiert mit dem Zustand-Takt),
+  Aktionen als großer Knopf mit Name und Wirkung. Ein Tipp geht über den lokalen Dienst (Ursprungsprüfung wie bei allen
+  schreibenden Aufrufen), der nur ids aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion` schickt und dieselbe
+  Aktion nie doppelt auslöst; der Knopf ist währenddessen gesperrt und zeigt danach kurz ✓ oder den ehrlichen Fehlersatz
+  von Saga (502 `raum_ha_fehler` gilt dafür nicht mehr als „Saga ist nicht erreichbar“). Höchstens 12 Kacheln je Art, lange
+  Namen gekürzt, keine Animation, Farben aus dem Theme; ohne Einträge keine Karte. Bisher meldete das Display `kann=ha`
+  nicht an, Saga schickte beide Listen leer und es erschien nichts.
 - **Raumdisplay: Karte zum Nachlesen für Rezepte und Anleitungen (3053):** saga-raum schickt bei jeder Sprachanfrage
   `"kann": ["nachlesen"]`. Bringt die Antwort eine Karte `art: "nachlesen"` (Saga ab 3053), zeigt das Display sie als eigene
   Ansicht über dem Ruhezustand (auch offline): großer Titel, Hinweis, Zutaten und nummerierte Schritte getrennt, per Touch

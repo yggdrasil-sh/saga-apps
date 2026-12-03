@@ -80,6 +80,7 @@ async def main():
     async def status(request):
         return web.json_response({"ansicht": d.ansicht(), "phase": d.phase, "starts": att.zahl("koppeln/start"),
                                   "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
+                                  "ha_ausgeloest": att.ha_ausgeloest, "zustand_kann": att.zustand_kann[-1:],
                                   "listen": att.listen})
 
     async def einloesen(request):
@@ -151,6 +152,15 @@ async def main():
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
+    async def ha(request):
+        # 3082: Home Assistant wie Saga ab 2962 (nur mit ?kann=ha): aktionen, anzeigen, warten (s je Knopf)
+        b = await request.json()
+        att.ha_aktionen = b.get("aktionen", att.ha_aktionen)
+        att.ha_anzeigen = b.get("anzeigen", att.ha_anzeigen)
+        att.ha_warten = float(b.get("warten", 0))
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
     async def rechner_cmds(request):
         return web.json_response(rechner["cmds"])
 
@@ -172,6 +182,7 @@ async def main():
     app.router.add_post("/zustand_extra", zustand_extra)
     app.router.add_post("/seite", seite)
     app.router.add_post("/erledigt", erledigt_setzen)
+    app.router.add_post("/ha", ha)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

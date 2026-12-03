@@ -301,20 +301,85 @@
     }
   }
 
+  // --- Home Assistant (3082): Anzeigen als Wert, freigegebene Aktionen als Knopf. Ids sind Kennungen der Freigabe in Saga,
+  // nie Entitaeten. Knoepfe werden nur neu gebaut, wenn sich die Liste aendert; Sperre und Haken je id ueberleben das.
+  const HA_ZUSTAND = { on: "An", off: "Aus", playing: "Spielt", paused: "Pausiert", idle: "Bereit", standby: "Standby",
+    buffering: "Lädt", open: "Offen", closed: "Geschlossen", opening: "Öffnet", closing: "Schließt", home: "Zuhause",
+    not_home: "Unterwegs", heat: "Heizen", cool: "Kühlen", auto: "Automatisch", cleaning: "Reinigt", docked: "In der Station",
+    returning: "Fährt zurück", unavailable: "Nicht verfügbar", unknown: "Unbekannt" };
+  const HA_OK_MS = 2500;
+  const haLaeuft = new Set();
+  const haOk = new Map();       // id -> Zeitpunkt, bis zu dem der Haken steht
+  const haZahl = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+  function haWert(x) {
+    if (!x.erreichbar) return "";
+    const z = x.zustand || "";
+    const t = /^-?\d+(\.\d+)?$/.test(z) ? haZahl.format(Number(z)) : (HA_ZUSTAND[z] || z);
+    return t && x.einheit ? t + " " + x.einheit : t;
+  }
+  function haKnopfStand(b) {
+    const id = b.dataset.id, x = b._x, ok = (haOk.get(id) || 0) > Date.now();
+    b.disabled = haLaeuft.has(id);
+    b.setAttribute("aria-busy", haLaeuft.has(id) ? "true" : "false");
+    b.classList.toggle("ok", ok);
+    const u = b.querySelector(".ha-unter");
+    u.textContent = ok ? "✓" : (x.wirkung || "");
+    u.hidden = !u.textContent;
+  }
   function szenenZeichnen(z) {
-    const a = z.aktionen || [];
-    zeigen("szenen-karte", a.length > 0);
-    const box = $("szenen");
-    leeren(box);
-    for (const x of a) {
-      const b = el("button", "knopf", x.name || x.id);
-      b.type = "button";
-      b.addEventListener("click", async () => {
-        const r = await post("/api/aktion", { id: x.id });
-        if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
-      });
-      box.appendChild(b);
+    const a = z.aktionen || [], w = z.ha_anzeigen || [];
+    zeigen("ha-karte", a.length > 0 || w.length > 0);
+    zeigen("ha-werte", w.length > 0);
+    zeigen("ha-knoepfe", a.length > 0);
+    const werte = $("ha-werte"), wm = JSON.stringify(w);
+    if (werte.dataset.marke !== wm) {           // Werte kommen mit dem Zustand-Takt; nur bei Aenderung anfassen
+      werte.dataset.marke = wm;
+      leeren(werte);
+      for (const x of w) {
+        const t = haWert(x), k = el("div", "ha-wert" + (t ? "" : " weg"));
+        const dt = el("dt", "", x.name);
+        dt.title = x.name;
+        k.appendChild(dt);
+        const dd = el("dd", "", t || "–");
+        if (!t) dd.setAttribute("aria-label", x.erreichbar ? "kein Wert" : "nicht erreichbar");
+        k.appendChild(dd);
+        werte.appendChild(k);
+      }
     }
+    const box = $("ha-knoepfe"), am = JSON.stringify(a.map((x) => [x.id, x.name, x.wirkung]));
+    if (box.dataset.marke !== am) {
+      box.dataset.marke = am;
+      leeren(box);
+      for (const x of a) {
+        const b = el("button", "ha-knopf");
+        b.type = "button";
+        b.dataset.id = x.id;
+        b._x = x;
+        b.setAttribute("aria-label", x.name + (x.wirkung ? ": " + x.wirkung : ""));
+        b.appendChild(el("span", "ha-name", x.name));
+        b.appendChild(el("span", "ha-unter"));
+        b.addEventListener("click", () => haAusloesen(b));
+        box.appendChild(b);
+      }
+    }
+    box.querySelectorAll(".ha-knopf").forEach(haKnopfStand);
+  }
+  async function haAusloesen(b) {
+    const id = b.dataset.id;
+    if (haLaeuft.has(id)) return;
+    haLaeuft.add(id);
+    haKnopfStand(b);
+    const r = await post("/api/aktion", { id });
+    haLaeuft.delete(id);
+    if (r.ok) {
+      haOk.set(id, Date.now() + HA_OK_MS);
+      setText("ha-ansage", r.d.sagen || "Erledigt.");
+      setTimeout(() => document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand), HA_OK_MS + 50);
+    } else {
+      haOk.delete(id);
+      toast(r.d.fehler || "Nicht möglich.");
+    }
+    document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand);   // b kann inzwischen neu gebaut sein
   }
 
   function timerZeichnen() {

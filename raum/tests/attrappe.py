@@ -3,6 +3,7 @@ saga/raum.py, saga/raum_daten.py, Spezifikation v1) - mit echter Ed25519-Pruefun
 Token-Rotation. Steuerung fuer Tests: einloesen(), erzwingen(), verlieren, lehne_ab, aufrufe.
 
 Nur fuer Tests (HTTPS mit selbst erzeugtem Zertifikat auf 127.0.0.1)."""
+import asyncio
 import base64
 import datetime
 import ipaddress
@@ -75,6 +76,13 @@ class Attrappe:
         self.zustand_extra = {}           # 3018: z. B. {"sprache": "th", "assistent": "Marin"} (leer = aelterer Server)
         self.undo = {}
         self.code_fest = None
+        # Home Assistant (3082): wie Saga ab 2962 - Listen nur mit ?kann=ha; kennt_kann=False spielt einen aelteren Server
+        self.ha_aktionen = []             # [{id, name, wirkung}]
+        self.ha_anzeigen = []             # [{id, name, zustand, einheit, erreichbar}]
+        self.kennt_kann = True
+        self.zustand_kann = []            # Query "kann" je /zustand (Tests pruefen die Anmeldung)
+        self.ha_ausgeloest = []           # ids von POST /ha/aktion
+        self.ha_warten = 0.0              # so lange braucht "Home Assistant" je Knopf (Sperre im Browser-Test)
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
         self.sprache_antworten = []
         self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
@@ -128,6 +136,7 @@ class Attrappe:
         r.add_post("/api/raum/v1/liste/{lid}/oeffnen", self.h_oeffnen)
         r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
         r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
+        r.add_post("/api/raum/v1/ha/aktion", self.h_ha_aktion)
         r.add_post("/api/raum/v1/sprache", self.h_sprache)
         r.add_get("/api/raum/v1/hoeren", self.h_hoeren_status)
         r.add_post("/api/raum/v1/hoeren", self.h_hoeren)
@@ -255,9 +264,27 @@ class Attrappe:
             return err
         g["gemeldet"] = True
         heute = datetime.date.today().isoformat()
+        self.zustand_kann.append(request.query.get("kann"))
+        ha = self.kennt_kann and "ha" in (request.query.get("kann") or "").split(",")
         return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
-                                  "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(), "ha_anzeigen": [], "aktionen": [],
+                                  "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(),
+                                  "ha_anzeigen": self.ha_anzeigen if ha else [], "aktionen": self.ha_aktionen if ha else [],
                                   **self.zustand_extra})
+
+    async def h_ha_aktion(self, request):
+        """Wie saga/raum_ha_display.knopf: nur eine freigegebene id dieses Displays, sonst 404 raum_nicht_gefunden."""
+        g, err = self._geraet(request)
+        if err:
+            return err
+        aid = request[BODY].get("id")
+        x = next((a for a in self.ha_aktionen if isinstance(aid, str) and a["id"] == aid), None)
+        if x is None:
+            return web.json_response({"error": "not found", "code": "raum_nicht_gefunden"}, status=404)
+        self.ha_ausgeloest.append(aid)
+        if self.ha_warten:
+            await asyncio.sleep(self.ha_warten)
+        return web.json_response({"ok": True, "aktion": x["name"], "sagen": x["name"] + " ist erledigt.", "rueckgaengig": None,
+                                  "gueltig": None})
 
     async def h_entkoppeln(self, request):
         h = request.headers.get("Authorization", "")

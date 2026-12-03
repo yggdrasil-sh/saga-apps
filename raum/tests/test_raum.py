@@ -25,7 +25,8 @@ from saga_raum.konfig import Einstellungen, Konfig, KonfigFehler, adresse_pruefe
 from saga_raum.saga_api import Offline, SagaClient
 from saga_raum.web import app_bauen
 
-P_UI, P_ATT, P_FREMD = 9021, 9022, 9023
+_P = int(os.environ.get("RAUM_TEST_PORT", "9021"))       # 3082: eigener Bereich je Lauf (Standard 9021-9023)
+P_UI, P_ATT, P_FREMD = _P, _P + 1, _P + 2
 UI = f"http://127.0.0.1:{P_UI}"
 
 
@@ -641,7 +642,7 @@ def test_aktion_fragt_zustand_sofort_und_rueckgaengig():
             st, _ = await d.eintrag(11, "x" * 201)
             assert st == 400
             st, _ = await d.aktion("szene")
-            assert st == 501
+            assert st == 404                                    # 3082: keine id aus den gelieferten aktionen
     run(t())
 
 
@@ -651,7 +652,8 @@ def test_zustand_bereinigen():
                             "aktionen": [{"id": "s1", "name": "Abend"}], "fremd": 1})
     assert z["zeitzone"] == "" and len(z["termine"][0]["titel"]) == 120
     assert [li["id"] for li in z["listen"]] == [5] and z["listen"][0]["eintraege"] == [{"id": 1, "text": "x"}]
-    assert z["aktionen"] == [{"id": "s1", "name": "Abend"}] and "fremd" not in z
+    assert z["aktionen"] == [{"id": "s1", "name": "Abend", "wirkung": ""}] and "fremd" not in z
+    assert z["ha_anzeigen"] == []
 
 
 def test_zustand_bereinigen_ruhig():
