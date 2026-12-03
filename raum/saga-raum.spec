@@ -66,6 +66,9 @@ install -Dm755 data/saga-raum-kiosk %{buildroot}%{_libexecdir}/saga-raum/saga-ra
 install -Dm644 data/saga-raum-kiosk.service %{buildroot}%{_unitdir}/saga-raum-kiosk.service
 install -Dm755 data/saga-raum-pegel %{buildroot}%{_libexecdir}/saga-raum/saga-raum-pegel
 install -Dm644 data/saga-raum-pegel.service %{buildroot}%{_userunitdir}/saga-raum-pegel.service
+%{_userunitdir}/saga-raum-licht.service
+install -Dm755 data/saga-raum-licht %{buildroot}%{_libexecdir}/saga-raum/saga-raum-licht
+install -Dm644 data/saga-raum-licht.service %{buildroot}%{_userunitdir}/saga-raum-licht.service
 install -Dm644 data/modelle.sha256 %{buildroot}%{_datadir}/saga-raum/modelle.sha256
 install -Dm644 data/raum.toml.example %{buildroot}%{_sysconfdir}/saga-raum/raum.toml
 python3 -m compileall -q -d %{_datadir}/saga-raum %{buildroot}%{_datadir}/saga-raum
@@ -89,12 +92,14 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %systemd_user_post saga-raum-audio.service
 %systemd_post saga-raum-kiosk.service
 %systemd_user_post saga-raum-pegel.service
+%systemd_user_post saga-raum-licht.service
 
 %preun
 %systemd_preun saga-raum.service
 %systemd_user_preun saga-raum-audio.service
 %systemd_preun saga-raum-kiosk.service
 %systemd_user_preun saga-raum-pegel.service
+%systemd_user_preun saga-raum-licht.service
 
 %postun
 %systemd_postun_with_restart saga-raum.service

@@ -1,0 +1,29 @@
+# systemd-User-Dienst: Bildschirmhelligkeit des Raumdisplays (Ticket 3054). Den Zielwert rechnet saga-raum aus
+# (Lichtsensor, Uhrzeit, Einstellungen aus Saga); dieser Dienst blendet ihn ueber logind ein (Session.SetBrightness,
+# erlaubt fuer den Besitzer der Kiosk-Sitzung - keine udev-Regel, kein root). Nur fuer den Kiosk-Benutzer einschalten:
+#   systemctl --user -M <kiosk-benutzer>@ enable --now saga-raum-licht.service
+[Unit]
+Description=Saga-Raumdisplay: Bildschirmhelligkeit (Wert von saga-raum, gesetzt ueber logind)
+Documentation=https://github.com/yggdrasil-sh/saga-apps/tree/main/raum
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/saga-raum/saga-raum-licht
+Restart=always
+RestartSec=5
+UMask=0077
+# Nur 127.0.0.1 (saga-raum) und der System-Bus (logind); keine Geheimnisse, schreibt keine Dateien
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

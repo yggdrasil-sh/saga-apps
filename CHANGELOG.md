@@ -19,6 +19,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   vom Server (deutscher Rückfall), Themes (Hell, Dunkel, Saga, Sayuri, Pergament) mit eigenen Schriften, keine Animation.
   Ältere Server ignorieren `kann` und liefern keine Karte: alles wie bisher.
 
+- **Raumdisplay: Helligkeit automatisch (3054):** Ist „Helligkeit automatisch anpassen“ für das Display in Saga an
+  (`helligkeit` aus `/zustand`, Saga ab 3054; fehlt das Feld, bleibt alles wie bisher), rechnet `saga-raum` die Helligkeit aus:
+  Lichtsensor (iio `als`, direkt aus sysfs, nur lesen; Median über 30 s und 8 Prozentpunkte Hysterese, eine vorbeilaufende
+  Person ändert nichts), ohne brauchbaren Sensor nach der Uhrzeit (abends abfallend); in der Nachtzeit Mindesthelligkeit, bei
+  Aktivierung (Sprachkette nicht in Ruhe, neuer Hinweis wie ein abgelaufener Timer) und Berührung 30 s heller. Neuer
+  User-Dienst `saga-raum-licht` (Kiosk-Benutzer, `systemctl --user -M raum@ enable --now saga-raum-licht.service`) holt den
+  Wert lokal (`GET /api/helligkeit`, lange Anfrage) und blendet ihn weich über logind ein (`Session.SetBrightness`) – keine
+  udev-Regel, keine neue Gruppe, `saga-raum` bleibt ohne Schreibrechte auf `/sys`. Mit „Bewegung reduzieren“ langsamere
+  Übergänge. Automatik aus: zurück zur Helligkeit beim Start des Dienstes.
+
 - **Raumdisplay: Themes ohne Dauerlast (3039):** Im Ruhezustand läuft keine Endlos-Animation mehr (Saga-Schimmer der Uhr,
   Sayuri-Leuchten, Funkeln, Nebel, Blütenblätter): Die Oberfläche startet jeden Effekt nur alle paar Sekunden für einen
   einmaligen Durchlauf, dazwischen wird nichts neu gezeichnet. Aussehen und Charakter der Themes bleiben. Die Uhr fasst die

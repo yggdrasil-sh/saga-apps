@@ -1,0 +1,572 @@
+"""Tests fuer die automatische Helligkeit (Ticket 3054): Regler in saga-raum (saga_raum.helligkeit), Schreiber
+saga-raum-licht (saga_raum.licht). Sensor und Hintergrundbeleuchtung als Fake-sysfs in einem Temp-Ordner."""
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import aiohttp
+import pytest
+
+from saga_raum import helligkeit as H
+from saga_raum import licht as L
+from saga_raum.konfig import Einstellungen
+from test_raum import P_UI, UI, run, umgebung, vorkoppeln, warte_bis
+
+BERLIN = ZoneInfo("Europe/Berlin")
+
+
+def um(h, m=0):
+    """Unix-Zeit eines festen Tages um h:m in Berlin."""
+    return datetime(2026, 12, 3, h, m, tzinfo=BERLIN).timestamp()
+
+
+class Uhr:
+    def __init__(self, t, mono=1000.0):
+        self.t, self.m = t, mono
+
+    def uhr(self):
+        return self.t
+
+    def mono(self):
+        return self.m
+
+    def weiter(self, s):
+        self.t += s
+        self.m += s
+
+
+class FakeSensor:
+    def __init__(self):
+        self.wert = None
+
+    def lesen(self, mono=None):
+        return self.wert
+
+
+@pytest.fixture
+def tmp():
+    d = tempfile.mkdtemp(prefix="raum-hell-")
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def schreiben(pfad, text):
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    with open(pfad, "w") as f:
+        f.write(text)
+
+
+def iio(wurzel, n, name, **dateien):
+    d = os.path.join(wurzel, f"iio:device{n}")
+    schreiben(os.path.join(d, "name"), name + "\n")
+    for k, v in dateien.items():
+        schreiben(os.path.join(d, k), str(v) + "\n")
+    return d
+
+
+def regler(uhr, **e):
+    r = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=uhr.uhr, mono=uhr.mono)
+    r.einstellen(dict({"an": True}, **e), False, "Europe/Berlin")
+    return r
+
+
+def messreihe(r, uhr, lux, n=H.FENSTER, s=H.TAKT_S):
+    for _ in range(n):
+        uhr.weiter(s)
+        r.messen(lux)
+        r.berechnen()
+
+
+# --- Einstellungen und Kurven ------------------------------------------------------------------------------------------
+def test_bereinigen():
+    assert H.bereinigen(None) == H.STANDARD and H.STANDARD["an"] is False
+    e = H.bereinigen({"an": True, "min": 20, "max": 80, "nacht_von": "23:15", "nacht_bis": "05:00", "x": 1})
+    assert e == {"an": True, "min": 20, "max": 80, "nacht_von": "23:15", "nacht_bis": "05:00"}
+    kaputt = H.bereinigen({"an": "ja", "min": 0, "max": 101, "nacht_von": "24:00", "nacht_bis": "7:00"})
+    assert kaputt == H.STANDARD
+    assert H.bereinigen({"min": True, "max": 50.5})["min"] == 10 and H.bereinigen({"max": 50.5})["max"] == 100
+    assert H.bereinigen({"min": 70, "max": 40}) == dict(H.STANDARD, min=40, max=40)      # min nie ueber max
+
+
+def test_nacht_und_tageskurve():
+    von, bis = H.minuten("22:00"), H.minuten("06:30")
+    assert H.in_nacht(23 * 60, von, bis) and H.in_nacht(3 * 60, von, bis) and not H.in_nacht(12 * 60, von, bis)
+    assert H.in_nacht(22 * 60, von, bis) and not H.in_nacht(6 * 60 + 30, von, bis)
+    assert H.in_nacht(14 * 60, 13 * 60, 15 * 60) and not H.in_nacht(16 * 60, 13 * 60, 15 * 60)
+    assert not H.in_nacht(5, 600, 600)                       # von == bis: keine Nacht
+    e = H.bereinigen({"an": True})
+    assert H.tagesanteil(12 * 60, e) == 1.0
+    assert H.tagesanteil(23 * 60, e) == 0.0 and H.tagesanteil(2 * 60, e) == 0.0
+    assert H.tagesanteil(19 * 60, e) == 1.0                  # Abend beginnt 3 h vor der Nacht
+    assert H.tagesanteil(20 * 60 + 30, e) == pytest.approx(0.65)
+    assert H.tagesanteil(21 * 60 + 59, e) == pytest.approx(0.3, abs=0.01)
+    assert H.tagesanteil(6 * 60 + 30, e) == pytest.approx(0.3) and H.tagesanteil(7 * 60, e) == pytest.approx(0.65)
+    assert H.tagesanteil(7 * 60 + 30, e) == 1.0
+
+
+def test_lichtanteil():
+    assert H.lichtanteil(0) == 0.0 and H.lichtanteil(1) == 0.0
+    assert H.lichtanteil(20) == pytest.approx(0.5, abs=0.01)
+    assert H.lichtanteil(400) == 1.0 and H.lichtanteil(50000) == 1.0
+    assert H.lichtanteil(10) < H.lichtanteil(100) < H.lichtanteil(300)
+
+
+# --- Sensor (Fake-sysfs) -----------------------------------------------------------------------------------------------
+def test_sensor_findet_als_und_rechnet_lux(tmp):
+    iio(tmp, 0, "accel_3d", in_illuminance_raw=999)          # falsches Geraet mit passender Datei
+    d = iio(tmp, 8, "als", in_illuminance_raw=123456, in_illuminance_scale="0.001000000", in_illuminance_offset=0)
+    s = H.Sensor(tmp)
+    assert s.lesen(0.0) == pytest.approx(123.456) and s.pfad == d
+    schreiben(os.path.join(d, "in_illuminance_offset"), "1000")
+    assert s.lesen(1.0) == pytest.approx(124.456)
+    schreiben(os.path.join(d, "in_illuminance_input"), "77.5")       # fertiger Lux-Wert hat Vorrang
+    assert s.lesen(2.0) == 77.5
+    schreiben(os.path.join(d, "in_illuminance_input"), "kaputt")
+    assert s.lesen(3.0) is None and s.pfad is None                    # Lesefehler: spaeter neu suchen
+    assert s.lesen(4.0) is None                                       # ... nicht bei jedem Takt
+    os.remove(os.path.join(d, "in_illuminance_input"))
+    assert s.lesen(3.0 + H.SUCHEN_S) == pytest.approx(124.456)
+
+
+def test_sensor_ohne_scale_und_ohne_geraet(tmp):
+    s = H.Sensor(os.path.join(tmp, "gibt-es-nicht"))
+    assert s.lesen(0.0) is None
+    iio(tmp, 1, "als", in_illuminance_raw=40)
+    s = H.Sensor(tmp)
+    assert s.lesen(0.0) == 40.0
+    iio(tmp, 2, "als")                                                # als ohne Messdatei zaehlt nicht
+    assert H.Sensor(tmp).pfad is None and H.Sensor(tmp).lesen(0.0) == 40.0
+
+
+# --- Regler ------------------------------------------------------------------------------------------------------------
+def test_aus_steuert_nicht():
+    u = Uhr(um(12))
+    r = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u.uhr, mono=u.mono)
+    r.berechnen()
+    assert r.stand["ziel"] is None and r.stand["quelle"] == "aus"
+    r.einstellen({"an": True}, False, "Europe/Berlin")
+    assert r.stand["ziel"] == 100 and r.stand["quelle"] == "uhr"
+    s = r.stand["stand"]
+    r.einstellen({"an": False}, False, "Europe/Berlin")
+    assert r.stand["ziel"] is None and r.stand["stand"] == s + 1
+
+
+def test_uhrzeit_ohne_sensor_tag_abend_nacht():
+    u = Uhr(um(12))
+    r = regler(u, min=10, max=90)
+    assert r.stand["ziel"] == 90 and r.stand["quelle"] == "uhr"
+    u.t = um(20, 30)
+    r.berechnen()
+    assert r.stand["ziel"] == pytest.approx(10 + 80 * 0.65, abs=0.1)
+    u.t = um(23)
+    r.berechnen()
+    assert r.stand["ziel"] == 10 and r.stand["quelle"] == "nacht"
+    u.t = um(5, 59)
+    r.berechnen()
+    assert r.stand["ziel"] == 10
+
+
+def test_zeitzone_aus_zustand():
+    u = Uhr(um(23))                                          # 23:00 Berlin = 14:00 Los Angeles
+    r = regler(u)
+    assert r.stand["quelle"] == "nacht"
+    r.einstellen({"an": True}, False, "America/Los_Angeles")
+    assert r.stand["quelle"] == "uhr" and r.stand["ziel"] == 100
+    r.einstellen({"an": True}, False, "Mars/Olympus")       # unbekannt: Ortszeit des Geraets, kein Fehler
+    assert r.stand["ziel"] is not None
+
+
+def test_sensor_bestimmt_tagsueber_nachts_min():
+    u = Uhr(um(12))
+    r = regler(u, min=10, max=100)
+    messreihe(r, u, 400.0)
+    assert r.stand["quelle"] == "sensor" and r.stand["ziel"] == 100 and r.stand["lux"] == 400.0
+    messreihe(r, u, 5.0)
+    assert r.stand["ziel"] == pytest.approx(10 + 90 * H.lichtanteil(5.0), abs=0.1)
+    u.t = um(22, 30)
+    messreihe(r, u, 400.0)
+    assert r.stand["quelle"] == "nacht" and r.stand["ziel"] == 10    # nachts fast aus, auch bei Licht
+
+
+def test_sensor_der_nur_null_liefert_gilt_nicht():
+    u = Uhr(um(12))
+    r = regler(u)
+    messreihe(r, u, 0.0, n=60)
+    assert r.stand["quelle"] == "uhr" and r.stand["ziel"] == 100     # nicht tagsueber dunkel
+    messreihe(r, u, 150.0)
+    assert r.stand["quelle"] == "sensor"
+    messreihe(r, u, 0.0)                                              # einmal gelebt: dunkler Raum ist echt dunkel
+    assert r.stand["quelle"] == "sensor" and r.stand["ziel"] == 10
+    u.weiter(H.SENSOR_VERTRAUEN_S + 12 * 3600)                        # ueber 36 h nur 0 (wieder mittags): Uhrzeit
+    messreihe(r, u, 0.0)
+    assert r.stand["quelle"] == "uhr"
+
+
+def test_sensor_weg_faellt_auf_uhrzeit_zurueck():
+    u = Uhr(um(12))
+    r = regler(u)
+    messreihe(r, u, 5.0)
+    assert r.stand["quelle"] == "sensor" and r.stand["ziel"] < 60
+    for _ in range(40):                                               # Lesefehler: None
+        u.weiter(H.TAKT_S)
+        r.messen(None)
+        r.berechnen()
+    assert r.stand["quelle"] == "uhr" and r.stand["ziel"] == 100
+
+
+def test_vorbeilaufende_person_aendert_nichts():
+    u = Uhr(um(12))
+    r = regler(u)
+    messreihe(r, u, 300.0)
+    stand, ziel = r.stand["stand"], r.stand["ziel"]
+    messreihe(r, u, 0.5, n=7)                                         # 14 s Schatten
+    messreihe(r, u, 300.0, n=10)
+    assert r.stand["stand"] == stand and r.stand["ziel"] == ziel
+
+
+def test_hysterese_kein_pendeln():
+    u = Uhr(um(12))
+    r = regler(u, min=10, max=100)
+    messreihe(r, u, 30.0)
+    z = r.stand["ziel"]
+    stand = r.stand["stand"]
+    for lux in (26.0, 34.0, 27.0, 33.0):                              # wenige Prozentpunkte hin und her
+        messreihe(r, u, lux)
+    assert r.stand["stand"] == stand and r.stand["ziel"] == z
+    messreihe(r, u, 300.0)                                            # deutlich heller: folgt
+    assert r.stand["ziel"] > z + H.HYSTERESE
+    messreihe(r, u, 380.0)                                            # knapp unter dem Anschlag ...
+    messreihe(r, u, 1000.0)                                           # ... und am Anschlag: genau Max
+    assert r.stand["ziel"] == 100
+
+
+def test_aktivierung_kurz_heller_und_zurueck():
+    u = Uhr(um(23))
+    r = regler(u, min=10, max=90)
+    assert r.stand["ziel"] == 10
+    r.aktivitaet()
+    assert r.stand["ziel"] == pytest.approx(10 + 80 * H.BOOST_ANTEIL) and r.stand["dauer"] == H.DAUER["hoch"]
+    assert r.stand["quelle"] == "nacht+aktiv"
+    s = r.stand["stand"]
+    u.weiter(H.BOOST_S - 5)
+    r.aktivitaet()                                                    # verlaengert, kein neuer Stand
+    assert r.stand["stand"] == s
+    u.weiter(H.BOOST_S - 1)
+    r.berechnen()
+    assert r.stand["stand"] == s
+    u.weiter(2)
+    r.berechnen()
+    assert r.stand["ziel"] == 10 and r.stand["dauer"] == H.DAUER["runter"] and r.stand["quelle"] == "nacht"
+
+
+def test_aktivierung_tagsueber_bleibt_hell():
+    u = Uhr(um(12))
+    r = regler(u, min=10, max=90)
+    s = r.stand["stand"]
+    r.aktivitaet()
+    assert r.stand["ziel"] == 90 and r.stand["quelle"] == "uhr+aktiv" and r.stand["stand"] == s + 1
+
+
+def test_aktivierung_bei_aus_ohne_wirkung():
+    u = Uhr(um(23))
+    r = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u.uhr, mono=u.mono)
+    r.aktivitaet()
+    assert r.stand["ziel"] is None
+
+
+def test_bewegung_reduzieren_sanfter():
+    u = Uhr(um(23))
+    r = regler(u)
+    r.einstellen({"an": True}, True, "Europe/Berlin")
+    r.aktivitaet()
+    assert r.stand["dauer"] == H.DAUER_RUHIG["hoch"] > H.DAUER["hoch"]
+    u.weiter(H.BOOST_S + 1)
+    r.berechnen()
+    assert r.stand["dauer"] == H.DAUER_RUHIG["runter"]
+    r.einstellen({"an": True, "min": 30}, True, "Europe/Berlin")
+    assert r.stand["dauer"] == H.DAUER_RUHIG["normal"] and r.stand["ziel"] == 30
+
+
+def test_min_max_eingehalten():
+    u = Uhr(um(12))
+    r = regler(u, min=25, max=60)
+    messreihe(r, u, 100000.0)
+    assert r.stand["ziel"] == 60
+    messreihe(r, u, 0.0)
+    assert r.stand["ziel"] == 25
+    r.aktivitaet()
+    assert 25 <= r.stand["ziel"] <= 60
+
+
+def test_takt_liest_sensor_nur_wenn_an(tmp):
+    iio(tmp, 8, "als", in_illuminance_raw=200000, in_illuminance_scale="0.001")
+    u = Uhr(um(12))
+    r = H.Regler(sensor=H.Sensor(tmp), log=lambda m: None, uhr=u.uhr, mono=u.mono)
+
+    async def t():
+        await r.takt()
+        assert len(r._werte) == 0                                     # aus: kein Lesen (HID-Sensor bleibt in Ruhe)
+        r.einstellen({"an": True}, False, "Europe/Berlin")
+        await r.takt()
+        assert list(r._werte) == [200.0] and r.stand["quelle"] == "sensor"
+    run(t())
+
+
+def test_lange_anfrage():
+    u = Uhr(um(12))
+    r = regler(u)
+
+    async def t():
+        s = r.stand["stand"]
+        assert (await r.warten(s + 5, 5))["stand"] == s               # anderer Stand: sofort
+        t0 = time.monotonic()
+        assert (await r.warten(s, 0.2))["stand"] == s                 # nichts passiert: nach timeout
+        assert time.monotonic() - t0 >= 0.15
+        fut = asyncio.ensure_future(r.warten(s, 5))
+        await asyncio.sleep(0.05)
+        r.einstellen({"an": True, "max": 50}, False, "Europe/Berlin")
+        d = await asyncio.wait_for(fut, 1)
+        assert d["stand"] == s + 1 and d["ziel"] == 50
+    run(t())
+
+
+# --- Dienst: Einstellungen aus /zustand, Beruehrung, Aktivierung, lokale Schnittstelle -----------------------------------
+def test_dienst_uebernimmt_helligkeit_und_meldet_aktivierung():
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            vorkoppeln(att, sp)
+            d.licht.sensor = FakeSensor()
+            assert d.licht.stand["ziel"] is None                      # Standard aus
+            att.zustand_extra = {"helligkeit": {"an": True, "min": 15, "max": 80, "nacht_von": "00:00", "nacht_bis": "00:00"},
+                                 "ruhig": True}
+            d.starten()
+            await warte_bis(lambda: d.licht.stand["ziel"] is not None, was="helligkeit an")
+            assert d.licht.e == {"an": True, "min": 15, "max": 80, "nacht_von": "00:00", "nacht_bis": "00:00"}
+            assert d.licht.ruhig is True and d.licht.zeitzone == "Europe/Berlin" and d.licht.stand["ziel"] == 80
+            assert Einstellungen(tmp).get("helligkeit")["min"] == 15  # gemerkt fuer den naechsten Start (auch offline)
+            # lokale Schnittstelle: nur mit Origin (wie alle /api/), lange Anfrage
+            async with aiohttp.ClientSession() as cs:
+                async with cs.get(UI + "/api/helligkeit") as r:
+                    assert r.status == 403
+                o = {"Origin": UI}
+                async with cs.get(UI + "/api/helligkeit", headers=o) as r:
+                    j = await r.json()
+                assert r.status == 200 and j["ziel"] == 80 and j["quelle"].startswith("uhr")
+                # Beruehrung: kurz heller - tagsueber schon Max, also nachts pruefen (Nacht ganztags)
+                att.zustand_extra["helligkeit"] = {"an": True, "min": 15, "max": 80, "nacht_von": "00:00", "nacht_bis": "23:59"}
+                d.jetzt_abfragen()
+                await warte_bis(lambda: d.licht.stand["quelle"] == "nacht", was="nacht")
+                d.licht._boost_bis = 0.0
+                d.licht.berechnen()
+                s = d.licht.stand["stand"]
+                warten = asyncio.ensure_future(cs.get(UI + f"/api/helligkeit?stand={s}", headers=o))
+                await asyncio.sleep(0.1)
+                async with cs.post(UI + "/api/beruehrt", json={}, headers=o) as r:
+                    assert r.status == 200
+                r = await asyncio.wait_for(warten, 5)
+                j = await r.json()
+                r.release()
+                assert j["stand"] != s and j["quelle"] == "nacht+aktiv" and j["ziel"] == pytest.approx(15 + 65 * H.BOOST_ANTEIL)
+                assert j["dauer"] == H.DAUER_RUHIG["hoch"]
+            # Aktivierung ueber die Sprachkette (allgemein: jede Phase ausser Ruhe)
+            d.licht._boost_bis = 0.0
+            d.licht.berechnen()
+            assert d.licht.stand["quelle"] == "nacht"
+            d.sprachkette.phase = "hoert"
+            d.melden()
+            assert d.licht.stand["quelle"] == "nacht+aktiv"
+            d.sprachkette.phase = "ruhe"
+            d.licht._boost_bis = 0.0
+            d.licht.berechnen()
+            d.hinweis = "Der Timer ist abgelaufen."                  # neuer Hinweis: heller
+            d.melden()
+            assert d.licht.stand["quelle"] == "nacht+aktiv"
+            # aelterer Server ohne Feld: aus
+            att.zustand_extra = {}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.licht.stand["ziel"] is None, was="aus")
+            # Trennen vergisst die Einstellung
+            att.zustand_extra = {"helligkeit": {"an": True}}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: d.licht.stand["ziel"] is not None, was="wieder an")
+            await d.trennen()
+            assert d.licht.stand["ziel"] is None and Einstellungen(tmp).get("helligkeit")["an"] is False
+    run(t())
+
+
+def test_dienst_startet_mit_gemerkter_helligkeit(tmp):
+    from saga_raum.dienst import Dienst
+    from saga_raum.konfig import Konfig
+    from saga_raum import geheim
+    Einstellungen(tmp).setzen(helligkeit={"an": True, "min": 20, "max": 70, "nacht_von": "22:00", "nacht_bis": "06:30"},
+                              ruhig=True)
+    d = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
+               Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
+    assert d.licht.e["an"] is True and d.licht.e["max"] == 70 and d.licht.ruhig is True and d.licht.stand["ziel"] is not None
+
+
+# --- saga-raum-licht ---------------------------------------------------------------------------------------------------
+def backlight(wurzel, name, typ, max_roh, wert):
+    d = os.path.join(wurzel, name)
+    schreiben(os.path.join(d, "type"), typ)
+    schreiben(os.path.join(d, "max_brightness"), str(max_roh))
+    schreiben(os.path.join(d, "brightness"), str(wert))
+    return d
+
+
+def test_geraet_finden(tmp):
+    assert L.geraet_finden(os.path.join(tmp, "nichts")) is None
+    backlight(tmp, "acpi_video0", "firmware", 0, 0)                 # max 0 zaehlt nicht
+    backlight(tmp, "intel_backlight", "raw", 1500, 1500)
+    assert L.geraet_finden(tmp)[0] == "intel_backlight"
+    backlight(tmp, "dell_backlight", "platform", 15, 7)
+    assert L.geraet_finden(tmp)[0] == "dell_backlight"              # platform vor raw
+
+
+def test_roh_und_prozent():
+    assert L.roh(100, 1500) == 1500 and L.roh(0, 1500) == 0 and L.roh(50, 1500) == 375
+    assert L.roh(1, 1500) == 1                                       # nie ganz dunkel ausser bei 0
+    assert L.roh(10, 1500) == 15 and L.roh(150, 1500) == 1500 and L.roh(-5, 1500) == 0
+    for w in (1, 15, 375, 1500):
+        assert L.roh(L.prozent(w, 1500), 1500) == w
+
+
+def langsam_bis(fn, s=5.0):
+    t = time.monotonic()
+    while time.monotonic() - t < s:
+        if fn():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_blende_weich_ohne_spruenge(tmp):
+    d = backlight(tmp, "intel_backlight", "raw", 1500, 1500)
+    werte = []
+
+    class Mit(L.Datei):
+        def setzen(self, w):
+            werte.append(w)
+            super().setzen(w)
+    b = L.Blende(Mit(d), 1500, 1500, takt_s=0.01)
+    th = threading.Thread(target=b.lauf, daemon=True)
+    th.start()
+    b.ziel(10, 0.4)
+    assert langsam_bis(lambda: b.ruhig.is_set() and b.roh == 15)
+    assert open(os.path.join(d, "brightness")).read() == "15"
+    assert len(werte) >= 10 and werte == sorted(werte, reverse=True)          # stetig fallend, kein Hin und Her
+    assert max(a - c for a, c in zip(werte, werte[1:])) < 600                  # weich: keine grossen Spruenge
+    # neues Ziel mitten in der Blende: vom aktuellen Wert aus weiter, ohne Sprung zurueck
+    werte.clear()
+    b.ziel(100, 1.0)
+    time.sleep(0.3)
+    b.ziel(40, 0.3)
+    assert langsam_bis(lambda: b.ruhig.is_set() and b.roh == L.roh(40, 1500))
+    gipfel = werte.index(max(werte))
+    assert werte[:gipfel + 1] == sorted(werte[:gipfel + 1]) and werte[gipfel:] == sorted(werte[gipfel:], reverse=True)
+    b.ziel(40, 0)                                                              # gleiches Ziel: nichts schreiben
+    n = len(werte)
+    time.sleep(0.1)
+    assert len(werte) == n
+    b.beenden()
+    th.join(2)
+    assert not th.is_alive()
+
+
+def test_licht_aus_kehrt_zur_ausgangshelligkeit_zurueck(tmp):
+    d = backlight(tmp, "intel_backlight", "raw", 1500, 900)
+    b = L.Blende(L.Datei(d), 1500, 900, takt_s=0.01)
+    threading.Thread(target=b.lauf, daemon=True).start()
+    li = L.Licht(b, 900)
+    li.folgen({"stand": 1, "ziel": None, "dauer": 0})                         # aus von Anfang an: nichts anfassen
+    time.sleep(0.05)
+    assert b.ruhig.is_set() and open(os.path.join(d, "brightness")).read() == "900"
+    li.folgen({"stand": 2, "ziel": 10, "dauer": 0.05})
+    assert langsam_bis(lambda: b.ruhig.is_set() and b.roh == 15)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 0.05)
+        li.folgen({"stand": 3, "ziel": None, "dauer": 0})
+        assert langsam_bis(lambda: b.ruhig.is_set() and b.roh == 900)
+    li.folgen({"stand": 4, "ziel": 50, "dauer": 0.05})
+    assert langsam_bis(lambda: b.ruhig.is_set() and b.roh == 375)
+    li.zuruecksetzen()                                                         # Dienst endet: Ausgangswert
+    assert open(os.path.join(d, "brightness")).read() == "900"
+    li.folgen({"stand": 5, "ziel": "x", "dauer": True})                        # Unsinn: wie aus, keine Ausnahme
+
+
+class Lauf:
+    """Fake fuer subprocess.run (busctl)."""
+
+    def __init__(self, sitzungen, fehler=0):
+        self.sitzungen = sitzungen
+        self.fehler = fehler
+        self.aufrufe = []
+
+    def __call__(self, cmd, **kw):
+        self.aufrufe.append(cmd)
+
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        r = R()
+        if "ListSessions" in cmd:
+            r.stdout = json.dumps({"type": "a(susso)", "data": [self.sitzungen]})
+        elif "SetBrightness" in cmd and self.fehler:
+            self.fehler -= 1
+            r.returncode, r.stderr = 1, "Call failed: Unknown object"
+        return r
+
+
+def test_logind_eigene_sitzung_mit_sitz():
+    s = [["c1", 0, "root", "", "/org/freedesktop/login1/session/c1"],
+         ["25", 1000, "raum", "", "/org/freedesktop/login1/session/_325"],          # ohne Sitz (ssh)
+         ["7", 1001, "anders", "seat0", "/org/freedesktop/login1/session/_37"],     # fremder Benutzer
+         ["2", 1000, "raum", "seat0", "/org/freedesktop/login1/session/_32"]]
+    lauf = Lauf(s)
+    lg = L.Logind("intel_backlight", lauf=lauf, uid=1000)
+    lg.setzen(15)
+    assert lauf.aufrufe[-1] == ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/_32",
+                                "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", "intel_backlight", "15"]
+    n = len(lauf.aufrufe)
+    lg.setzen(16)
+    assert len(lauf.aufrufe) == n + 1                                          # Sitzung gemerkt
+    lauf.fehler = 1                                                            # Kiosk neu gestartet: einmal neu suchen
+    lg.setzen(17)
+    assert lauf.aufrufe[-2][-1] == "ListSessions" and lauf.aufrufe[-1][-1] == "17"
+    lauf.fehler = 2
+    with pytest.raises(OSError):
+        lg.setzen(18)
+    with pytest.raises(OSError):
+        L.Logind("intel_backlight", lauf=Lauf(s[:3]), uid=1000).setzen(1)       # keine eigene Sitzung mit Sitz
+
+
+def test_holen_gegen_dienst():
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            d.licht.sensor = FakeSensor()
+            d.licht.einstellen({"an": True, "max": 55, "nacht_von": "00:00", "nacht_bis": "00:00"}, False, "Europe/Berlin")
+            a = await asyncio.to_thread(L.holen, P_UI, None, 5)
+            assert a["ziel"] == 55
+            b = asyncio.ensure_future(asyncio.to_thread(L.holen, P_UI, a["stand"], 5))
+            await asyncio.sleep(0.2)
+            assert not b.done()                                                # lange Anfrage wartet
+            d.licht.einstellen({"an": False}, False, "Europe/Berlin")
+            b = await asyncio.wait_for(b, 5)
+            assert b["stand"] != a["stand"] and b["ziel"] is None
+    run(t())
+
+
+def test_unit_und_paket():
+    hier = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    unit = open(os.path.join(hier, "data", "saga-raum-licht.service")).read()
+    assert "ExecStart=/usr/libexec/saga-raum/saga-raum-licht" in unit and "WantedBy=default.target" in unit
+    spec = open(os.path.join(hier, "saga-raum.spec")).read()
+    assert "saga-raum-licht.service" in spec and "data/saga-raum-licht " in spec
+    assert "udev" not in spec                                                  # keine udev-Regel, keine Rechte-Aenderung
+    haupt = open(os.path.join(hier, "data", "saga-raum.service")).read()
+    assert "ProtectKernelTunables=yes" in haupt and "/sys" not in haupt.split("[Service]")[1]

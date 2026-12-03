@@ -13,6 +13,7 @@ from aiohttp import WSMsgType, web
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 BODY_MAX = 16 * 1024
+HELL_WARTEN_S = 25.0
 _TYPEN = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
           ".ttf": "font/ttf"}
@@ -137,6 +138,16 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
             return web.json_response(d, status=st)
         return h
 
+    async def helligkeit(request):
+        """3054: Zielwert fuer saga-raum-licht (lokaler Prozess, schickt Origin mit). ?stand=<n>: lange Anfrage, kehrt
+        zurueck, sobald sich der Stand aendert (hoechstens HELL_WARTEN_S)."""
+        try:
+            stand = int(request.query.get("stand", "-1"))
+        except ValueError:
+            stand = -1
+        d = await dienst.licht.warten(stand, HELL_WARTEN_S)
+        return web.json_response(d)
+
     app = web.Application(middlewares=[schutz], client_max_size=BODY_MAX)
     r = app.router
     r.add_get("/ws", ws)
@@ -157,6 +168,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/sprache_zu", aktion(lambda b: dienst.sprache_schliessen()))
     r.add_post("/api/nachlesen_zu", aktion(lambda b: dienst.nachlesen_schliessen(b.get("id"))))
     r.add_post("/api/timer_stopp", aktion(lambda b: dienst.timer_stoppen(b.get("id"))))
+    r.add_post("/api/beruehrt", aktion(lambda b: dienst.beruehrt()))
+    r.add_get("/api/helligkeit", helligkeit)
     for pfad in dateien:
         r.add_get(pfad, datei)
     return app

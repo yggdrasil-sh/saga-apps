@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from saga_raum import geheim, qr, siegel
+from saga_raum import geheim, helligkeit, qr, siegel
 from saga_raum.backoff import Backoff
 from saga_raum.konfig import KonfigFehler, adresse_pruefen
 from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaClient, SagaFehler,
@@ -164,7 +164,9 @@ def zustand_bereinigen(z):
             # 3045: Folgemodus (aeltere Server: fehlt -> an)
             "folgemodus": z["folgemodus"] if isinstance(z.get("folgemodus"), bool) else True,
             # 3046: Freigabe "Spracherkennung ueber Saga" (aeltere Server: fehlt -> None, dann GET /hoeren alle 10 Minuten)
-            "hoeren": z["hoeren"] if isinstance(z.get("hoeren"), bool) else None}
+            "hoeren": z["hoeren"] if isinstance(z.get("hoeren"), bool) else None,
+            # 3054: Helligkeit automatisch (aeltere Server: fehlt -> aus)
+            "helligkeit": helligkeit.bereinigen(z.get("helligkeit"))}
 
 
 async def _thread_ganz(fn, *args):
@@ -226,6 +228,10 @@ class Dienst:
         self.bei_abbruch = None       # wird aufgerufen, wenn der Ablauf unerwartet abbricht (__main__: Dienst beenden)
         self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
                                        an=bool(getattr(konfig, "sprache_an", False)), log=log)
+        # 3054: Helligkeit - gemerkte Einstellung gilt schon vor dem ersten /zustand (auch offline)
+        self.licht = helligkeit.Regler(log=log)
+        self.licht.einstellen(self.einst.get("helligkeit"), self.einst.get("ruhig") is True)
+        self._licht_hinweis = ""
 
     # --- Adresse ------------------------------------------------------------------------------------------------
     @property
@@ -285,8 +291,31 @@ class Dienst:
     def vergessen(self, fn):
         self._beobachter.discard(fn)
 
+    def _licht_aktivitaet(self):
+        """3054: Aktivierung (Sprachkette nicht in Ruhe) oder ein neuer Hinweis (z. B. Timer abgelaufen): kurz heller."""
+        if self.sprachkette.phase != "ruhe":
+            self.licht.aktivitaet()
+        if self.hinweis != self._licht_hinweis:
+            self._licht_hinweis = self.hinweis
+            if self.hinweis:
+                self.licht.aktivitaet()
+
+    def _licht_merken(self, z):
+        self.licht.einstellen(z["helligkeit"], z["ruhig"], z["zeitzone"])
+        if self.einst.get("helligkeit") != z["helligkeit"]:
+            try:
+                self.einst.setzen(helligkeit=z["helligkeit"])
+            except OSError as ex:
+                self.log(f"saga-raum: Helligkeit nicht gemerkt ({type(ex).__name__})")
+
+    async def beruehrt(self):
+        """3054: Beruehrung der Oberflaeche (gedrosselt von app.js): kurz heller."""
+        self.licht.aktivitaet()
+        return 200, {"ok": True}
+
     def melden(self):
         self.sprachkette.lage()
+        self._licht_aktivitaet()
         s = self.schnappschuss()
         for fn in list(self._beobachter):
             try:
@@ -300,6 +329,7 @@ class Dienst:
         if self._task is None or self._task.done():
             self._task = asyncio.ensure_future(self._lauf())
         self.sprachkette.starten()
+        self.licht.starten()
         return self._task
 
     async def anhalten(self):
@@ -314,6 +344,7 @@ class Dienst:
     async def beenden(self):
         await self.anhalten()
         await self.sprachkette.beenden()
+        await self.licht.beenden()
         if self.client is not None:
             await self.client.schliessen()
 
@@ -418,6 +449,7 @@ class Dienst:
         self.bestaetigung_bis = 0.0
         self._undo.clear()
         self._darstellung_merken({"theme": "", "ruhig": False})       # 3039: ohne Konto kein gemerktes Theme
+        self._licht_merken({"helligkeit": helligkeit.bereinigen(None), "ruhig": False, "zeitzone": ""})   # 3054: aus
 
     # --- Kopplung ------------------------------------------------------------------------------------------------
     def _link(self, r, code):
@@ -637,6 +669,7 @@ class Dienst:
             self.offline_info = None
             self.zustand = zustand_bereinigen(z)
             self._darstellung_merken(self.zustand)
+            self._licht_merken(self.zustand)
             self.sprachkette.server_sprache(self.zustand["sprache"])
             self.sprachkette.server_folgemodus(self.zustand["folgemodus"])
             self.sprachkette.server_hoeren(self.zustand["hoeren"])

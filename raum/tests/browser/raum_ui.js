@@ -720,6 +720,16 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await page.evaluate(() => document.querySelectorAll('.an').forEach((e) => e.classList.remove('an')));
     await ctl('/zustand_extra', { theme: 'sayuri', ruhig: false });
     ok('ruhig false: data-ruhig weg', await until(() => page.evaluate(() => !document.documentElement.hasAttribute('data-ruhig'))));
+    // 3054: Beruehrung meldet die Oberflaeche dem Dienst (kurz heller), gedrosselt auf einmal je 5 s
+    const beruehrt = [];
+    const merk = (rq) => { if (rq.url().endsWith('/api/beruehrt') && rq.method() === 'POST') beruehrt.push(Date.now()); };
+    page.on('request', merk);
+    await sleep(5100);
+    await page.mouse.click(5, 5);
+    await page.mouse.click(6, 6);
+    await page.mouse.click(7, 7);
+    ok('Beruehrung: POST /api/beruehrt, gedrosselt', await until(async () => beruehrt.length === 1, 3000) && (await sleep(500), beruehrt.length === 1), beruehrt.length);
+    page.off('request', merk);
     await ctl('/zustand_extra', { theme: 'saga' });
     await until(async () => (await thema()) === 'saga');
     await ctl('/zustand_extra', { theme: 'pergament' });

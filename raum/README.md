@@ -221,6 +221,35 @@ journalctl --user-unit saga-raum-pegel     # als raum bzw. root: journalctl _SYS
 Den Namen des Boost-Reglers zeigt `amixer -c 0 scontrols` (Standard `Mic Boost`). Findet `saga-raum-pegel` den Regler
 nicht, nennt es im Journal die Regler mit „Boost“ im Namen.
 
+### Helligkeit (`saga-raum-licht`, User-Dienst)
+
+Ist in Saga unter „Einstellungen › Verbindungen › Raumdisplays“ beim Display „Helligkeit automatisch anpassen“
+eingeschaltet (Standard aus), regelt das Display seine Bildschirmhelligkeit selbst (Ticket 3054):
+
+- **Lichtsensor:** `saga-raum` liest den iio-Sensor mit `name` `als` direkt aus sysfs (`in_illuminance_input`, sonst
+  `(in_illuminance_raw + offset) * scale`, nur lesen, kein `iio-sensor-proxy`) alle 2 s. Es zählt der Median der
+  letzten 30 s, dazu eine Hysterese von 8 Prozentpunkten: Eine vorbeilaufende Person oder ein kurzer Schatten ändern
+  nichts. 1 lx und weniger ergibt die Mindest-, 400 lx und mehr die Höchsthelligkeit (logarithmisch dazwischen).
+- **Ohne Sensor nach der Uhrzeit:** tagsüber Höchsthelligkeit, in den 3 Stunden vor der Nachtzeit abfallend, in der
+  Stunde danach wieder ansteigend. Ein Sensor gilt erst als brauchbar, wenn er in den letzten 36 Stunden einmal Licht
+  gemessen hat; einer, der dauernd 0 liefert, dunkelt das Display also nicht tagsüber ab.
+- **Nachtzeit** (Standard 22:00 bis 06:30, Zeitzone des Displays aus Saga): Mindesthelligkeit (Standard 10 %).
+- **Kurz heller bei Aktivierung** (das Display hört zu, denkt oder antwortet; ein Hinweis wie „Timer abgelaufen“) und bei
+  Berührung: 30 s lang mindestens 60 % zwischen Mindest- und Höchsthelligkeit.
+- **Übergänge** blendet `saga-raum-licht` weich ein (Prozent „wie gesehen“, quadratisch auf den Rohwert umgerechnet);
+  mit „Bewegung reduzieren“ langsamer und ohne schnelles Aufhellen.
+
+Schreiben darf `saga-raum` nicht (`ProtectKernelTunables`, kein root). Das übernimmt der User-Dienst `saga-raum-licht`
+des Kiosk-Benutzers: Er holt den Zielwert von `GET http://127.0.0.1:<port>/api/helligkeit` und setzt ihn über logind
+(`org.freedesktop.login1.Session.SetBrightness`), was der Besitzer einer Sitzung auf `seat0` ohne root darf. Es gibt
+also keine udev-Regel und keine neue Gruppe. Ist die Automatik aus, kehrt er einmal zur Helligkeit zurück, die bei
+seinem Start eingestellt war, ebenso beim Beenden.
+
+```
+systemctl --user -M raum@ enable --now saga-raum-licht.service
+journalctl _SYSTEMD_USER_UNIT=saga-raum-licht.service          # als root
+```
+
 ### Umstieg von der Handfassung
 
 Bisher: Autologin über `/etc/systemd/system/getty@tty1.service.d/autologin.conf`, Kiosk-Start in
@@ -235,12 +264,13 @@ mv /etc/systemd/system/getty@tty1.service.d/autologin.conf /root/raum-handfassun
 systemctl daemon-reload
 systemctl enable saga-raum-kiosk.service
 systemctl --user -M raum@ enable saga-raum-pegel.service     # nach dem Eintragen von [pegel] in /etc/saga-raum/raum.toml
+systemctl --user -M raum@ enable saga-raum-licht.service     # Helligkeit (wirkt erst, wenn sie in Saga eingeschaltet ist)
 systemctl reboot
 ```
 
 `getty@tty1` darf eingeschaltet bleiben (die Unit gewinnt beim Booten), ebenso der Ausschalter für
 `kmsconvt@tty1`. Prüfen nach dem Neustart: `systemctl status saga-raum-kiosk`, `loginctl` (Sitzung von `raum` auf
-`seat0`/`tty1`), `systemctl --user -M raum@ status saga-raum-audio saga-raum-pegel`. Die Meldungen von Kiosk, cage
+`seat0`/`tty1`), `systemctl --user -M raum@ status saga-raum-audio saga-raum-pegel saga-raum-licht`. Die Meldungen von Kiosk, cage
 und Firefox stehen unter `journalctl -b -t saga-raum-kiosk` (die Prozesse laufen in der Sitzung, `-u` zeigt nur Start
 und Ende der Unit).
 

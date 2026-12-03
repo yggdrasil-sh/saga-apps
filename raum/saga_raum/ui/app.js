@@ -722,7 +722,17 @@
     });
   }
 
+  // 3054: Beruehrung meldet der Dienst der Helligkeit (kurz heller); gedrosselt, Antwort egal
+  let beruehrtZuletzt = 0;
+  function beruehrt() {
+    const t = Date.now();
+    if (t - beruehrtZuletzt < 5000) return;
+    beruehrtZuletzt = t;
+    post("/api/beruehrt", {});
+  }
+
   async function start() {
+    document.addEventListener("pointerdown", beruehrt, { capture: true, passive: true });
     knoepfe();
     await Tastatur.init($("tastatur"));
     uhr();
