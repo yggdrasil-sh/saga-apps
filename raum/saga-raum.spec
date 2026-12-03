@@ -66,7 +66,6 @@ install -Dm755 data/saga-raum-kiosk %{buildroot}%{_libexecdir}/saga-raum/saga-ra
 install -Dm644 data/saga-raum-kiosk.service %{buildroot}%{_unitdir}/saga-raum-kiosk.service
 install -Dm755 data/saga-raum-pegel %{buildroot}%{_libexecdir}/saga-raum/saga-raum-pegel
 install -Dm644 data/saga-raum-pegel.service %{buildroot}%{_userunitdir}/saga-raum-pegel.service
-%{_userunitdir}/saga-raum-licht.service
 install -Dm755 data/saga-raum-licht %{buildroot}%{_libexecdir}/saga-raum/saga-raum-licht
 install -Dm644 data/saga-raum-licht.service %{buildroot}%{_userunitdir}/saga-raum-licht.service
 install -Dm644 data/modelle.sha256 %{buildroot}%{_datadir}/saga-raum/modelle.sha256
@@ -115,6 +114,7 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %{_unitdir}/saga-raum-kiosk.service
 %{_userunitdir}/saga-raum-audio.service
 %{_userunitdir}/saga-raum-pegel.service
+%{_userunitdir}/saga-raum-licht.service
 %{_sysusersdir}/saga-raum.conf
 %dir %{_sysconfdir}/saga-raum
 %config(noreplace) %{_sysconfdir}/saga-raum/raum.toml

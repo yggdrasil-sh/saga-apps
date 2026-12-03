@@ -567,6 +567,15 @@ def test_unit_und_paket():
     assert "ExecStart=/usr/libexec/saga-raum/saga-raum-licht" in unit and "WantedBy=default.target" in unit
     spec = open(os.path.join(hier, "saga-raum.spec")).read()
     assert "saga-raum-licht.service" in spec and "data/saga-raum-licht " in spec
+    abschnitt, kopf = {}, ""                                                   # %install/%files getrennt pruefen
+    for z in spec.splitlines():
+        w = z.split()[0] if z.split() else ""
+        if w in ("%prep", "%build", "%install", "%check", "%post", "%preun", "%postun", "%files", "%changelog"):
+            kopf = w
+            continue
+        abschnitt.setdefault(kopf, []).append(z)
+    assert "%{_userunitdir}/saga-raum-licht.service" in abschnitt["%files"]
+    assert not [z for z in abschnitt["%install"] if z.startswith("%{")]        # keine %files-Zeile im %install
     assert "udev" not in spec                                                  # keine udev-Regel, keine Rechte-Aenderung
     haupt = open(os.path.join(hier, "data", "saga-raum.service")).read()
     assert "ProtectKernelTunables=yes" in haupt and "/sys" not in haupt.split("[Service]")[1]
