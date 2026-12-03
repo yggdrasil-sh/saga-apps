@@ -674,6 +674,20 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     }
     await ctl('/zustand_extra', {});
     await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+    // Inhalt vom Modell (kann fremden Text enthalten) nur als Text: Auszeichnung erscheint woertlich, kein Element, kein Skript
+    await ctl('/sprache_antwort', { sagen: 'Bitte.', ki: false, karten: [Object.assign({}, REZEPT, {
+      titel: '<img src=x onerror="window.__nlXss=1">Toast', hinweis: '<script>window.__nlXss=2<\/script>',
+      zutaten: ['<b>fett</b>'], schritte: ['<a href="http://example.invalid/">Link</a>'] })] });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await ctl('/rechner_ev', { ev: 'text', text: 'toast rezept', t_satzende: 0 });
+    await until(async () => (await page.textContent('#nl-titel')).includes('Toast'));
+    await sleep(300);
+    const xs = await page.evaluate(() => ({ el: document.querySelectorAll('#v-nachlesen img, #v-nachlesen b, #v-nachlesen a, #v-nachlesen script').length,
+      xss: window.__nlXss || 0, titel: document.getElementById('nl-titel').textContent, zutat: document.querySelector('#nl-zutaten li').textContent,
+      schritt: document.querySelector('#nl-schritte li').textContent, hinweis: document.getElementById('nl-hinweis').textContent }));
+    ok('Karte: Modelltext nur als Text (kein Element, kein Skript)', xs.el === 0 && xs.xss === 0 && xs.titel.startsWith('<img')
+      && xs.zutat === '<b>fett</b>' && xs.schritt.startsWith('<a href') && xs.hinweis.startsWith('<script>'), xs);
+    await ctl('/rechner_ev', { ev: 'gesprochen' });
     // Schliessen
     await page.click('#nl-zu');
     ok('Schliessen: Karte weg, Ruhezustand wieder da', await until(async () => (await page.isHidden('#v-nachlesen')) && (await page.isVisible('#v-ruhe'))));
