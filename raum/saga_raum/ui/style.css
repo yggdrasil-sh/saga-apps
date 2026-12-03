@@ -111,6 +111,9 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .listen { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; display: flex; flex-direction: column;
   gap: var(--raster-abstand); }
 .listen > .karte { flex: none; }
+/* Liste laeuft ueber (app.js setzt .ueberlauf, solange unten noch etwas kommt): sanft ausblenden statt harter Kante */
+.listen.ueberlauf { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 7vh), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 7vh), transparent); }
 .ruhe-timer .leer { margin: 0; }
 .ruhe-timer .timer { flex-wrap: wrap; gap: 1vh 2vh; }
 .ruhe-timer .timer .zeit { font-size: min(6vh, 15cqw); }
@@ -151,11 +154,14 @@ html[data-ruhig] .eintrag.nachlauf { transition: none; }
    Theme; "an" leuchtet im Akzent des Themes (Symbol, Rand, leichte Toenung). Keine Animation. */
 .k-zuhause { overflow: visible; }
 .ha-leiste { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: 1.6vh; padding-bottom: 1.6vh; }
-.ha-leiste > .titel { margin-bottom: 1vh; }
+.ha-kopf { display: flex; align-items: baseline; justify-content: space-between; gap: 1.6vh; margin-bottom: 1vh; }
+.ha-kopf .titel { margin: 0; }
+/* "+2 weitere": nur ganze Reihen sind sichtbar (app.js passt die Reihenhoehe an), der Rest steht als Zahl im Kopf */
+.ha-mehr { flex: none; color: var(--leise); font-size: max(15px, 1.9vh); font-variant-numeric: tabular-nums; }
 .ha-leiste > .leer { margin: 0; }
 /* Kacheln in der Karte: zweite Flaeche, damit sie sich von der Karte abheben (staerker als html[data-theme] .karte) */
 .ha-leiste .karte.ha-kachel { background: var(--flaeche2); }
-.ha-raster { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px; margin: -6px;
+.ha-raster { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px; margin: -6px;
   display: grid; grid-template-columns: repeat(var(--ha-spalten, 2), minmax(0, 1fr)); grid-auto-rows: var(--kachel-h);
   gap: var(--kachel-abstand); align-content: start; }
 .karte.ha-kachel { position: relative; min-width: 0; min-height: var(--kachel-h); margin: 0; padding: .6vh max(14px, 1.8vh);

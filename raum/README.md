@@ -21,7 +21,8 @@ Home Assistant (3082): Das Display fragt `/zustand?kann=ha` ab. Saga (ab 2962) l
 freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere Server ignorieren den Parameter, dann bleibt
 alles wie bisher. Aktionen und Anzeigen stehen in der Kachel „Zuhause“ des Rasters (3086, Lage seit 3089/3027 aus dem
 Layout, Standard rechts unten): sichtbare Überschrift „Zuhause“ wie die anderen Karten, so viele HA-Kacheln je Reihe, wie
-die Kachel Felder breit ist (2 Felder: zwei, 4 Felder: vier), darüber scrollt nur die Kachel; Name, Zustand und Wert
+die Kachel Felder breit ist (2 Felder: zwei, 4 Felder: vier), darüber scrollt nur die Kachel. Sichtbar sind nur ganze
+Reihen (die Reihenhöhe füllt den Platz, mind. 72 px), was darunter liegt, steht als „+N weitere“ im Kopf; Name, Zustand und Wert
 stehen in derselben Schrift (Grundschrift des Themes). Ohne Einträge siehe „Leere Zuhause-Kachel“ unten. Aktionen sind Knöpfe mit Symbol je Domain (`art`: Licht, Szene, Musik, Schalter, sonst neutral) und Name;
 mit Zustand aus HA (`zustand`) zeigen sie „An“/„Aus“ bzw. „Spielt“/„Pausiert“, „an“ leuchtet im Akzent des Themes.
 Anzeigen sind keine Knöpfe: Symbol, Name und Wert (mit dem Zustand-Takt aktualisiert; `media_player` ehrlich: „Aus“,
@@ -42,7 +43,8 @@ als `"layout": {"version": 1, "spalten": 4, "zeilen": 3, "standard": …, "kache
 werden übersprungen, leere Felder bleiben leer; ist die Lage kaputt (außerhalb, Überlappung, doppelter Typ), gilt der
 Standard. Standard, auch bei älteren Servern ohne `layout`: links die Uhr (Zeile 1) über den Terminen (Zeilen 2–3),
 rechts die Liste (Zeilen 1–2) über Zuhause (Zeile 3). Inhalte richten sich nach der Kachel (Container-Größen), nichts ragt
-hinaus: Listen und Zuhause scrollen in sich, Termine werden gekürzt („… weitere Termine“). Schmale Fenster (bis 900 px)
+hinaus: Listen und Zuhause scrollen in sich (eine überlaufende Liste blendet unten sanft aus, solange noch etwas
+folgt), Termine werden gekürzt („… weitere Termine“). Im Theme Saga entfällt der Runenkreis in kleinen Uhr-Kacheln. Schmale Fenster (bis 900 px)
 zeigen eine Spalte in der Reihenfolge des Layouts (Zeile, dann Spalte). Leere Zuhause-Kachel (kein HA, nichts
 freigegeben, älterer Server ohne `?kann=ha`): Sie wird ausgeblendet und ein Nachbar wächst hinein – zuerst die Kachel
 direkt darüber mit gleicher Spaltenspanne (im Standard die Liste, dann über alle drei Zeilen), sonst die darunter, sonst

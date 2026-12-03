@@ -61,6 +61,8 @@ html[data-theme="saga"] .uhr-block > .uhr, html[data-theme="saga"] .uhr-block > 
 /* 3027: in der Uhr-Kachel richtet sich der Runenkreis nach der Kachelhoehe (sonst ragt er oben hinaus und wird abgeschnitten) */
 html[data-theme="saga"] .k-uhr .uhr-runen { --runen: min(36vh, 94cqh); width: var(--runen); height: var(--runen); margin-top: calc(var(--runen) / -2);
   left: min(10vh, 20cqw); }
+/* kleine Uhr-Kachel (z. B. 1 x 1): kein Platz neben den Ziffern - der Kreis liefe quer durch sie, also weglassen */
+@container (max-width: 520px) { html[data-theme="saga"] .k-uhr .uhr-runen { display: none; } }
 .uhr-runen text, .ring-runen text { font-family: "Noto Sans Runic", sans-serif; font-size: 15px; letter-spacing: 9px; }
 html[data-theme="saga"] .sprache-ueber { background: radial-gradient(120vw 90vh at 30% 30%, rgba(19, 32, 47, .97) 0%, rgba(12, 18, 25, .97) 62%); }
 html[data-theme="saga"] .ring .kern { background: radial-gradient(circle at 35% 30%, #f0cf86, #c9a45c 60%, #7a5a12); }

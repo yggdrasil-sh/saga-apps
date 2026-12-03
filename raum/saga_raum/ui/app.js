@@ -387,6 +387,7 @@
     const zh = nach.get("zuhause");
     $("ha-raster").style.setProperty("--ha-spalten", String(zh ? zh.w : 2));
     zeigen("ha-leer", !!zh && leer);
+    haReihenMarke = "";
     // Timer: eigene Kachel, sonst oben in der Liste, sonst bei der Uhr (laufende Timer verschwinden nie)
     const tk = $("ruhe-timer");
     const ziel = nach.has("timer") ? "timer" : nach.has("liste") ? "liste" : nach.has("uhr") ? "uhr" : (kacheln[0] || {}).typ;
@@ -394,6 +395,43 @@
     tk.classList.toggle("fest", ziel === "timer");
     if (tk.parentElement !== box || box.firstElementChild !== tk) box.insertBefore(tk, box.firstElementChild);
     timerZeichnen();
+  }
+
+  // 3089: In der Kachel "Zuhause" sind nur ganze Reihen sichtbar - kein angeschnittener Streifen der naechsten Reihe.
+  // Die Reihenhoehe wird so gesetzt, dass die Reihen, die bei mind. 72 px passen, den Platz genau fuellen (passt alles,
+  // bleibt die Hoehe aus style.css). Was darunter liegt, steht als "+N weitere" im Kopf (genaue Zahl, ruhig, und keine
+  // halb ausgeblendete Kachel, die wie gesperrt aussieht). Gemessen nur bei anderer Lage, Anzahl oder Fenstergroesse.
+  const HA_MIN_PX = 72;
+  let haReihenMarke = "";
+  function haReihenAnpassen(neu) {
+    const g = $("ha-raster");
+    const n = g.children.length, cs = getComputedStyle(g);
+    const sp = Math.max(1, parseInt(cs.getPropertyValue("--ha-spalten"), 10) || 2);
+    const marke = [n, sp, rasterMarke, innerWidth, innerHeight].join("|");
+    if (!neu && marke === haReihenMarke) return;
+    g.style.removeProperty("--kachel-h");
+    if (!g.clientHeight || !n || cs.overflowY !== "auto") { haReihenMarke = g.clientHeight || !n ? marke : ""; return haMehrZeigen(); }
+    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), gap = parseFloat(cs.rowGap) || 0;
+    const platz = g.clientHeight - pad, reihen = Math.ceil(n / sp);
+    if (g.scrollHeight - pad > platz + 1) {                          // passt nicht alles: ganze Reihen, Platz genau fuellen
+      const ganze = Math.max(1, Math.min(reihen, Math.floor((platz + gap) / (HA_MIN_PX + gap))));
+      g.style.setProperty("--kachel-h", Math.max(HA_MIN_PX, Math.floor((platz - (ganze - 1) * gap) / ganze)) + "px");
+    }
+    haReihenMarke = marke;
+    haMehrZeigen();
+  }
+  function haMehrZeigen() {
+    const g = $("ha-raster"), unten = g.getBoundingClientRect().bottom;
+    let weitere = 0;
+    if (g.clientHeight) for (const k of g.children) if (k.getBoundingClientRect().bottom > unten + 1) weitere++;
+    const t = weitere ? "+" + weitere + " weitere" : "";
+    setText("ha-mehr", t);
+    zeigen("ha-mehr", !!t);
+  }
+  // Liste laeuft unten ueber: Ausblendverlauf (style.css .ueberlauf), am Ende der Liste wieder weg
+  function listenUeberlauf() {
+    const b = $("listen");
+    b.classList.toggle("ueberlauf", !!b.clientHeight && b.scrollTop + b.clientHeight < b.scrollHeight - 2);
   }
 
   // --- Zuletzt gesagt (3027): letzte erkannte Frage und Antwort, die das Display in der Phase "antwort" gezeigt hat. Nur
@@ -932,7 +970,10 @@
     }
     zuletztMerken(s.sprache);
     if (a === "ruhe") rasterAnwenden(s.zustand || {});
-    if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); leisteZeichnen(s.zustand); }
+    if (a === "ruhe" && s.zustand) {
+      termineZeichnen(s.zustand); listenZeichnen(s.zustand); leisteZeichnen(s.zustand);
+      haReihenAnpassen(); listenUeberlauf();
+    }
     zuletztZeichnen();
     themaSetzen(s, a);
     nachlesenZeichnen(s);
@@ -1096,7 +1137,11 @@
     uhr();
     setInterval(() => { uhr(); impulse(); neuLadenPruefen(); }, 1000);
     // 3027: Termine nach Groesse der Kachel kuerzen - neu bei anderer Fenstergroesse und nachgeladenen Schriften
-    const termineNeu = () => { if (S && S.zustand && S.ansicht === "ruhe") termineZeichnen(S.zustand, true); };
+    const termineNeu = () => {
+      if (S && S.zustand && S.ansicht === "ruhe") { termineZeichnen(S.zustand, true); haReihenAnpassen(true); listenUeberlauf(); }
+    };
+    $("ha-raster").addEventListener("scroll", haMehrZeigen, { passive: true });
+    $("listen").addEventListener("scroll", listenUeberlauf, { passive: true });
     window.addEventListener("resize", termineNeu);
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", termineNeu);
     verbinden();

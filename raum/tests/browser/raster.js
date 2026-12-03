@@ -67,6 +67,17 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     return { name: f('#ha-raster .ha-aktion .ha-name'), unter: f('#ha-raster .ha-aktion .ha-unter:not([hidden])'), aname: f('#ha-raster .ha-anzeige .ha-name'),
       wert: f('#ha-raster .ha-anzeige .ha-wert'), body: getComputedStyle(document.body).fontFamily };
   });
+  // 3089: nur ganze HA-Reihen sichtbar (keine angeschnittene Kachel), "+N weitere" stimmt; Liste mit Ausblendverlauf nur bei Ueberlauf
+  const reihenGanz = () => page.evaluate(() => {
+    const g = document.getElementById('ha-raster'), r = g.getBoundingClientRect();
+    const ks = [...g.children].map((k) => k.getBoundingClientRect());
+    const halb = ks.filter((k) => k.top < r.bottom - 1 && k.bottom > r.bottom + 1).length;
+    const weg = ks.filter((k) => k.top >= r.bottom - 1).length, m = document.getElementById('ha-mehr');
+    return { halb, weg, mehr: m.hidden ? '' : m.textContent, minH: Math.min(...ks.map((k) => k.height)), n: ks.length };
+  });
+  const reihenOk = (x) => x.halb === 0 && x.minH >= 72 && x.mehr === (x.weg ? '+' + x.weg + ' weitere' : '');
+  const listeMaske = () => page.evaluate(() => { const b = document.getElementById('listen');
+    return { klasse: b.classList.contains('ueberlauf'), maske: getComputedStyle(b).maskImage || getComputedStyle(b).webkitMaskImage || '', ueber: b.scrollHeight > b.clientHeight + 2 }; });
   const kontrast = (sel) => page.evaluate((s) => {
     const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
     const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
@@ -98,6 +109,7 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
       felder(la, 'uhr') === '0,0,2,1' && felder(la, 'termine') === '0,1,2,2' && felder(la, 'liste') === '2,0,2,3' && !la.k.zuhause && !la.k.timer && !la.k.zuletzt,
       Object.keys(la.k).map((t) => t + ':' + felder(la, t)));
     ok('ohne HA: Zuhause verborgen (kein leerer Hinweis)', await page.isHidden('#ha-leiste'));
+    ok('ohne HA: Liste passt ganz, kein Ausblendverlauf', await until(async () => { const m = await listeMaske(); return !m.ueber && !m.klasse; }, 3000), await listeMaske());
     await shot('client-hell-ohne-ha.png');
 
     // --- Standard mit HA: Zuhause rechts unten, halbe Breite, Ueberschrift sichtbar, eine Schriftlinie
@@ -127,6 +139,13 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
         Object.entries(la.k).map(([t, k]) => [t, k.raus.slice(0, 4)]));
       const kt = await kontrast('#ha-titel, #ha-raster .ha-name, #ha-raster .ha-unter, #ha-raster .ha-wert, #termine li, #listen .titel, #listen li .text');
       ok(name + ': Kontrast Zuhause/Termine/Liste >= 4.5 (' + kt.toFixed(1) + ')', kt >= 4.5, kt);
+      const rg = await reihenGanz();
+      ok(name + ': Zuhause nur ganze Reihen, Hinweis "+N weitere" passt (' + rg.mehr + ')', reihenOk(rg) && rg.weg > 0, rg);
+      const km = await kontrast('#ha-mehr');
+      ok(name + ': "+N weitere" lesbar (' + km.toFixed(1) + ')', km >= 4.5, km);
+      const lm = await listeMaske();
+      if (name === 'saga') ok('saga: Uhr 2 x 1 behaelt den Runenkreis', await page.evaluate(() => getComputedStyle(document.querySelector('.k-uhr .uhr-runen')).display === 'block'));
+      ok(name + ': Liste laeuft ueber -> Ausblendverlauf', lm.ueber && lm.klasse && /gradient/.test(lm.maske), lm);
       await shot('client-' + name + '-standard.png');
     }
     await page.emulateMedia({ colorScheme: 'light' });
@@ -137,6 +156,7 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     la = await lage();
     ok('1280x800: Standard, nichts ragt heraus', felder(la, 'zuhause') === '2,2,2,1' && Object.values(la.k).every((k) => !k.raus.length) && la.docW <= la.w,
       Object.entries(la.k).map(([t, k]) => [t, felder(la, t), k.raus.slice(0, 4)]));
+    ok('1280x800: Zuhause nur ganze Reihen', reihenOk(await reihenGanz()), await reihenGanz());
     ok('1280x800: HA-Kacheln mind. 72 px hoch', await page.evaluate(() => Math.min(...[...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => k.getBoundingClientRect().height)) >= 72));
     await shot('client-hell-1280.png');
     await page.setViewportSize({ width: 1800, height: 1200 });
@@ -180,6 +200,15 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     ok('Zuletzt gesagt nur als Text (kein HTML aus Saga)', await page.evaluate(() => [...document.querySelectorAll('#zuletzt *')].every((e) => e.tagName === 'P')));
     await page.evaluate(() => { document.getElementById('toast').hidden = true; });
     la = await lage();
+    ok('Saga, Uhr 1x1: kein Runenkreis durch die Ziffern', await page.evaluate(() => getComputedStyle(document.querySelector('.k-uhr .uhr-runen')).display === 'none'));
+    const rg1 = await reihenGanz();
+    ok('eigenes Layout (Zuhause 1 x 2): nur ganze Reihen, Hinweis passt (' + rg1.mehr + ')', reihenOk(rg1), rg1);
+    ok('Liste scrollt ans Ende: kein Ausblendverlauf mehr', await page.evaluate(() => { const b = document.getElementById('listen'); b.scrollTop = b.scrollHeight; return true; })
+      && await until(async () => !(await listeMaske()).klasse, 3000));
+    ok('Zuhause gescrollt: Hinweis zaehlt nur noch, was darunter liegt', await page.evaluate(() => { const g = document.getElementById('ha-raster'); g.scrollTop = g.scrollHeight; return true; })
+      && await until(async () => { const x = await reihenGanz(); return x.weg === 0 && x.mehr === ''; }, 3000));
+    await page.evaluate(() => { document.getElementById('ha-raster').scrollTop = 0; document.getElementById('listen').scrollTop = 0; });
+    await sleep(200);
     ok('eigenes Layout: nichts ragt heraus', Object.values(la.k).every((k) => !k.raus.length), Object.entries(la.k).map(([t, k]) => [t, k.raus.slice(0, 4)]));
     const kt = await kontrast('.k-zuletzt p, .k-timer .zeit, .k-timer .name, #termine li, #termine p');
     ok('eigenes Layout: Kontrast >= 4.5 (' + kt.toFixed(1) + ')', kt >= 4.5, kt);
