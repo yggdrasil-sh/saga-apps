@@ -191,6 +191,13 @@ button.ha-kachel { cursor: pointer; }
    umbrechen (Silbentrennung), damit er ganz lesbar bleibt; Zahlen mit Einheit bleiben gross und einzeilig */
 .ha-anzeige.textwert .ha-wert { font-size: max(20px, 2.5vh); line-height: 1.2; white-space: normal; overflow-wrap: break-word;
   hyphens: auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Zwei Zeilen nur, wo Name und zwei Zeilen in die Kachel passen (Name 1.9vh + 2 x 2.5vh, je Zeilenhoehe 1.2, bis in den
+   Innenabstand); in niedrigen Reihen (eigenes Layout, Zuhause 1 Feld breit, viele Geraete) einzeilig mit "…" wie zuvor,
+   sonst schnitte die Kachel Name und zweite Zeile ab */
+.ha-anzeige.textwert { container-type: size; }
+@container (max-height: 7.4vh) or (max-height: 64px) {
+  .ha-anzeige.textwert .ha-wert { display: block; white-space: nowrap; text-overflow: ellipsis; }
+}
 /* an: Akzent des Themes (Selektor staerker als html[data-theme] .karte, damit auch die Theme-Raender folgen) */
 .ha-leiste .ha-kachel.an { border-color: var(--akzent); }
 .ha-kachel.an::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--akzent); opacity: .12;
@@ -247,7 +254,7 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
   .kachel { grid-column: auto; grid-row: auto; order: var(--folge, 0); container-type: inline-size; overflow: visible; }
   .k-uhr .uhr { font-size: min(16vh, 26cqw); }
   .k-uhr .datum { font-size: 3.4vh; }
-  .ha-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .ha-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; grid-auto-rows: var(--kachel-h); }   /* ohne feste Hoehe: nicht bis --kachel-max */
 }
 
 /* Sprache: hört zu / denkt / Antwort (Ruhezustand bleibt darunter, Uhr und Timer laufen weiter) */

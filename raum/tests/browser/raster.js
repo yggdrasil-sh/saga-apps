@@ -96,6 +96,10 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     });
     return out;
   });
+  // Pruefung 3027: Name und Wert stehen ganz in ihrer HA-Kachel (die Kachel schneidet ab, lage() sieht das nicht)
+  const haTextDrin = () => page.evaluate(() => [...document.querySelectorAll('#ha-raster .ha-kachel')].filter((k) => k.offsetHeight).map((k) => {
+    const b = k.getBoundingClientRect(), t = k.querySelector('.ha-text').getBoundingClientRect();
+    return [k.querySelector('.ha-name').textContent, Math.round(t.top - b.top), Math.round(b.bottom - t.bottom), Math.round(b.height)]; }).filter((x) => x[1] < 1 || x[2] < 1));
   const reihenOk = (x) => x.halb === 0 && x.minH >= 72 && x.mehr === (x.weg ? '+' + x.weg + ' weitere' : '');
   const listeMaske = () => page.evaluate(() => { const b = document.getElementById('listen');
     return { klasse: b.classList.contains('ueberlauf'), maske: getComputedStyle(b).maskImage || getComputedStyle(b).webkitMaskImage || '', ueber: b.scrollHeight > b.clientHeight + 2 }; });
@@ -242,6 +246,9 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     // --- eigenes Layout mit Timer und Zuletzt gesagt (Saga); viele Termine werden gekuerzt
     const viele = Array.from({ length: 8 }, (_, i) => ({ titel: 'Termin ' + (i + 1), start: new Date(Date.now() + (i + 1) * 3 * 3600e3).toISOString(), ende: '', ganztag: false }));
     await page.emulateMedia({ colorScheme: 'dark' });
+    // dazu ein Geraet "Nicht verfügbar": in der schmalen Zuhause-Kachel einzeilig mit "…", nicht von der Kachel abgeschnitten
+    await ctl('/ha', { aktionen: AKT, anzeigen: ANZ.concat([{ id: 'd1d2d3d5', name: 'Fernseher', zustand: 'unavailable', einheit: '', erreichbar: true, art: 'media_player' }]) });
+    await until(async () => (await page.locator('#ha-raster .ha-kachel').count()) === 6);
     await ctl('/zustand_extra', { layout: EIGEN, theme: 'saga', termine: viele, termine_mehr: false });
     await thema('saga');
     ok('eigenes Layout: Lage wie geliefert, widget ignoriert', await until(async () => { const l = await lage();
@@ -272,6 +279,7 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     ok('Saga, Uhr 1x1: kein Runenkreis durch die Ziffern', await page.evaluate(() => getComputedStyle(document.querySelector('.k-uhr .uhr-runen')).display === 'none'));
     const rg1 = await reihenGanz();
     ok('eigenes Layout (Zuhause 1 x 2): nur ganze Reihen, Hinweis passt (' + rg1.mehr + ')', reihenOk(rg1), rg1);
+    ok('eigenes Layout: HA-Namen und -Werte ganz in ihrer Kachel', (await haTextDrin()).length === 0, await haTextDrin());
     ok('Liste scrollt ans Ende: kein Ausblendverlauf mehr', await page.evaluate(() => { const b = document.getElementById('listen'); b.scrollTop = b.scrollHeight; return true; })
       && await until(async () => !(await listeMaske()).klasse, 3000));
     ok('Zuhause gescrollt: Hinweis zaehlt nur noch, was darunter liegt', await page.evaluate(() => { const g = document.getElementById('ha-raster'); g.scrollTop = g.scrollHeight; return true; })
@@ -314,6 +322,9 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     ok('schmal: eine Spalte, Reihenfolge Uhr, Liste, Termine, Zuhause', folge.map((x) => x[0]).join() === 'uhr,liste,termine,zuhause'
       && new Set(folge.map((x) => Math.round(x[2]))).size === 1, folge);
     ok('schmal: kein Quer-Scrollen', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const hs = await page.evaluate(() => [...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => Math.round(k.getBoundingClientRect().height)));
+    ok('schmal: HA-Kacheln in Mindesthoehe (ohne feste Hoehe nicht bis --kachel-max)', hs.length > 0 && Math.max(...hs) <= Math.max(72, 0.078 * 1100) + 1, hs);
+    ok('schmal: HA-Namen und -Werte ganz in ihrer Kachel', (await haTextDrin()).length === 0, await haTextDrin());
     await shot('client-hell-schmal.png');
     ok('keine JS-Fehler', fehler.length === 0, fehler);
   } catch (e) {
