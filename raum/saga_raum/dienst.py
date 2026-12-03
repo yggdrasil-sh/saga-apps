@@ -215,7 +215,7 @@ def _medien(roh):
                     "serie": _s(m.get("serie"), 120), "staffel": ganz(m.get("staffel"), 999), "folge": ganz(m.get("folge"), 9999),
                     "app": _s(m.get("app"), 60),
                     "funktionen": [f for f in MEDIEN_FUNKTIONEN if isinstance(m.get("funktionen"), list) and f in m["funktionen"]],
-                    "lautstaerke": _zahl(m.get("lautstaerke"), 0, 1), "stumm": m.get("stumm") is True,
+                    "lautstaerke": _zahl(m.get("lautstaerke"), 0, 1), "stumm": m.get("stumm") is True, "geduckt": m.get("geduckt") is True,
                     "position": pos if dauer is not None else None, "dauer": dauer if pos is not None else None,
                     "cover": m["cover"] if isinstance(m.get("cover"), str) and MEDIEN_COVER_RX.fullmatch(m["cover"]) else ""})
     return out

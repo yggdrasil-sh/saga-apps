@@ -130,6 +130,8 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     await page.click('.medium.gross .m-knopf[data-befehl="lauter"]');
     ok('Lauter: Befehl an Saga', await until(async () => (await ctl('/status')).medien_befehle.some((b) => b[1] === 'lauter'), 4000));
 
+    ok('nach Ablauf der erwarteten Zeit zeigt die Karte wieder den Zustand von Saga (spielt, Pause-Symbol)', await until(() => page.evaluate(() =>
+      !!document.querySelector('.medium.gross.spielt .m-knopf[aria-label="Pause"]')), 14000));
     // --- Themes
     for (const [th, cs, attr] of THEMEN) {
       await page.emulateMedia({ colorScheme: cs });
@@ -162,13 +164,25 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     ok('nichts ragt heraus', (await drin()).length === 0, await drin());
     await shot('jetzt-hell-nur-player.png');
 
-    // --- C: nichts spielt: ruhig, Raster bleibt wie es war
+    // --- C: nichts spielt: ruhig; die zusaetzliche Zeile bleibt noch 10 s (kein Flattern), dann schrumpft "Zuhause" zurueck
     await setze([AUS, IDLE, WEG]);
+    la = await lage();
+    ok('gerade noch gespielt: Zuhause bleibt kurz gross (Haltezeit gegen Flattern)', la.zuhause === '2,1,2,2', la);
+    await sleep(10600);
     la = await lage();
     ok('nichts spielt: kein Wachstum (Zuhause bleibt 2,2,2,1), alle Karten ruhig bzw. ausgegraut, ohne Knoepfe',
       la.zuhause === '2,2,2,1' && (await sichtbar('#medien .medium.gross, #medien .medium.klein')) === 0 && (await sichtbar('#medien .m-knopf')) === 0
       && (await text('.medium.ruhig .m-unter')).join() === 'Nichts läuft,Aus', [la, await text('.medium.ruhig .m-unter')]);
     await shot('jetzt-hell-ruhig.png');
+
+    // pausiert allein (spielt nichts): keine zusaetzliche Zeile; Saga hat ihn fuers Ducking pausiert (geduckt): wie spielend
+    await setze([Object.assign({}, TV, { funktionen: ALLE.slice() })]);
+    ok('nur pausiert: Zuhause bleibt 2,2,2,1, Karte in kleiner Form mit Abspielen', (await lage()).zuhause === '2,2,2,1' && (await sichtbar('#medien .medium.gross .m-pp')) === 1, await lage());
+    await setze([Object.assign({}, TV, { geduckt: true })]);
+    ok('von Saga fuers Ducking pausiert (geduckt): Zuhause waechst wie bei spielend', (await lage()).zuhause === '2,1,2,2', await lage());
+    await setze([Object.assign({}, TV, { zustand: 'idle', funktionen: [] })]);
+    await sleep(10600);
+    ok('bereit (idle): nach der Haltezeit wieder 2,2,2,1', (await lage()).zuhause === '2,2,2,1', await lage());
 
     // --- D: Kachel zu klein (1x1): kleine Form statt grosser Karte
     await setze([MUSIK], { layout: L({ x: 3, y: 2, w: 1, h: 1 }, [{ typ: 'uhr', x: 0, y: 0, w: 2, h: 1 }, { typ: 'termine', x: 0, y: 1, w: 2, h: 2 }, { typ: 'liste', x: 2, y: 0, w: 2, h: 2 }]) });

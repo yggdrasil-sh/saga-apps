@@ -375,13 +375,22 @@
     if (!n) return kacheln;
     return kacheln.map((k) => (k === n ? Object.assign({}, k, { h: k.h - 1 }) : k === z ? Object.assign({}, k, { y: k.y - 1, h: 2 }) : k));
   }
+  const MEDIEN_HALTEN_MS = 10000;
+  let mWachsBis = 0, mWachsTimer = 0;
   let rasterMarke = "";
   function rasterAnwenden(z) {
     const l = rasterLayout(z.layout);
     const leer = !(z.aktionen || []).length && !(z.ha_anzeigen || []).length && !(z.medien || []).length;
     const ohne = rasterOhneLeeres(l.kacheln, leer);
     const hinweis = ohne.hinweis;
-    const kacheln = (z.medien || []).some((m) => M_AKTIV.includes(m.zustand)) ? rasterMitMedien(ohne.kacheln) : ohne.kacheln;
+    // 3051: die zusaetzliche Zeile gibt es nur, solange wirklich etwas spielt (oder Saga den Player fuers Ducking pausiert hat) - nicht bei
+    // pausiert/bereit; Zurueckschrumpfen erst nach MEDIEN_HALTEN_MS ohne Spieler (kein Flattern bei kurzen Pausen)
+    const spielt = (z.medien || []).some((m) => m.zustand === "playing" || m.zustand === "buffering" || m.geduckt === true);
+    if (spielt) mWachsBis = Date.now() + MEDIEN_HALTEN_MS;
+    const wachsen = spielt || Date.now() < mWachsBis;
+    clearTimeout(mWachsTimer);
+    if (!spielt && wachsen) mWachsTimer = setTimeout(() => { if (S && S.zustand && S.ansicht === "ruhe") rasterAnwenden(S.zustand); }, mWachsBis - Date.now() + 50);
+    const kacheln = wachsen && (z.medien || []).length ? rasterMitMedien(ohne.kacheln) : ohne.kacheln;
     const marke = JSON.stringify([l.spalten, l.zeilen, kacheln, hinweis && leer]);
     if (marke === rasterMarke) return;
     rasterMarke = marke;

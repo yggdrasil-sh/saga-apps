@@ -47,8 +47,10 @@ def test_bereinigen_medien_grenzen_und_typen():
     assert len(m) == MEDIEN_MAX == 8 and [x["id"] for x in m] == [f"id{i}" for i in range(8)]       # Ungueltiges und Doppeltes weg
     assert len(m[0]["name"]) == 60 and len(m[0]["titel"]) == 120 and len(m[0]["kuenstler"]) == 120 and len(m[0]["app"]) == 60
     assert set(m[0]) == {"id", "name", "erreichbar", "zustand", "titel", "kuenstler", "album", "serie", "staffel", "folge", "app",
-                         "funktionen", "lautstaerke", "stumm", "position", "dauer", "cover"}
+                         "funktionen", "lautstaerke", "stumm", "geduckt", "position", "dauer", "cover"}
     assert "entity_id" not in str(m)
+    assert m[0]["geduckt"] is False and zustand_bereinigen({"medien": [medium(geduckt=True)]})["medien"][0]["geduckt"] is True
+    assert zustand_bereinigen({"medien": [medium(geduckt="ja")]})["medien"][0]["geduckt"] is False
     # ungueltige Felder -> leer/None; Funktionen nur bekannte, in fester Reihenfolge; Cover nur als 12 Hex-Zeichen
     x = zustand_bereinigen({"medien": [{"id": "a1", "name": "P", "erreichbar": "ja", "zustand": "playing\n<b>", "funktionen": ["leiser", "ausschalten",
                                                                                                                             "abspielen", 5],
