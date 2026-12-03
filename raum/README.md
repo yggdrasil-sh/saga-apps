@@ -21,8 +21,11 @@ Home Assistant (3082): Das Display fragt `/zustand?kann=ha` ab. Saga (ab 2962) l
 freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere Server ignorieren den Parameter, dann bleibt
 alles wie bisher. Anzeigen stehen als Kachel mit Name und Wert (mit dem Zustand-Takt aktualisiert), Aktionen als großer
 Knopf. Ein Tipp geht an den lokalen Dienst (`POST /api/aktion`, Ursprungsprüfung wie alle schreibenden Aufrufe); der
-schickt nur eine id aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion`. Während der Anfrage ist der Knopf
-gesperrt, danach steht kurz ein Haken oder der Fehlersatz von Saga. Höchstens 12 Kacheln je Art, ohne Einträge keine Karte.
+schickt nur eine id aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion` und sperrt dieselbe Aktion danach 1 s
+(zweites Fenster). Während der Anfrage und solange der Haken steht (2,5 s) ist der Knopf gesperrt; ein Fehler zeigt den
+Satz von Saga. Liefert Saga ein Rückgängig-Token (Gegen-Aktion freigegeben), bietet der Hinweis „Rückgängig“ an, über
+denselben Weg wie bei Listen. Wie Saga höchstens 20 Aktionen und 12 Anzeigen; die Karte ist höchstens halb so hoch wie der
+Bildschirm, darüber scrollt ihr Inhalt. Ohne Einträge keine Karte.
 
 Alle Eingabefelder nutzen eine eigene Bildschirmtastatur (`saga_raum/ui/tastatur.js`, Layouts als JSON in
 `saga_raum/ui/tastatur/`, Stufe 1: Deutsch QWERTZ). Es gibt keine `<input>`-Felder: kein System-Keyboard, keine

@@ -307,9 +307,11 @@
     buffering: "Lädt", open: "Offen", closed: "Geschlossen", opening: "Öffnet", closing: "Schließt", home: "Zuhause",
     not_home: "Unterwegs", heat: "Heizen", cool: "Kühlen", auto: "Automatisch", cleaning: "Reinigt", docked: "In der Station",
     returning: "Fährt zurück", unavailable: "Nicht verfügbar", unknown: "Unbekannt" };
-  const HA_OK_MS = 2500;
+  const HA_OK_MS = 2500;        // so lange steht der Haken; so lange bleibt der Knopf auch gesperrt (Doppeltipp, "toggle")
+  const HA_FEHLER_MS = 1000;    // nach einem Fehler kurz gesperrt (der Dienst sperrt dieselbe Aktion ebenfalls 1 s)
   const haLaeuft = new Set();
   const haOk = new Map();       // id -> Zeitpunkt, bis zu dem der Haken steht
+  const haSperre = new Map();   // id -> Zeitpunkt, bis zu dem der Knopf gesperrt bleibt
   const haZahl = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
   function haWert(x) {
     if (!x.erreichbar) return "";
@@ -318,8 +320,8 @@
     return t && x.einheit ? t + " " + x.einheit : t;
   }
   function haKnopfStand(b) {
-    const id = b.dataset.id, x = b._x, ok = (haOk.get(id) || 0) > Date.now();
-    b.disabled = haLaeuft.has(id);
+    const id = b.dataset.id, x = b._x, jetztMs = Date.now(), ok = (haOk.get(id) || 0) > jetztMs;
+    b.disabled = haLaeuft.has(id) || (haSperre.get(id) || 0) > jetztMs;
     b.setAttribute("aria-busy", haLaeuft.has(id) ? "true" : "false");
     b.classList.toggle("ok", ok);
     const u = b.querySelector(".ha-unter");
@@ -366,19 +368,22 @@
   }
   async function haAusloesen(b) {
     const id = b.dataset.id;
-    if (haLaeuft.has(id)) return;
+    if (haLaeuft.has(id) || (haSperre.get(id) || 0) > Date.now()) return;
     haLaeuft.add(id);
     haKnopfStand(b);
     const r = await post("/api/aktion", { id });
+    const ms = r.ok ? HA_OK_MS : HA_FEHLER_MS;
+    haSperre.set(id, Date.now() + ms);       // erst danach loest der Knopf wieder aus
     haLaeuft.delete(id);
     if (r.ok) {
       haOk.set(id, Date.now() + HA_OK_MS);
-      setText("ha-ansage", r.d.sagen || "Erledigt.");
-      setTimeout(() => document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand), HA_OK_MS + 50);
+      // Rueckgaengig wie bei den Listen, wenn Saga die Gegen-Aktion freigegeben hat (sonst nur der Haken)
+      if (r.d.undo) toast(r.d.sagen || "Erledigt.", r.d.undo); else setText("ha-ansage", r.d.sagen || "Erledigt.");
     } else {
       haOk.delete(id);
       toast(r.d.fehler || "Nicht möglich.");
     }
+    setTimeout(() => document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand), ms + 50);
     document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand);   // b kann inzwischen neu gebaut sein
   }
 

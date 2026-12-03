@@ -881,7 +881,42 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       const i502 = fehler.findIndex((f) => /status of 502/.test(f));
       ok('3082: 502 des Dienstes genau einmal in der Konsole', i502 >= 0 && fehler.filter((f) => /status of 502/.test(f)).length === 1, fehler);
       if (i502 >= 0) fehler.splice(i502, 1);
-      ok('3082: nach Fehler kein Haken, Knopf frei', (await knoepfe.nth(1).locator('.ha-unter').textContent()) === 'ausschalten' && !(await knoepfe.nth(1).isDisabled()));
+      ok('3082: nach Fehler kein Haken, Knopf nach kurzer Sperre frei', (await knoepfe.nth(1).locator('.ha-unter').textContent()) === 'ausschalten'
+        && await until(async () => !(await knoepfe.nth(1).isDisabled()), 3000));
+      // Rueckgaengig wie bei den Listen (Saga liefert ein Token, wenn die Gegen-Aktion freigegeben ist)
+      await ctl('/ha', { gegen: { a1b2c3d4: 'e5f60718' } });
+      await until(async () => !(await knoepfe.first().isDisabled()), 5000);
+      const vorUndo = (await ctl('/status')).ha_ausgeloest.length;
+      await knoepfe.first().click();
+      ok('3082: Toast mit Satz von Saga und Rueckgaengig', await until(async () => (await page.isVisible('#toast-knopf')) && (await page.textContent('#toast-text')) === 'Küchenlicht an ist erledigt.'));
+      await page.click('#toast-knopf');
+      ok('3082: Rueckgaengig loest die Gegen-Aktion aus', await until(async () => JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vorUndo)) === '["a1b2c3d4","e5f60718"]'),
+        (await ctl('/status')).ha_ausgeloest);
+      await ctl('/ha', { gegen: {} });
+      // Doppeltipp per Touch (250 ms Abstand, schnelle Antwort) und ein zweites Fenster: je genau ein Aufruf
+      const tctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin', hasTouch: true });
+      const tp = await tctx.newPage();
+      await tp.goto(UI + '/');
+      await tp.waitForSelector('#ha-knoepfe .ha-knopf');
+      const tk = tp.locator('#ha-knoepfe .ha-knopf').nth(1);
+      await until(async () => !(await tk.isDisabled()), 5000);
+      let vor2 = (await ctl('/status')).ha_ausgeloest.length;
+      await tk.tap();
+      await sleep(250);
+      await tk.tap({ force: true }).catch(() => null);
+      await sleep(1500);
+      ok('3082: zwei Touch-Taps im Abstand von 250 ms loesen genau einmal aus', JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vor2)) === '["e5f60718"]',
+        (await ctl('/status')).ha_ausgeloest.slice(vor2));
+      await until(async () => !(await tk.isDisabled()) && !(await knoepfe.nth(1).isDisabled()), 5000);
+      vor2 = (await ctl('/status')).ha_ausgeloest.length;
+      await knoepfe.nth(1).click();
+      await sleep(300);
+      await tk.tap();
+      await sleep(1500);
+      ok('3082: zweites Fenster innerhalb 1 s: genau ein Aufruf (Sperre im Dienst)', JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vor2)) === '["e5f60718"]',
+        (await ctl('/status')).ha_ausgeloest.slice(vor2));
+      await tctx.close();
+      fehler.splice(0, fehler.length, ...fehler.filter((f) => !/status of 409/.test(f)));
       // Wert folgt dem Zustand-Takt
       await ctl('/ha', { anzeigen: [Object.assign({}, ANZ[0], { zustand: '22' })].concat(ANZ.slice(1)) });
       ok('3082: Wert aktualisiert (22 °C)', await until(async () => (await page.locator('#ha-werte dd').first().textContent()) === '22 °C', 8000));
@@ -914,8 +949,35 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await ctl('/zustand_extra', {});
       await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
       // hoechstens 12 je Liste; nur Anzeigen: keine leere Knopf-Flaeche; ganz leer: keine Karte
-      await ctl('/ha', { aktionen: Array.from({ length: 15 }, (_, i) => ({ id: 'k' + i, name: 'Knopf ' + i, wirkung: '' })) });
-      ok('3082: hoechstens 12 Knoepfe', await until(async () => (await knoepfe.count()) === 12));
+      // Platz: bei 4+4 Kacheln ist die erste Liste (Titel und zwei Eintraege) ohne Scrollen sichtbar; bei 12+12 und 3+2 Bilder
+      const platz = () => page.evaluate(() => {
+        const r = document.querySelector('#v-ruhe .rechts'), k = document.getElementById('ha-karte'), i = document.getElementById('ha-inhalt');
+        const li = document.querySelectorAll('#listen .karte')[0], e = li.querySelectorAll('.eintrag');
+        return { scroll: r.scrollTop, unten: Math.min(r.getBoundingClientRect().bottom, innerHeight), titel: li.getBoundingClientRect().top,
+          zwei: e[1] ? e[1].getBoundingClientRect().bottom : 9999, karte: k.getBoundingClientRect().height, innen: i.scrollHeight > i.clientHeight + 1,
+          knopfMin: Math.min(...[...document.querySelectorAll('#ha-knoepfe .ha-knopf')].map((b) => b.getBoundingClientRect().height)) };
+      });
+      const viele = (n, p, f) => Array.from({ length: n }, (_, i) => f(p + i, i));
+      const anz = (n) => viele(n, 'w', (id, i) => ({ id, name: ['Temperatur', 'Luftfeuchte', 'Musik', 'Strom'][i % 4] + (i > 3 ? ' ' + i : ''), zustand: String(20 + i / 2), einheit: '°C', erreichbar: true }));
+      const akt = (n) => viele(n, 'k', (id, i) => ({ id, name: ['Küchenlicht an', 'Küchenlicht aus', 'Stehlampe', 'Fernseher'][i % 4] + (i > 3 ? ' ' + i : ''), wirkung: i % 2 ? 'ausschalten' : 'einschalten' }));
+      await ctl('/zustand_extra', { theme: 'sayuri' });
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === 'sayuri');
+      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+      for (const [na, nk] of [[3, 2], [4, 4], [12, 12]]) {
+        await ctl('/ha', { anzeigen: anz(na), aktionen: akt(nk) });
+        await until(async () => (await page.locator('#ha-werte .ha-wert').count()) === na && (await knoepfe.count()) === nk);
+        await sleep(300);
+        const pl = await platz();
+        if (na === 4) ok('3082: 4+4 Kacheln: erste Liste mit Titel und zwei Eintraegen ohne Scrollen sichtbar', pl.scroll === 0 && pl.zwei <= pl.unten && !pl.innen, pl);
+        if (na === 12) ok('3082: 12+12: Karte hoechstens 50vh, Inhalt scrollt in der Karte, Liste sichtbar', pl.karte <= 401 && pl.innen && pl.titel < pl.unten - 60, pl);
+        ok('3082: ' + na + '+' + nk + ': Knoepfe mindestens 48 px hoch', pl.knopfMin >= 48, pl);
+        await shot('raum-ha-sayuri-' + na + '-' + nk + '.png');
+      }
+      await ctl('/zustand_extra', {});
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+      // wie Saga: hoechstens 20 Aktionen und 12 Anzeigen
+      await ctl('/ha', { aktionen: akt(25), anzeigen: anz(15) });
+      ok('3082: hoechstens 20 Knoepfe und 12 Werte (Grenzen von Saga)', await until(async () => (await knoepfe.count()) === 20 && (await page.locator('#ha-werte .ha-wert').count()) === 12));
       await ctl('/ha', { aktionen: [] });
       ok('3082: nur Anzeigen: Knopf-Bereich verborgen', await until(async () => (await page.isHidden('#ha-knoepfe')) && (await page.isVisible('#ha-werte'))));
       await ctl('/ha', { aktionen: [], anzeigen: [] });

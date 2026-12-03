@@ -158,6 +158,7 @@ async def main():
         att.ha_aktionen = b.get("aktionen", att.ha_aktionen)
         att.ha_anzeigen = b.get("anzeigen", att.ha_anzeigen)
         att.ha_warten = float(b.get("warten", 0))
+        att.ha_gegen = b.get("gegen", att.ha_gegen)
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 

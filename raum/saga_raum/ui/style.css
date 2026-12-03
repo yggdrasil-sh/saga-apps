@@ -115,26 +115,30 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .eintrag.nachlauf.verblasst { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .eintrag.nachlauf { transition: none; } }
 html[data-ruhig] .eintrag.nachlauf { transition: none; }
-/* 3082: Home Assistant im Ruhezustand - Anzeigen und Knoepfe als Kacheln, nur Theme-Variablen, keine Animation */
-.ha-karte h2.titel { margin: 0 0 1.2vh; font-weight: inherit; }
-.ha-werte, .ha-knoepfe { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24vh), 1fr)); gap: 1.4vh; margin: 0; }
-.ha-werte:not([hidden]) + .ha-knoepfe { margin-top: 1.4vh; }
-.ha-wert { min-width: 0; padding: 1.2vh 1.8vh; border-radius: 1.6vh; background: transparent; border: 1px solid var(--linie); }
-.ha-wert dt { color: var(--leise); font-size: 1.9vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ha-wert dd { margin: .3vh 0 0; font-size: 3.4vh; font-weight: 600; font-variant-numeric: tabular-nums;
+/* 3082: Home Assistant im Ruhezustand - Anzeigen und Knoepfe als kompakte Kacheln (3 Spalten bei 1280 px), nur
+   Theme-Variablen, keine Animation. Die Karte ist hoechstens 50vh hoch, darueber scrollt nur ihr Inhalt (Titel bleibt), damit
+   die erste Liste darunter sichtbar bleibt. Innenabstand im Scrollbereich: Platz fuer den Fokusring. */
+.ha-karte { flex: none; display: flex; flex-direction: column; max-height: 50vh; }
+.ha-karte h2.titel { margin: 0 0 1vh; font-weight: inherit; }
+.ha-inhalt { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px; margin: -6px; }
+.ha-werte, .ha-knoepfe { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20vh), 1fr)); gap: 1vh; margin: 0; }
+.ha-werte:not([hidden]) + .ha-knoepfe { margin-top: 1vh; }
+.ha-wert { min-width: 0; padding: .8vh 1.4vh; border-radius: 1.2vh; background: transparent; border: 1px solid var(--linie); }
+.ha-wert dt { color: var(--leise); font-size: 1.7vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ha-wert dd { margin: .1vh 0 0; font-size: 2.6vh; font-weight: 600; font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ha-wert.weg dd { color: var(--leise); font-weight: 400; }
-.ha-knopf { min-width: 0; min-height: max(56px, 9vh); padding: 1.2vh 1.8vh; border-radius: 1.6vh; border: 2px solid var(--rand);
+.ha-knopf { min-width: 0; min-height: max(48px, 7vh); padding: .8vh 1.4vh; border-radius: 1.2vh; border: 2px solid var(--rand);
   background: var(--flaeche2); color: var(--text); font: inherit; text-align: start; cursor: pointer; display: flex;
-  flex-direction: column; justify-content: center; gap: .3vh; transition: none; }
-.ha-name { font-size: 2.6vh; font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
+  flex-direction: column; justify-content: center; gap: .2vh; transition: none; }
+.ha-name { font-size: 2.2vh; font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ha-unter { font-size: 1.9vh; color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ha-unter { font-size: 1.7vh; color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ha-knopf:active:not(:disabled) { background: var(--flaeche); border-color: var(--akzent); }
 .ha-knopf:disabled { cursor: progress; }
 .ha-knopf[aria-busy="true"] .ha-name { color: var(--leise); }
 .ha-knopf.ok { border-color: var(--ok); }
-.ha-knopf.ok .ha-unter { color: var(--ok); font-weight: 600; font-size: 2.4vh; }
+.ha-knopf.ok .ha-unter { color: var(--ok); font-weight: 600; font-size: 2vh; }
 .timer { display: flex; align-items: center; gap: 2.4vh; }
 .timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }
 

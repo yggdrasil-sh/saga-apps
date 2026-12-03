@@ -83,6 +83,7 @@ class Attrappe:
         self.zustand_kann = []            # Query "kann" je /zustand (Tests pruefen die Anmeldung)
         self.ha_ausgeloest = []           # ids von POST /ha/aktion
         self.ha_warten = 0.0              # so lange braucht "Home Assistant" je Knopf (Sperre im Browser-Test)
+        self.ha_gegen = {}                # id -> id der freigegebenen Gegen-Aktion (dann gibt es ein Rueckgaengig-Token)
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
         self.sprache_antworten = []
         self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
@@ -283,8 +284,12 @@ class Attrappe:
         self.ha_ausgeloest.append(aid)
         if self.ha_warten:
             await asyncio.sleep(self.ha_warten)
-        return web.json_response({"ok": True, "aktion": x["name"], "sagen": x["name"] + " ist erledigt.", "rueckgaengig": None,
-                                  "gueltig": None})
+        tok = None
+        if self.ha_gegen.get(aid):                # wie raum_ki.ha_ausfuehren: Token nur mit freigegebener Gegen-Aktion
+            tok = "rg_" + secrets.token_urlsafe(18)
+            self.undo[tok] = ("ha", self.ha_gegen[aid], None)
+        return web.json_response({"ok": True, "aktion": x["name"], "sagen": x["name"] + " ist erledigt.", "rueckgaengig": tok,
+                                  "gueltig": 60 if tok else None})
 
     async def h_entkoppeln(self, request):
         h = request.headers.get("Authorization", "")
@@ -356,6 +361,13 @@ class Attrappe:
         if u is None:
             return web.json_response({"error": "abgelaufen", "code": "raum_rueckgaengig_abgelaufen"}, status=410)
         art, li, e = u
+        if art == "ha":                           # wie raum_ki._ha_zurueck: die Gegen-Aktion, wenn sie noch freigegeben ist
+            x = next((a for a in self.ha_aktionen if a["id"] == li), None)
+            if x is None:
+                return web.json_response({"error": "Rückgängig ist nicht mehr möglich.", "code": "raum_rueckgaengig_abgelaufen"},
+                                         status=410)
+            self.ha_ausgeloest.append(li)
+            return web.json_response({"ok": True, "wirkung": "ha", "aktion": x["name"]})
         if art == "abhaken":
             li["erledigt"] = [x for x in li.get("erledigt", []) if x["id"] != e["id"]]
             li["eintraege"].append(e)

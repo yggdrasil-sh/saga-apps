@@ -124,17 +124,19 @@ def _erledigt(roh):
     return out
 
 
-HA_MAX = 12                     # 3082: hoechstens so viele Kacheln je Liste (Server: 20 Aktionen, 12 Anzeigen)
+HA_AKTIONEN_MAX = 20            # 3082: wie Saga (raum_ki.HA_MAX bzw. raum_ha.AKTIONEN_MAX)
+HA_ANZEIGEN_MAX = 12            # wie Saga (raum_ha.ANZEIGEN_MAX)
+HA_SPERRE_S = 1.0               # dieselbe Aktion nach einer Anfrage so lange nicht erneut (Doppeltipp, zweites Fenster)
 HA_NAME_MAX = 60
 HA_ID_RX = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
 
-def _ha_liste(roh):
-    """3082: Eintraege aus "aktionen" bzw. "ha_anzeigen" mit gueltiger, eindeutiger id und Namen, hoechstens HA_MAX.
+def _ha_liste(roh, n):
+    """3082: Eintraege aus "aktionen" bzw. "ha_anzeigen" mit gueltiger, eindeutiger id und Namen, hoechstens n.
     Die id ist die Kennung der Freigabe in Saga (nie eine Entitaet), Zahlen werden zu Text."""
     out, ids = [], set()
     for a in roh if isinstance(roh, list) else []:
-        if len(out) >= HA_MAX:
+        if len(out) >= n:
             break
         if not isinstance(a, dict) or isinstance(a.get("id"), bool) or not isinstance(a.get("id"), (str, int)):
             continue
@@ -173,13 +175,13 @@ def zustand_bereinigen(z):
                                    if isinstance(r, str)][:GRUPPEN_MAX + ERLEDIGT_MAX]
         listen.append(x)
     aktionen = []
-    for a in _ha_liste(z.get("aktionen")):
+    for a in _ha_liste(z.get("aktionen"), HA_AKTIONEN_MAX):
         aktionen.append({"id": a["id"], "name": _s(a.get("name") or a.get("titel"), HA_NAME_MAX),
                          "wirkung": _s(a.get("wirkung"), 40)})
     # 3082: Anzeigen aus Home Assistant (nur mit ?kann=ha; aeltere Server: fehlt oder leer). zustand ist der Rohwert aus HA
     anzeigen = [{"id": a["id"], "name": _s(a.get("name"), HA_NAME_MAX), "zustand": _s(a.get("zustand"), 60),
                  "einheit": _s(a.get("einheit"), 20), "erreichbar": a.get("erreichbar") is True}
-                for a in _ha_liste(z.get("ha_anzeigen"))]
+                for a in _ha_liste(z.get("ha_anzeigen"), HA_ANZEIGEN_MAX)]
     zeit = z.get("zeit")
     sp = z.get("sprache")
     return {"zeitzone": tz, "heute": _s(z.get("heute"), 10), "zeit": zeit if isinstance(zeit, (int, float)) else None,
@@ -251,7 +253,8 @@ class Dienst:
         self._adresse_da = asyncio.Event()
         self._task = None
         self._aktion_lock = asyncio.Lock()
-        self._ha_laeuft = set()       # 3082: ids der HA-Aktionen, deren Anfrage gerade laeuft
+        self._ha_laeuft = {}          # 3082: id der HA-Aktion -> gesperrt bis (monotonic; inf solange die Anfrage laeuft)
+        self.ha_sperre_s = HA_SPERRE_S
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
@@ -884,23 +887,28 @@ class Dienst:
 
     async def aktion(self, aid):
         """3082: Knopf einer Home-Assistant-Aktion. Nur eine id aus den zuletzt von Saga gelieferten "aktionen" geht an
-        POST /ha/aktion (Saga prueft die Freigabe erneut); dieselbe Aktion laeuft nie zweimal gleichzeitig."""
+        POST /ha/aktion (Saga prueft die Freigabe erneut). Dieselbe Aktion laeuft nie zweimal gleichzeitig und ist nach
+        jeder Anfrage noch ha_sperre_s gesperrt (zwei schnelle Tipps, zweites Fenster: ein "toggle" schaltet nicht hin und
+        zurueck). Rueckgaengig (nur wenn Saga die Gegen-Aktion freigegeben hat) laeuft ueber /api/rueckgaengig."""
         bekannt = {a["id"] for a in (self.zustand or {}).get("aktionen") or []}
         if not isinstance(aid, str) or aid not in bekannt:
             return 404, {"fehler": TEXT_HA_UNBEKANNT}
+        jetzt = time.monotonic()
+        for k in [k for k, bis in self._ha_laeuft.items() if bis <= jetzt]:
+            del self._ha_laeuft[k]
         if aid in self._ha_laeuft:
             return 409, {"fehler": "Läuft schon."}
-        self._ha_laeuft.add(aid)
+        self._ha_laeuft[aid] = float("inf")
         try:
             st, d = await self._mit_token(lambda api, t: api.ha_aktion(t, aid))
         finally:
-            self._ha_laeuft.discard(aid)
+            self._ha_laeuft[aid] = time.monotonic() + self.ha_sperre_s
         if st == 400 and d.get("code") == "raum_nicht_gefunden":       # inzwischen nicht mehr freigegeben
             return 404, {"fehler": TEXT_HA_UNBEKANNT}
         if st != 200:
             return st, d
         self.jetzt_abfragen()                                           # Anzeigen und Knoepfe gleich neu holen
-        return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200)}
+        return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200), "undo": self._undo_merken(d)}
 
     async def wlan(self, ssid, passwort):
         """Andockstelle WLAN (Ticket 13): wlan.befehl bekommt die SSID als Argument und das Passwort (UTF-8, ohne
