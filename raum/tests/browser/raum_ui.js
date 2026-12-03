@@ -297,8 +297,9 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       tasten: [...document.querySelectorAll('#tastatur .taste')].map((b) => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); }) }));
     ok('aktives Feld nicht verdeckt', lage.feld <= lage.tastatur, lage);
     ok('Tasten mindestens 48 px', Math.min(...lage.tasten) >= 48, Math.min(...lage.tasten));
-    await tippe('127.0.0.1:9024');
-    ok('Adresse per Tastatur', (await feldWert('feld-adresse')) === '127.0.0.1:9024', await feldWert('feld-adresse'));
+    const ADR = '127.0.0.1:' + (E.RAUM_ATT_PORT || '9024');     // Attrappe der Buehne (lauf.sh: RAUM_ATT_PORT)
+    await tippe(ADR);
+    ok('Adresse per Tastatur', (await feldWert('feld-adresse')) === ADR, await feldWert('feld-adresse'));
     getestet.add('feld-adresse');
     await shot('raum-einrichten-tastatur.png');
     await steuer('fertig');
