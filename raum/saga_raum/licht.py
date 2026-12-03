@@ -6,17 +6,21 @@ org.freedesktop.login1.Session.SetBrightness darf der Besitzer einer Sitzung mit
 braucht es weder eine udev-Regel noch Schreibrechte auf /sys. Ist brightness fuer diesen Benutzer schon beschreibbar
 (eigene udev-Regel des Admins), schreibt saga-raum-licht direkt.
 
-Kennt kein Token. Die Ausgangshelligkeit (vor dem ersten eigenen Schreiben) wird dauerhaft gemerkt
-($XDG_STATE_HOME/saga-raum/helligkeit-ausgang, atomar), damit ein Neustart oder Absturz in gedimmtem Zustand sie nicht
-verliert. "ziel": null (Automatik aus): einmal zu dieser Helligkeit zurueck (mindestens "gut lesbar"), danach nichts mehr
-(die Datei wird entfernt). Beim Beenden ebenso. Fehlt die Datei: max(aktueller Wert, 50 % des Maximums). Ein ungueltiger
-oder fehlender "ziel"-Wert aendert nichts. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet der Dienst mit 0."""
+Kennt kein Token. Die Ausgangshelligkeit (vor dem ersten eigenen Schreiben) wird dauerhaft gemerkt (helligkeit-ausgang im
+Zustandsordner: $STATE_DIRECTORY der Unit = ~/.local/state/saga-raum, atomar, ohne Symlinks), damit ein Neustart oder
+Absturz in gedimmtem Zustand sie nicht verliert. "ziel": null (Automatik aus): einmal zu dieser Helligkeit zurueck
+(mindestens "gut lesbar"); die Datei wird erst entfernt, wenn die Rueckkehr wirklich geschrieben ist. Beim Beenden ebenso
+(eine laufende Rueckkehr wird sofort abgeschlossen). Fehlt die Datei: max(aktueller Wert, 50 % des Maximums). Ein
+ungueltiger oder fehlender "ziel"-Wert aendert nichts. Schlaegt das Schreiben fehl (z. B. Kiosk-Sitzung noch nicht da),
+wird das letzte Ziel alle FEHLER_PAUSE_S erneut gesetzt. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet
+der Dienst mit 0."""
 import argparse
 import http.client
 import json
 import math
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -36,6 +40,8 @@ ZURUECK_S = 2.0                   # Dauer zurueck zur Ausgangshelligkeit
 LESBAR_PROZENT = 30.0             # "aus" stellt nie weniger als das (wie gesehen) her
 NOTFALL_ANTEIL = 0.5              # ohne gemerkten Ausgangswert: mindestens die Haelfte des Maximums
 STATE_DATEI = "helligkeit-ausgang"
+SUCHE_PAUSE_S = 3.0               # logind: nach erfolgloser Sitzungssuche so lange nicht erneut suchen
+STAND_MAX = 1 << 62               # "stand" aus /api/helligkeit: saga-raum zaehlt bis 2^31
 LOGIND = "org.freedesktop.login1"
 _TYP_RANG = {"firmware": 0, "platform": 1, "raw": 2}
 
@@ -78,37 +84,74 @@ def roh(prozent, max_roh):
     return max(untergrenze, min(max_roh, round(max_roh * (p / 100.0) ** 2)))
 
 
-def state_pfad():
-    basis = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+def state_pfad(umgebung=None):
+    """Zustandsdatei: $STATE_DIRECTORY (systemd StateDirectory=saga-raum, in der Sandbox beschreibbar), sonst
+    $XDG_STATE_HOME/saga-raum (nur absolut), sonst ~/.local/state/saga-raum."""
+    env = os.environ if umgebung is None else umgebung
+    sd = (env.get("STATE_DIRECTORY") or "").split(":")[0]
+    if os.path.isabs(sd):
+        return os.path.join(sd, STATE_DATEI)
+    basis = env.get("XDG_STATE_HOME") or ""
+    if not os.path.isabs(basis):                        # relativ: laut XDG ungueltig, ignorieren
+        basis = os.path.join(os.path.expanduser("~"), ".local", "state")
     return os.path.join(basis, "saga-raum", STATE_DATEI)
 
 
+_O_NF = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+
+
 def ausgang_lesen(pfad, max_roh):
-    """Gemerkte Ausgangshelligkeit (Rohwert) oder None (fehlt, unlesbar, unsinnig)."""
+    """Gemerkte Ausgangshelligkeit (Rohwert) oder None (fehlt, unlesbar, Symlink, keine normale Datei, unsinnig)."""
     try:
-        w = int(_lesen(pfad))
+        fd = os.open(pfad, os.O_RDONLY | os.O_NONBLOCK | _O_NF)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            w = int(os.read(fd, 32).decode("ascii").strip())
+        finally:
+            os.close(fd)
     except (OSError, ValueError):
         return None
     return min(w, max_roh) if w > 0 else None
 
 
 def ausgang_schreiben(pfad, wert):
-    """Atomar (Temp-Datei + rename). -> True bei Erfolg."""
-    tmp = f"{pfad}.{os.getpid()}.tmp"
+    """Atomar (Temp-Datei O_EXCL|O_NOFOLLOW 0600 + rename im selben, nicht per Symlink erreichten Ordner). -> True bei Erfolg."""
+    ordner, name = os.path.split(pfad)
+    tmp = f".{name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    dfd = None
     try:
-        os.makedirs(os.path.dirname(pfad), mode=0o700, exist_ok=True)
-        with open(tmp, "w") as f:
-            f.write(str(int(wert)))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, pfad)
+        os.makedirs(ordner, mode=0o700, exist_ok=True)
+        dfd = os.open(ordner, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _O_NF)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NF, 0o600, dir_fd=dfd)
+        try:
+            os.write(fd, str(int(wert)).encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
         return True
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if dfd is not None:
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
         return False
+    finally:
+        if dfd is not None:
+            os.close(dfd)
+
+
+def _zahl(v):
+    """Endliche Zahl als float oder None (bool, Text, NaN, Unendlich, zu gross fuer float wie 10**400)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 def prozent(wert, max_roh):
@@ -129,12 +172,14 @@ class Datei:
 class Logind:
     """Schreibt ueber logind (Session.SetBrightness) - nur der Besitzer der Sitzung, die Sitzung braucht einen Sitz."""
 
-    def __init__(self, name, busctl="busctl", lauf=subprocess.run, uid=None):
+    def __init__(self, name, busctl="busctl", lauf=subprocess.run, uid=None, mono=time.monotonic):
         self.name = name
         self.busctl = busctl
         self.lauf = lauf
         self.uid = os.getuid() if uid is None else uid
-        self.sitzung = None
+        self.mono = mono
+        self.sitzung = None                     # zwischengespeichert; neu gesucht nur nach einem Fehler
+        self._suche_ab = 0.0                    # nach erfolgloser Suche: vorher nicht erneut (kein ListSessions je Schritt)
 
     def _rufen(self, *args):
         try:
@@ -156,12 +201,22 @@ class Logind:
         eigene.sort(key=lambda s: (s[3] != "seat0", str(s[0])))
         return eigene[0][4] if eigene else None
 
+    def _suchen(self):
+        if self.mono() < self._suche_ab:
+            raise OSError("keine eigene Sitzung mit Sitz (Kiosk nicht angemeldet?)")
+        try:
+            self.sitzung = self.sitzung_finden()
+        except OSError:
+            self._suche_ab = self.mono() + SUCHE_PAUSE_S
+            raise
+        if self.sitzung is None:
+            self._suche_ab = self.mono() + SUCHE_PAUSE_S
+            raise OSError("keine eigene Sitzung mit Sitz (Kiosk nicht angemeldet?)")
+
     def setzen(self, wert):
         for versuch in (0, 1):
             if self.sitzung is None:
-                self.sitzung = self.sitzung_finden()
-                if self.sitzung is None:
-                    raise OSError("keine eigene Sitzung mit Sitz (Kiosk nicht angemeldet?)")
+                self._suchen()
             try:
                 self._rufen("call", LOGIND, self.sitzung, LOGIND + ".Session", "SetBrightness", "ssu", "backlight",
                             self.name, str(int(wert)))
@@ -174,20 +229,25 @@ class Logind:
 
 class Blende:
     """Blendet weich (Smoothstep, in Prozent "wie gesehen") zum Ziel; ein neues Ziel unterbricht und startet vom
-    aktuellen Wert aus - kein Sprung, kein Flackern."""
+    aktuellen Wert aus - kein Sprung, kein Flackern. Schlaegt ein Schreibschritt fehl (z. B. wegen Linger vor der
+    Kiosk-Sitzung gestartet), bricht die Blende ab und setzt das letzte Ziel nach pause_s erneut - bis es klappt oder ein
+    neues Ziel kommt (kein busctl-Aufruf je Schritt, kein Warten auf die naechste Stand-Aenderung)."""
 
-    def __init__(self, setzer, max_roh, ist_roh, takt_s=SCHRITTE_S, mono=time.monotonic, log=log):
+    def __init__(self, setzer, max_roh, ist_roh, takt_s=SCHRITTE_S, mono=time.monotonic, log=log, pause_s=FEHLER_PAUSE_S):
         self.setzer = setzer
         self.max_roh = max_roh
         self.roh = ist_roh
         self.ist = prozent(ist_roh, max_roh)
         self.takt_s = takt_s
+        self.pause_s = pause_s
         self.mono = mono
         self.log = log
         self._cv = threading.Condition()
         self._auftrag = None                    # (ziel, dauer)
         self._ende = False
         self._fehler_gemeldet = False
+        self.fehler = False                     # letzter Schreibversuch gescheitert -> nach pause_s erneut
+        self.letztes = None                     # (ziel, dauer) des letzten Auftrags
         self._schloss = threading.Lock()        # ein Schreiber zur Zeit; nach beenden() schreibt die Blende nicht mehr
         self._thread = None
         self.ruhig = threading.Event()          # gesetzt, wenn keine Blende laeuft (Tests)
@@ -195,7 +255,7 @@ class Blende:
 
     def ziel(self, p, dauer):
         with self._cv:
-            self._auftrag = (max(0.0, min(100.0, float(p))), max(0.0, float(dauer)))
+            self._auftrag = self.letztes = (max(0.0, min(100.0, float(p))), max(0.0, float(dauer)))
             self.ruhig.clear()
             self._cv.notify_all()
 
@@ -221,38 +281,50 @@ class Blende:
                 self.ist = prozent(r, self.max_roh)
 
     def _schreiben(self, r):
+        """-> False bei Schreibfehler (die Blende bricht dann ab und versucht es nach pause_s erneut)."""
         if r == self.roh:
-            return
+            return True
         with self._schloss:
             if self._ende:
-                return
+                return True
             try:
                 self.setzer.setzen(r)
                 self.roh = r
-                self._fehler_gemeldet = False
+                self.fehler = self._fehler_gemeldet = False
+                return True
             except OSError as ex:
+                self.fehler = True
                 if not self._fehler_gemeldet:
-                    self.log(f"Helligkeit nicht setzbar ({ex})")
+                    self.log(f"Helligkeit nicht setzbar ({ex}) - neuer Versuch alle {self.pause_s:g} s")
                     self._fehler_gemeldet = True
+                return False
 
     def lauf(self):
         while True:
             with self._cv:
                 while self._auftrag is None and not self._ende:
                     self.ruhig.set()
-                    self._cv.wait()
+                    if self.fehler and self.letztes is not None:
+                        if not self._cv.wait(self.pause_s) and self._auftrag is None and not self._ende:
+                            self._auftrag = self.letztes            # Schreibfehler: letztes Ziel erneut
+                    else:
+                        self._cv.wait()
                 if self._ende:
                     self.ruhig.set()
                     return
                 ziel, dauer = self._auftrag
                 self._auftrag = None
+                self.ruhig.clear()
             start, t0 = self.ist, self.mono()
             while True:
                 f = 1.0 if dauer <= 0 else min(1.0, (self.mono() - t0) / dauer)
                 s = f * f * (3 - 2 * f)
                 self.ist = start + (ziel - start) * s
-                self._schreiben(roh(self.ist, self.max_roh))
+                if not self._schreiben(roh(self.ist, self.max_roh)):
+                    self.ist = prozent(self.roh, self.max_roh)   # Rest der Blende nicht weiter versuchen (busctl je Schritt)
+                    break
                 if f >= 1.0:
+                    self.fehler = False
                     break
                 with self._cv:
                     if self._auftrag is not None or self._ende:
@@ -269,7 +341,7 @@ def holen(port, stand, timeout=ANFRAGE_S):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(req, timeout=timeout) as r:
         d = json.loads(r.read(65536).decode("utf-8"))
-    if not isinstance(d, dict) or not isinstance(d.get("stand"), int):
+    if not isinstance(d, dict) or type(d.get("stand")) is not int or not 0 <= d["stand"] < STAND_MAX:
         raise ValueError("unerwartete Antwort")
     return d
 
@@ -279,7 +351,8 @@ class Licht:
 
     Die Ausgangshelligkeit wird vor dem ersten eigenen Schreiben dauerhaft gemerkt (state_datei). Liegt beim Start schon
     eine Datei, stammt sie von einem Lauf, der nicht aufgeraeumt hat (Absturz, kill -9, Neustart): sie gilt, der aktuelle
-    Wert ist dann ein von uns geschriebener."""
+    Wert ist dann ein von uns geschriebener. Die Datei verschwindet erst, wenn die Ausgangshelligkeit wieder geschrieben ist
+    (Rueckkehr fertig oder sofort() beim Beenden) - ein Ende mitten in der Rueckkehr verliert sie nicht."""
 
     def __init__(self, blende, start_roh, state_datei=None, log=log):
         self.blende = blende
@@ -289,6 +362,7 @@ class Licht:
         self.alt = ausgang_lesen(state_datei, blende.max_roh) if state_datei else None   # Rest eines frueheren Laufs
         self.ausgang = self.alt if self.alt is not None else start_roh
         self.gemerkt = self.alt is not None
+        self.zurueck = None                     # Rohwert einer laufenden Rueckkehr (Automatik aus), bis sie geschrieben ist
 
     def _merken(self):
         """Vor dem ersten eigenen Schreiben: Ausgangswert sichern (nie einen selbst geschriebenen)."""
@@ -307,36 +381,50 @@ class Licht:
                 w = max(self.blende.roh, round(m * NOTFALL_ANTEIL))
             else:                               # nie gespeichert (kein Zustandsordner/nicht schreibbar): Wert aus dem Start
                 w = self.ausgang
-        return max(min(w, m), roh(LESBAR_PROZENT, m))
+        w = max(min(w, m), roh(LESBAR_PROZENT, m))
+        return roh(prozent(w, m), m)            # genau der Wert, den die Blende am Ende schreibt
 
     def _vergessen(self):
         self.gemerkt = False
         self.alt = None
+        self.zurueck = None
+        self.ausgang = self.blende.roh          # naechster Ausgangswert: die wiederhergestellte Helligkeit
         if self.state:
             try:
                 os.unlink(self.state)
             except OSError:
                 pass
 
-    def folgen(self, d):
-        z = d.get("ziel", "fehlt")
-        dauer = d.get("dauer") if isinstance(d.get("dauer"), (int, float)) and not isinstance(d.get("dauer"), bool) else 2.0
-        if isinstance(z, (int, float)) and not isinstance(z, bool) and math.isfinite(z):
-            if not self.steuert:
-                self._merken()
-            self.steuert = True
-            self.blende.ziel(z, min(max(dauer, 0.0), 30.0))
-        elif z is None and (self.steuert or self.alt is not None):   # Automatik aus: zurueck zur Ausgangshelligkeit, dann Ruhe
-            self.steuert = False
-            self.blende.ziel(prozent(self.wiederherstellen_roh(), self.blende.max_roh), ZURUECK_S)
+    def _rueckkehr_pruefen(self):
+        """Rueckkehr fertig (Blende ruht, Wert geschrieben)? Dann erst die Datei entfernen."""
+        b = self.blende
+        if self.zurueck is not None and b.ruhig.is_set() and not b.fehler and b.roh == self.zurueck:
             self._vergessen()
+
+    def folgen(self, d):
+        self._rueckkehr_pruefen()
+        z = d.get("ziel", "fehlt")
+        zahl = _zahl(z)
+        dauer = _zahl(d.get("dauer"))
+        dauer = 2.0 if dauer is None else min(max(dauer, 0.0), 30.0)
+        if zahl is not None:
+            if not self.steuert:
+                self._merken()                  # bei abgebrochener Rueckkehr: Datei noch da, nichts neu schreiben
+            self.steuert = True
+            self.zurueck = None
+            self.blende.ziel(zahl, dauer)
+        elif z is None and (self.steuert or (self.alt is not None and self.zurueck is None)):
+            self.steuert = False                # Automatik aus: zurueck zur Ausgangshelligkeit, dann Ruhe
+            self.zurueck = self.wiederherstellen_roh()
+            self.blende.ziel(prozent(self.zurueck, self.blende.max_roh), ZURUECK_S)
         # sonst (fehlender oder ungueltiger Wert): nichts aendern
 
     def zuruecksetzen(self):
-        if self.steuert or self.alt is not None:
-            w = self.wiederherstellen_roh()
+        if self.steuert or self.alt is not None or self.zurueck is not None:
+            w = self.zurueck if self.zurueck is not None else self.wiederherstellen_roh()
             self.steuert = False
-            self.blende.beenden(2.0)             # erst die Blende stoppen, dann zuruecksetzen
+            self.zurueck = w
+            self.blende.beenden(2.0)             # erst die Blende stoppen, dann zuruecksetzen (auch eine laufende Rueckkehr)
             try:
                 self.blende.sofort(w)
             except OSError:
@@ -367,26 +455,40 @@ def main(argv=None):
     blende.starten()
 
     def ende(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)     # kein zweites zuruecksetzen() mitten im ersten (Sperre)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         licht.zuruecksetzen()
         sys.exit(0)
     signal.signal(signal.SIGTERM, ende)
     signal.signal(signal.SIGINT, ende)
     port = port_lesen(a.konfig, log=log)
+    schleife(licht, port)
+
+
+def schleife(licht, port, holen=holen, schlafen=time.sleep, runden=None):
+    """Hauptschleife: lange Anfrage, Antwort an Licht. Kein Fehler beendet sie (sonst Neustart ohne Zuruecksetzen);
+    runden nur fuer Tests. Schreibfehler wiederholt die Blende selbst."""
     stand, fehler = None, None
-    while True:
+    while runden is None or runden > 0:
+        if runden is not None:
+            runden -= 1
         try:
             d = holen(port, stand)
-        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as ex:   # saga-raum neu gestartet
-            if fehler != type(ex).__name__:
+        except (OSError, ValueError, RecursionError, urllib.error.URLError, http.client.HTTPException) as ex:
+            if fehler != type(ex).__name__:           # saga-raum neu gestartet o. ae.
                 fehler = type(ex).__name__
                 log(f"saga-raum nicht erreichbar ({fehler}) - neuer Versuch alle {FEHLER_PAUSE_S:.0f} s")
-            time.sleep(FEHLER_PAUSE_S)
+            schlafen(FEHLER_PAUSE_S)
             continue
         if fehler is not None:
             log("saga-raum wieder erreichbar")
             fehler = None
         stand = d["stand"]
-        licht.folgen(d)
+        try:
+            licht.folgen(d)
+        except Exception as ex:                       # darf nie vorkommen; nicht in eine Neustart-Schleife laufen
+            log(f"Antwort nicht verarbeitet ({type(ex).__name__}: {ex})")
+            schlafen(FEHLER_PAUSE_S)
 
 
 if __name__ == "__main__":

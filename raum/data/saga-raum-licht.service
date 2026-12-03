@@ -13,7 +13,12 @@ ExecStart=/usr/libexec/saga-raum/saga-raum-licht
 Restart=on-failure
 RestartSec=5
 UMask=0077
-# Nur 127.0.0.1 (saga-raum) und der System-Bus (logind); keine Geheimnisse, schreibt keine Dateien
+# Einzige Datei: die Ausgangshelligkeit (helligkeit-ausgang) im Zustandsordner ~/.local/state/saga-raum. Ohne
+# StateDirectory waere er unter ProtectSystem=strict/ProtectHome=read-only nicht beschreibbar; systemd legt ihn an,
+# macht ihn in der Sandbox beschreibbar und setzt $STATE_DIRECTORY.
+StateDirectory=saga-raum
+StateDirectoryMode=0700
+# Nur 127.0.0.1 (saga-raum) und der System-Bus (logind); keine Geheimnisse
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -174,7 +174,8 @@ def test_kopplung_start_wartet_gekoppelt_hallo():
             assert hallo[0][2] == "Bearer " + tok
             # start/status ohne Anmeldung (kein Token unterwegs)
             assert all(a[2] == "" for a in att.aufrufe if "/koppeln/" in a[1])
-            await warte_bis(lambda: att.zahl("/zustand") >= 1)
+            # gezaehlt wird beim Empfang in der Attrappe; d.zustand steht erst nach der Antwort (weiter() gibt nicht ab)
+            await warte_bis(lambda: att.zahl("/zustand") >= 1 and d.zustand is not None)
             assert d.ansicht() == "gekoppelt"                     # Bestaetigung bleibt bis "Weiter"
             await d.weiter()
             assert d.ansicht() == "ruhe"

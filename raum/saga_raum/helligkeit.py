@@ -53,14 +53,13 @@ DAEMMER_ANTEIL = 0.3
 DAUER = {"normal": 4.0, "hoch": 0.4, "runter": 3.0}
 DAUER_RUHIG = {"normal": 8.0, "hoch": 1.5, "runter": 6.0}
 STANDARD = {"an": False, "min": 10, "max": 100, "nacht_von": "22:00", "nacht_bis": "06:30"}
-_UHRZEIT = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+_UHRZEIT = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")      # nur mit fullmatch (wie sprache._minuten): kein "22:00\n"
 
 
 def minuten(hhmm):
     """"HH:MM" -> Minute des Tages, sonst None."""
-    if not isinstance(hhmm, str) or not _UHRZEIT.match(hhmm):
-        return None
-    return int(hhmm[:2]) * 60 + int(hhmm[3:])
+    m = _UHRZEIT.fullmatch(hhmm) if isinstance(hhmm, str) else None
+    return int(m[1]) * 60 + int(m[2]) if m else None
 
 
 def bereinigen(roh):
@@ -76,8 +75,9 @@ def bereinigen(roh):
             e[k] = v
     e["min"] = min(e["min"], e["max"])
     for k in ("nacht_von", "nacht_bis"):
-        if minuten(roh.get(k)) is not None:
-            e[k] = roh[k]
+        m = minuten(roh.get(k))
+        if m is not None:
+            e[k] = f"{m // 60:02d}:{m % 60:02d}"          # nur ein sauberer String landet in einstellungen.json
     return e
 
 

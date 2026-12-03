@@ -94,6 +94,20 @@ def test_bereinigen():
     assert H.bereinigen({"min": 70, "max": 40}) == dict(H.STANDARD, min=40, max=40)      # min nie ueber max
 
 
+def test_nachtzeit_nur_ganz_gueltig():
+    """3054-Pruefung: "22:00\n" ging per re.match mit $ durch. Jetzt fullmatch wie sprache._minuten (3053)."""
+    from saga_raum import sprache
+    for v in ("22:00\n", "22:00 ", " 22:00", "22:00\r", "2200", "22:0", "24:00", "7:00", "22:60", "\n", "", None, 22):
+        assert H.minuten(v) is None and sprache._minuten(v) is None, repr(v)
+    for v, m in (("00:00", 0), ("06:30", 390), ("22:00", 1320), ("23:59", 1439)):
+        assert H.minuten(v) == m == sprache._minuten(v)
+    e = H.bereinigen({"nacht_von": "22:00\n", "nacht_bis": "05:00\n"})
+    assert e["nacht_von"] == H.STANDARD["nacht_von"] and e["nacht_bis"] == H.STANDARD["nacht_bis"]
+    e = H.bereinigen({"nacht_von": "21:45", "nacht_bis": "06:05"})
+    assert (e["nacht_von"], e["nacht_bis"]) == ("21:45", "06:05")
+    assert type(e["nacht_von"]) is str
+
+
 def test_nacht_und_tageskurve():
     von, bis = H.minuten("22:00"), H.minuten("06:30")
     assert H.in_nacht(23 * 60, von, bis) and H.in_nacht(3 * 60, von, bis) and not H.in_nacht(12 * 60, von, bis)
@@ -537,6 +551,8 @@ def test_neustart_gedimmt_aus_stellt_gemerkten_wert_her(tmp):
         mp.setattr(L, "ZURUECK_S", 0.05)
         li2.folgen({"stand": 2, "ziel": None, "dauer": 0})
     assert langsam_bis(lambda: b2.ruhig.is_set() and lesen(d) == 1200)
+    assert open(st).read() == "1200"                                            # erst nach geschriebener Rueckkehr weg:
+    li2.folgen({"stand": 3, "ziel": None, "dauer": 0})                          # naechste Antwort raeumt auf
     assert not os.path.exists(st)                                               # wieder "nicht gesteuert"
     li2.zuruecksetzen()
     assert lesen(d) == 1200
@@ -566,11 +582,19 @@ def test_ausgang_fehlt_mindestens_halbes_maximum(tmp):
 
 
 def test_state_pfad_und_atomar(tmp, monkeypatch):
+    monkeypatch.delenv("STATE_DIRECTORY", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", tmp)
     assert L.state_pfad() == os.path.join(tmp, "saga-raum", "helligkeit-ausgang")
+    # 3054-Pruefung: $STATE_DIRECTORY (systemd StateDirectory=) zuerst; relatives XDG_STATE_HOME gilt nicht
+    sd = os.path.join(tmp, "sd")
+    assert L.state_pfad({"STATE_DIRECTORY": sd + ":/anders", "XDG_STATE_HOME": tmp}) == os.path.join(sd, "helligkeit-ausgang")
+    heim = os.path.join(os.path.expanduser("~"), ".local", "state", "saga-raum", "helligkeit-ausgang")
+    assert L.state_pfad({"STATE_DIRECTORY": "relativ", "XDG_STATE_HOME": "auch/relativ"}) == heim
+    assert L.state_pfad({}) == heim
     p = L.state_pfad()
     assert L.ausgang_schreiben(p, 321) and L.ausgang_lesen(p, 1500) == 321 and L.ausgang_lesen(p, 100) == 100
     assert os.listdir(os.path.dirname(p)) == ["helligkeit-ausgang"]            # keine Temp-Reste
+    assert os.stat(p).st_mode & 0o777 == 0o600
     assert L.ausgang_lesen(os.path.join(tmp, "nix"), 1500) is None
     open(p, "w").write("0")
     assert L.ausgang_lesen(p, 1500) is None
@@ -585,7 +609,7 @@ def test_endpunkt_null_schreibt_nie_roh_null(tmp):
     assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15)
     assert werte and min(werte) >= 15 and 0 not in werte
     n = len(werte)
-    for kaputt in (float("nan"), float("inf"), "x", True, [1], {}):             # ungueltig: nichts aendern
+    for kaputt in (float("nan"), float("inf"), "x", True, [1], {}, 10 ** 400, -10 ** 400):   # ungueltig: nichts aendern
         li.folgen({"stand": 2, "ziel": kaputt, "dauer": 0})
     li.folgen({"stand": 3, "dauer": 0})                                         # fehlt: nichts aendern
     time.sleep(0.1)
@@ -603,6 +627,223 @@ def test_beenden_waehrend_blende(tmp):
     assert not b._thread.is_alive()
     time.sleep(0.2)
     assert lesen(d) == 1200 and not os.path.exists(st)                          # kein spaeter Schreibschritt der Blende
+
+
+def test_ende_waehrend_rueckkehr(tmp):
+    """3054-Pruefung: SIGTERM in den 2 s der Rueckkehr liess den Wert halb dunkel (19/1500 statt 1200), die Datei war weg."""
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    li.folgen({"stand": 1, "ziel": 5, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(5, 1500))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 5.0)
+        li.folgen({"stand": 2, "ziel": None, "dauer": 0})                      # Rueckkehr laeuft ...
+    assert langsam_bis(lambda: 15 < lesen(d) < 600)
+    assert not li.steuert and li.zurueck == 1200 and open(st).read() == "1200"  # ... Datei noch da
+    li.zuruecksetzen()                                                          # ... SIGTERM mittendrin
+    assert not b._thread.is_alive()
+    time.sleep(0.2)
+    assert lesen(d) == 1200 and not os.path.exists(st)
+
+
+def test_absturz_waehrend_rueckkehr(tmp):
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    li.folgen({"stand": 1, "ziel": 5, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(5, 1500))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 5.0)
+        li.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert langsam_bis(lambda: 15 < lesen(d) < 600)
+    b.beenden(2)                                                                # kill -9 mitten in der Rueckkehr
+    halb = lesen(d)
+    assert halb < 1200 and open(st).read() == "1200"                            # Datei bleibt
+    b2 = L.Blende(L.Datei(d), 1500, halb, takt_s=0.01)
+    b2.starten()
+    li2 = L.Licht(b2, halb, st, log=lambda m: None)                             # Neustart: Rest gilt
+    li2.zuruecksetzen()
+    assert lesen(d) == 1200 and not os.path.exists(st)
+
+
+def test_rueckkehr_abgebrochen_durch_neues_ziel(tmp):
+    """Automatik aus und gleich wieder an: die Datei bleibt beim Ausgangswert, kein halber Wert wird gemerkt."""
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    li.folgen({"stand": 1, "ziel": 5, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(5, 1500))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 5.0)
+        li.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert langsam_bis(lambda: 15 < lesen(d) < 600)
+    li.folgen({"stand": 3, "ziel": 20, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(20, 1500))
+    assert open(st).read() == "1200" and li.steuert and li.zurueck is None
+    li.zuruecksetzen()
+    assert lesen(d) == 1200 and not os.path.exists(st)
+
+
+def test_zahl_overflow_und_unsinn(tmp):
+    """3054-Pruefung: math.isfinite(10**400) warf OverflowError (Neustart-Schleife ohne Zuruecksetzen)."""
+    for v in (10 ** 400, -10 ** 400, float("nan"), float("inf"), True, "5", None, [5]):
+        assert L._zahl(v) is None
+    assert L._zahl(5) == 5.0 and L._zahl(0.5) == 0.5
+    d, st, b, li = licht_mit_state(tmp, 1000)
+    li.folgen({"stand": 1, "ziel": 10 ** 400, "dauer": 10 ** 400})            # keine Ausnahme, nichts geaendert
+    assert not li.steuert and not os.path.exists(st)
+    li.folgen({"stand": 2, "ziel": 50, "dauer": 10 ** 400})                   # Dauer unsinnig: Standard 2 s
+    assert li.steuert and b.letztes == (50.0, 2.0)
+    li.folgen({"stand": 3, "ziel": 50, "dauer": -10 ** 400})
+    assert b.letztes == (50.0, 2.0)
+    b.beenden(2)
+
+
+def test_hauptschleife_faengt_alles(tmp, monkeypatch):
+    monkeypatch.setattr(L, "log", lambda m: None)
+    antworten = [RecursionError("tief"), ValueError("kaputt"), {"stand": 1, "ziel": 10 ** 400},
+                 {"stand": 2, "ziel": 50, "dauer": 0}, {"stand": 3, "ziel": 50, "dauer": 0}]
+    gefragt = []
+
+    def holen(port, stand):
+        gefragt.append(stand)
+        a = antworten.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    class Kaputt:
+        n = 0
+
+        def folgen(self, d):
+            self.n += 1
+            if d["stand"] == 2:
+                raise RuntimeError("unerwartet")
+    k = Kaputt()
+    L.schleife(k, 1, holen=holen, schlafen=lambda s: None, runden=5)
+    assert k.n == 3 and gefragt == [None, None, None, 1, 2]                  # Stand vor folgen gemerkt: kein Dauerfehler
+
+
+def test_holen_prueft_stand():
+    """Ein unsinniger Stand (zu gross, negativ, bool) wird nie gemerkt - sonst ValueError bei jeder Anfrage."""
+    import http.server
+    antwort = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            b = json.dumps(antwort).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        for st in (10 ** 400, 1 << 62, -1, True, 1.5, "3"):
+            antwort.clear()
+            antwort.update({"stand": st, "ziel": None})
+            with pytest.raises(ValueError):
+                L.holen(port, None, 5)
+        antwort.update({"stand": 7})
+        assert L.holen(port, 6, 5)["stand"] == 7
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_state_datei_symlink_und_fifo(tmp):
+    """3054-Pruefung: Temp-Datei O_EXCL|O_NOFOLLOW 0600, Lesen ohne Symlink-Folgen, kein Ordner per Symlink."""
+    ordner = os.path.join(tmp, "st", "saga-raum")
+    os.makedirs(ordner)
+    p = os.path.join(ordner, "helligkeit-ausgang")
+    ziel = os.path.join(tmp, "fremd")
+    open(ziel, "w").write("777")
+    os.symlink(ziel, p)
+    assert L.ausgang_lesen(p, 1500) is None                                   # Symlink wird nicht gelesen
+    assert L.ausgang_schreiben(p, 321)                                        # ersetzt den Link, nicht das Ziel
+    assert open(ziel).read() == "777" and not os.path.islink(p) and L.ausgang_lesen(p, 1500) == 321
+    assert sorted(os.listdir(ordner)) == ["helligkeit-ausgang"]
+    # Ordner selbst ein Symlink: nicht schreiben
+    echt = os.path.join(tmp, "echt")
+    os.makedirs(echt)
+    link = os.path.join(tmp, "st", "link")
+    os.symlink(echt, link)
+    assert not L.ausgang_schreiben(os.path.join(link, "helligkeit-ausgang"), 5)
+    assert os.listdir(echt) == []
+    # FIFO statt Datei: kein Haenger, gilt nicht
+    fifo = os.path.join(tmp, "fifo")
+    os.mkfifo(fifo)
+    assert L.ausgang_lesen(fifo, 1500) is None
+    # Licht mit Symlink als Zustandsdatei: kein fremder Wert, Ausgang ist der echte Startwert
+    os.unlink(p)
+    os.symlink(ziel, p)
+    d = backlight(tmp, "intel_backlight", "raw", 1500, 1100)
+    b = L.Blende(L.Datei(d), 1500, 1100, takt_s=0.01)
+    b.starten()
+    li = L.Licht(b, 1100, p, log=lambda m: None)
+    assert li.alt is None and li.ausgang == 1100
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15)
+    assert open(ziel).read() == "777" and L.ausgang_lesen(p, 1500) == 1100
+    li.zuruecksetzen()
+    assert lesen(d) == 1100
+
+
+class Wackel(L.Datei):
+    """Schreibt erst nach n Fehlversuchen (Kiosk-Sitzung kommt spaeter)."""
+
+    def __init__(self, pfad, n):
+        super().__init__(pfad)
+        self.n, self.versuche = n, 0
+
+    def setzen(self, w):
+        self.versuche += 1
+        if self.n > 0:
+            self.n -= 1
+            raise OSError("keine eigene Sitzung mit Sitz")
+        super().setzen(w)
+
+
+def test_wiederholung_nach_schreibfehler(tmp):
+    """3054-Pruefung: Schreibfehler wurden erst bei der naechsten Stand-Aenderung nachgeholt; je Blendenschritt ein Versuch."""
+    d = backlight(tmp, "intel_backlight", "raw", 1500, 1200)
+    w = Wackel(d, 3)
+    meldungen = []
+    b = L.Blende(w, 1500, 1200, takt_s=0.01, pause_s=0.1, log=meldungen.append)
+    b.starten()
+    st = os.path.join(tmp, "state", "helligkeit-ausgang")
+    li = L.Licht(b, 1200, st, log=lambda m: None)
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0.5})                         # lange Blende, Sitzung noch nicht da
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15, 5)        # ohne neuen Stand nachgeholt
+    assert w.versuche <= 3 + 60 and len(meldungen) == 1                       # je Fehler ein Versuch, nicht je Schritt
+    assert not b.fehler
+    # Rueckkehr mit Schreibfehlern: Datei bleibt, bis sie geschrieben ist
+    w.n = 2
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 0.05)
+        li.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    time.sleep(0.05)
+    li.folgen({"stand": 2, "ziel": None, "dauer": 0})                         # Antwort waehrend des Fehlers: Datei bleibt
+    assert os.path.exists(st)
+    assert langsam_bis(lambda: b.ruhig.is_set() and not b.fehler and lesen(d) == 1200, 5)
+    li.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert not os.path.exists(st)
+    b.beenden(2)
+
+
+def test_logind_sucht_nicht_je_schritt():
+    """Ohne Kiosk-Sitzung (Linger: Dienst vor seat0 gestartet) kein ListSessions je Blendenschritt."""
+    uhr = Uhr(0)
+    lauf = Lauf([["25", 1000, "raum", "", "/org/freedesktop/login1/session/_325"]])
+    lg = L.Logind("intel_backlight", lauf=lauf, uid=1000, mono=uhr.mono)
+    for _ in range(20):
+        with pytest.raises(OSError):
+            lg.setzen(15)
+    assert sum("ListSessions" in c for c in lauf.aufrufe) == 1
+    uhr.weiter(L.SUCHE_PAUSE_S + 0.1)
+    lauf.sitzungen.append(["2", 1000, "raum", "seat0", "/org/freedesktop/login1/session/_32"])
+    lg.setzen(15)                                                             # Sitzung da: gefunden und gemerkt
+    lg.setzen(16)
+    assert sum("ListSessions" in c for c in lauf.aufrufe) == 2 and lauf.aufrufe[-1][-1] == "16"
 
 
 class Lauf:
@@ -671,6 +912,11 @@ def test_unit_und_paket():
     unit = open(os.path.join(hier, "data", "saga-raum-licht.service")).read()
     assert "ExecStart=/usr/libexec/saga-raum/saga-raum-licht" in unit and "WantedBy=default.target" in unit
     assert "Restart=on-failure" in unit and "Restart=always" not in unit                # ohne Backlight Ende mit 0, kein Neustart
+    # 3054-Pruefung: ohne StateDirectory ist unter ProtectSystem=strict/ProtectHome=read-only nichts schreibbar
+    dienst = unit.split("[Service]")[1].split("[Install]")[0].splitlines()
+    assert "StateDirectory=saga-raum" in dienst and "StateDirectoryMode=0700" in dienst
+    assert "ProtectSystem=strict" in dienst and "ProtectHome=read-only" in dienst
+    assert "schreibt keine Dateien" not in unit
     spec = open(os.path.join(hier, "saga-raum.spec")).read()
     assert "saga-raum-licht.service" in spec and "data/saga-raum-licht " in spec
     abschnitt, kopf = {}, ""                                                   # %install/%files getrennt pruefen

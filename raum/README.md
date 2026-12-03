@@ -242,8 +242,12 @@ eingeschaltet (Standard aus), regelt das Display seine Bildschirmhelligkeit selb
 Schreiben darf `saga-raum` nicht (`ProtectKernelTunables`, kein root). Das übernimmt der User-Dienst `saga-raum-licht`
 des Kiosk-Benutzers: Er holt den Zielwert von `GET http://127.0.0.1:<port>/api/helligkeit` und setzt ihn über logind
 (`org.freedesktop.login1.Session.SetBrightness`), was der Besitzer einer Sitzung auf `seat0` ohne root darf. Es gibt
-also keine udev-Regel und keine neue Gruppe. Ist die Automatik aus, kehrt er einmal zur Helligkeit zurück, die bei
-seinem Start eingestellt war, ebenso beim Beenden.
+also keine udev-Regel und keine neue Gruppe. Ist die Automatik aus, kehrt er einmal zur Ausgangshelligkeit zurück (der
+Helligkeit vor seinem ersten eigenen Schreiben, mindestens gut lesbar), ebenso beim Beenden – auch mitten in einer Blende.
+Diesen Wert merkt er sich in `~/.local/state/saga-raum/helligkeit-ausgang` des Kiosk-Benutzers (`StateDirectory=` der
+Unit; sonst wäre in der Sandbox nichts beschreibbar) und entfernt die Datei erst, wenn die Rückkehr geschrieben ist. So
+stellt auch ein Neustart oder Absturz im gedimmten Zustand die Helligkeit wieder her. Startet der Dienst vor der
+Kiosk-Sitzung (Linger) oder scheitert das Setzen aus einem anderen Grund, versucht er es alle 5 s erneut.
 
 ```
 systemctl --user -M raum@ enable --now saga-raum-licht.service
