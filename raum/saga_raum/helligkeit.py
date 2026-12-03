@@ -114,6 +114,18 @@ def lichtanteil(lux):
     return max(0.0, min(1.0, math.log10(lux / LUX_DUNKEL) / math.log10(LUX_HELL / LUX_DUNKEL)))
 
 
+def _endlich(v):
+    """Endliche Zahl als float oder None (bool, Text, NaN, Unendlich, zu gross fuer float wie 10**400 aus
+    einstellungen.json) - ein kaputter Wert darf den Start von saga-raum nie verhindern."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _zahl(pfad, standard=None):
     try:
         with open(pfad) as f:
@@ -189,12 +201,14 @@ class Regler:
         self._letzte = None                 # mono der letzten gueltigen Messung
         self._lebt_bis = None               # mono: bis dahin gilt der Sensor als lebendig
         self._gemerkt_bis = None            # zuletzt dauerhaft gemerktes Ende (Unix-Zeit)
-        v = vertrauen_bis
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-            rest = min(float(v) - uhr(), SENSOR_VERTRAUEN_S)   # nie laenger als SENSOR_VERTRAUEN_S (Uhr springt)
-            if rest > 0:
-                self._lebt_bis = mono() + rest
-                self._gemerkt_bis = float(v)
+        v = _endlich(vertrauen_bis)
+        if v is not None:
+            rest = v - uhr()
+            # weiter in der Zukunft, als je geschrieben wird (Uhr sprang zurueck, von Hand geaendert): verwerfen - dann
+            # gilt die Uhrzeit-Kurve, die sichere Seite
+            if 0 < rest <= SENSOR_VERTRAUEN_S + MERKEN_S:
+                self._lebt_bis = mono() + min(rest, SENSOR_VERTRAUEN_S)
+                self._gemerkt_bis = v
         self._boost_bis = 0.0
         self._basis = None                  # Grundwert ohne Aktivierung (mit Hysterese)
         self._quelle = None

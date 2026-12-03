@@ -1159,15 +1159,19 @@ def test_sensor_vertrauen_uebersteht_neustart():
     messreihe(r2, u2, 0.0)
     assert r2.stand["quelle"] == "sensor" and r2.stand["ziel"] == 10
     # ohne gemerktes Vertrauen, abgelaufen oder unsinnig: Uhrzeit wie bisher
-    for v in (None, um(19), "x", True, float("nan"), float("inf")):
+    for v in (None, um(19), "x", True, float("nan"), float("inf"), 10 ** 400, -10 ** 400, [1], {"a": 1},
+              um(20) + H.SENSOR_VERTRAUEN_S + H.MERKEN_S + 60):     # 3078-Pruefung: zu weit in der Zukunft verwerfen
         u3 = Uhr(um(20), mono=5.0)
         r3 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u3.uhr, mono=u3.mono, vertrauen_bis=v)
         r3.einstellen({"an": True}, False, "Europe/Berlin")
         messreihe(r3, u3, 0.0)
         assert r3.stand["quelle"] == "uhr", v
-    # Uhr falsch (weit in der Zukunft gemerkt): hoechstens SENSOR_VERTRAUEN_S
-    r4 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u2.uhr, mono=u2.mono, vertrauen_bis=um(20) + 10 ** 9)
-    assert r4._lebt_bis - u2.mono() <= H.SENSOR_VERTRAUEN_S
+    # knapp ueber SENSOR_VERTRAUEN_S (Uhr leicht nachgestellt): gilt, aber hoechstens SENSOR_VERTRAUEN_S
+    r4 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u2.uhr, mono=u2.mono,
+                  vertrauen_bis=um(20) + H.SENSOR_VERTRAUEN_S + H.MERKEN_S / 2)
+    assert r4._lebt_bis - u2.mono() == H.SENSOR_VERTRAUEN_S
+    r5 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u2.uhr, mono=u2.mono, vertrauen_bis=um(20) + 10 ** 9)
+    assert r5._lebt_bis is None and r5._gemerkt_bis is None                 # weit in der Zukunft: verworfen
 
 
 def test_sensor_vertrauen_merken_fehler_und_dienst(tmp):
@@ -1191,6 +1195,29 @@ def test_sensor_vertrauen_merken_fehler_und_dienst(tmp):
     d.licht.messen(200.0)
     bis = Einstellungen(tmp).get("helligkeit_sensor_bis")
     assert bis == pytest.approx(time.time() + H.SENSOR_VERTRAUEN_S, abs=60)
+
+
+def test_dienst_startet_trotz_unsinn_in_einstellungen(tmp):
+    """3078-Pruefung: ein kaputter Wert in einstellungen.json (z. B. 10**400: OverflowError in math.isfinite) darf den
+    Start von saga-raum nie verhindern."""
+    from saga_raum.dienst import Dienst
+    from saga_raum.konfig import Konfig
+    from saga_raum import geheim
+    unsinn = [10 ** 400, -10 ** 400, "x", True, None, [1], {"a": 1}, 1.5, ""]
+    for v in unsinn:
+        with open(os.path.join(tmp, "einstellungen.json"), "w") as f:
+            json.dump({"helligkeit_sensor_bis": v, "theme": v, "ruhig": v, "saga_adresse": v,
+                       "helligkeit": {"an": True, "min": v, "max": v, "nacht_von": v, "nacht_bis": v}}, f)
+        d = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
+                   Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
+        assert d.licht._lebt_bis is None and d.licht.e["min"] == H.STANDARD["min"], v
+        assert d.darstellung()["theme"] == "" and d.adresse in ("", "https://x")      # "x" ist eine gueltige Adresse
+    # Gleitkomma-Unendlich im JSON-Text (1e400) ebenso
+    with open(os.path.join(tmp, "einstellungen.json"), "w") as f:
+        f.write('{"helligkeit_sensor_bis": 1e400, "helligkeit": {"an": true, "min": 1e400}}')
+    d = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
+               Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
+    assert d.licht._lebt_bis is None and d.licht.e["an"] is True
 
 
 def test_paket_startet_licht_beim_update_nicht_neu():
