@@ -10,7 +10,8 @@ Kennt kein Token. Die Ausgangshelligkeit (vor dem ersten eigenen Schreiben) wird
 Zustandsordner: $STATE_DIRECTORY der Unit = ~/.local/state/saga-raum, atomar, ohne Symlinks), damit ein Neustart oder
 Absturz in gedimmtem Zustand sie nicht verliert. "ziel": null (Automatik aus): einmal zu dieser Helligkeit zurueck
 (mindestens "gut lesbar"); die Datei wird erst entfernt, wenn die Rueckkehr wirklich geschrieben ist. Beim Beenden ebenso
-(eine laufende Rueckkehr wird sofort abgeschlossen). Fehlt die Datei: max(aktueller Wert, 50 % des Maximums). Ein
+(eine laufende Rueckkehr wird sofort abgeschlossen). Fehlt die Datei: max(aktueller Wert, 50 % des Maximums); ist sie
+nicht speicherbar: max(Startwert, 50 % des Maximums) - nach einem Absturz waere der Startwert schon gedimmt. Ein
 ungueltiger oder fehlender "ziel"-Wert aendert nichts. Schlaegt das Schreiben fehl (z. B. Kiosk-Sitzung noch nicht da),
 wird das letzte Ziel alle FEHLER_PAUSE_S erneut gesetzt. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet
 der Dienst mit 0."""
@@ -374,13 +375,16 @@ class Licht:
             self.log("Ausgangshelligkeit nicht dauerhaft speicherbar - nur im Speicher")
 
     def wiederherstellen_roh(self):
-        """Rohwert fuer "aus"/Ende: gemerkter Wert (mindestens gut lesbar); ohne Datei max(aktuell, 50 % Maximum)."""
+        """Rohwert fuer "aus"/Ende: gemerkter Wert (mindestens gut lesbar); ohne Datei max(aktuell, 50 % Maximum), war sie
+        nicht speicherbar, max(Startwert, 50 % Maximum)."""
         m = self.blende.max_roh
         w = ausgang_lesen(self.state, m) if self.state else None
         if w is None:
             if self.state and self.gemerkt:     # Datei sollte da sein, ist aber weg/unlesbar
                 w = max(self.blende.roh, round(m * NOTFALL_ANTEIL))
-            else:                               # nie gespeichert (kein Zustandsordner/nicht schreibbar): Wert aus dem Start
+            elif self.state:                    # 3078: nicht speicherbar - nach einem Absturz waere der Startwert schon
+                w = max(self.ausgang, round(m * NOTFALL_ANTEIL))   # gedimmt; ohne Nachweis mindestens die Haelfte
+            else:                               # ohne Zustandsdatei (nur Tests): Wert aus dem Start
                 w = self.ausgang
         w = max(min(w, m), roh(LESBAR_PROZENT, m))
         return roh(prozent(w, m), m)            # genau der Wert, den die Blende am Ende schreibt
@@ -496,7 +500,10 @@ def schleife(licht, port, holen=holen, schlafen=time.sleep, runden=None, port_ne
                 fehler = type(ex).__name__
                 log(f"saga-raum nicht erreichbar ({fehler}) - neuer Versuch alle {FEHLER_PAUSE_S:.0f} s")
             try:
-                if licht.steuert and jetzt - seit >= WEG_S:
+                # 3078: auch nach einem Neustart von saga-raum-licht im gedimmten Zustand (Datei eines frueheren Laufs da,
+                # steuert noch False) - sonst bliebe das Display dunkel, solange saga-raum weg ist. folgen() laeuft so nur
+                # einmal (danach ist zurueck gesetzt).
+                if (licht.steuert or (licht.alt is not None and licht.zurueck is None)) and jetzt - seit >= WEG_S:
                     log(f"saga-raum seit {jetzt - seit:.0f} s nicht erreichbar - zurueck zur Ausgangshelligkeit")
                     licht.folgen({"ziel": None})      # vorhandener Rueckweg (Datei bleibt bis zur Bestaetigung)
                 licht.aufraeumen()

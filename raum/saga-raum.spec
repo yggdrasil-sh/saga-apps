@@ -104,6 +104,9 @@ PYTHONPATH=%{buildroot}%{_datadir}/saga-raum python3 -c "from saga_raum import s
 %systemd_postun_with_restart saga-raum.service
 # Kiosk beim Update nicht neu starten (der Bildschirm wuerde kurz schwarz); neuer Stand ab dem naechsten Start
 %systemd_postun saga-raum-kiosk.service
+# saga-raum-licht bewusst ohne %%systemd_user_postun_with_restart (Ticket 3078): sein Beenden stellt die
+# Ausgangshelligkeit her - nachts waere das Display bei jedem Update einige Sekunden hell. Neuer Stand ab dem naechsten
+# Neustart des Displays (wie audio und pegel)
 
 %files
 %license LICENSE

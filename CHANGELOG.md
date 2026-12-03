@@ -449,6 +449,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   leer; im Menü stand dann nur „Person“. Jetzt „Person · Küche“ (Name, sonst Raum). Browser-Test koppelt wie Saga ab 3056
   ohne Namen und prüft Menü und Kopfzeile.
 
+- **Raumdisplay: Helligkeit automatisch, Restfälle (3078):** Startet `saga-raum-licht` im gedimmten Zustand neu (Absturz,
+  `kill`, Neustart des Geräts), während `saga-raum` dauerhaft weg ist, geht es nach 2 Minuten ebenfalls einmal zur
+  Ausgangshelligkeit zurück (vorher blieb das Display dunkel). Ist die Zustandsdatei nicht speicherbar, gilt bei „aus“ und
+  am Ende mindestens 50 % des Maximums (nach einem Absturz wäre der Startwert schon gedimmt); ein absichtlich dunkles
+  Display mit funktionierender Zustandsdatei bleibt unverändert. Das Vertrauen in den Lichtsensor übersteht einen Neustart
+  von `saga-raum` (`helligkeit_sensor_bis` in `einstellungen.json`, höchstens stündlich geschrieben): im dunklen Raum gilt
+  danach abends weiter die Mindesthelligkeit statt der Uhrzeit-Kurve. Ein Update startet `saga-raum-licht` bewusst nicht
+  neu (das Beenden stellt die Ausgangshelligkeit her, nachts wäre das Display sonst kurz hell).
 - **Android: strenge Sperre „zweiter Faktor verlangt“** (2786, APP-API „Verlangter zweiter Faktor“): `403` mit `code: mfa_setup_required`
   (auch auf `/app/resume`) und WebSocket-Schließcode 4430 melden nicht mehr ab und löschen nichts (Geräte-Schlüssel, Zwischenspeicher,
   Chat bleiben); nichts wird wiederholt (429-Warteschlange der Anruf-Signale, Live-Kanal, Push-Verbindung, Widgets, Abgleich ruhen).

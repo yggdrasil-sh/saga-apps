@@ -18,6 +18,9 @@ Anschlag Min/Max), damit die Helligkeit nicht hin- und herpendelt.
 
 Sensor-Pruefung: Der Sensor zaehlt erst, wenn er in den letzten SENSOR_VERTRAUEN_S einmal Licht gemessen hat (> LUX_LEBT).
 Ein Sensor, der immer 0 liefert (Treiber ohne Messwerte), dunkelt das Display so nicht tagsueber ab; dann gilt die Uhrzeit.
+Das Vertrauen uebersteht einen Neustart von saga-raum (Ticket 3078): sein Ende (Unix-Zeit) steht in einstellungen.json
+("helligkeit_sensor_bis", hoechstens einmal je MERKEN_S geschrieben) - sonst gaelte nach einem Neustart im dunklen Raum
+abends die Uhrzeit-Kurve statt Min.
 
 Nachtzeit (nacht_von bis nacht_bis, Uhrzeit der Zeitzone aus /zustand): immer Min - "nachts fast aus", auch bei Licht.
 Uhrzeit ohne Sensor: tagsueber Max, in den ABEND_MIN Minuten vor der Nacht von Max auf DAEMMER_ANTEIL abfallend, in den
@@ -44,6 +47,7 @@ HYSTERESE = 8.0                  # Prozentpunkte
 LUX_DUNKEL, LUX_HELL = 1.0, 400.0
 LUX_LEBT = 0.5
 SENSOR_VERTRAUEN_S = 36 * 3600
+MERKEN_S = 3600.0                # Vertrauen hoechstens so oft dauerhaft merken (einstellungen.json, fsync)
 SENSOR_ALT_S = 60.0              # letzte gueltige Messung aelter: Uhrzeit
 SUCHEN_S = 60.0                  # fehlenden Sensor so oft neu suchen
 BOOST_S = 30.0
@@ -172,17 +176,25 @@ class Sensor:
 class Regler:
     """Zielwert der Helligkeit. stand: {stand, ziel (Prozent oder None = nicht steuern), dauer, quelle, lux}."""
 
-    def __init__(self, sensor=None, log=print, uhr=time.time, mono=time.monotonic):
+    def __init__(self, sensor=None, log=print, uhr=time.time, mono=time.monotonic, vertrauen_bis=None, merken=None):
         self.sensor = sensor if sensor is not None else Sensor()
         self.log = log
         self.uhr = uhr
         self.mono = mono
+        self.merken = merken                # merken(unix_zeit): Ende des Sensor-Vertrauens dauerhaft ablegen (3078)
         self.e = dict(STANDARD)
         self.ruhig = False
         self.zeitzone = ""
         self._werte = deque(maxlen=FENSTER)
         self._letzte = None                 # mono der letzten gueltigen Messung
         self._lebt_bis = None               # mono: bis dahin gilt der Sensor als lebendig
+        self._gemerkt_bis = None            # zuletzt dauerhaft gemerktes Ende (Unix-Zeit)
+        v = vertrauen_bis
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            rest = min(float(v) - uhr(), SENSOR_VERTRAUEN_S)   # nie laenger als SENSOR_VERTRAUEN_S (Uhr springt)
+            if rest > 0:
+                self._lebt_bis = mono() + rest
+                self._gemerkt_bis = float(v)
         self._boost_bis = 0.0
         self._basis = None                  # Grundwert ohne Aktivierung (mit Hysterese)
         self._quelle = None
@@ -214,6 +226,13 @@ class Regler:
             if self._lebt_bis is None:
                 self.log("saga-raum: Lichtsensor liefert Werte - Helligkeit nach Umgebungslicht")
             self._lebt_bis = m + SENSOR_VERTRAUEN_S
+            bis = self.uhr() + SENSOR_VERTRAUEN_S
+            if self.merken is not None and (self._gemerkt_bis is None or abs(bis - self._gemerkt_bis) >= MERKEN_S):
+                self._gemerkt_bis = bis         # auch bei Fehler: nicht bei jeder Messung erneut versuchen
+                try:
+                    self.merken(round(bis))
+                except OSError as ex:
+                    self.log(f"saga-raum: Lichtsensor-Vertrauen nicht gemerkt ({type(ex).__name__})")
 
     def aktivitaet(self):
         """Aktivierung oder Beruehrung: kurz heller. Billig (wird bei jeder Meldung der Sprachkette gerufen)."""

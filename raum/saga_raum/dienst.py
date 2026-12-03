@@ -229,7 +229,8 @@ class Dienst:
         self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
                                        an=bool(getattr(konfig, "sprache_an", False)), log=log)
         # 3054: Helligkeit - gemerkte Einstellung gilt schon vor dem ersten /zustand (auch offline)
-        self.licht = helligkeit.Regler(log=log)
+        self.licht = helligkeit.Regler(log=log, vertrauen_bis=self.einst.get("helligkeit_sensor_bis"),
+                                       merken=lambda bis: self.einst.setzen(helligkeit_sensor_bis=bis))
         self.licht.einstellen(self.einst.get("helligkeit"), self.einst.get("ruhig") is True)
         self._licht_hinweis = ""
 

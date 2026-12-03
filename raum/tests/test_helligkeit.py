@@ -1056,3 +1056,145 @@ def test_unit_und_paket():
     assert "udev" not in spec                                                  # keine udev-Regel, keine Rechte-Aenderung
     haupt = open(os.path.join(hier, "data", "saga-raum.service")).read()
     assert "ProtectKernelTunables=yes" in haupt and "/sys" not in haupt.split("[Service]")[1]
+
+
+# --- 3078: Restfaelle ---------------------------------------------------------------------------------------------------
+def test_neustart_gedimmt_saga_raum_weg_zurueck(tmp, monkeypatch):
+    """saga-raum-licht startet gedimmt neu (kill, Absturz, Reboot), saga-raum bleibt weg: Datei da, steuert False. Nach
+    WEG_S einmal der Rueckweg - vorher blieb das Display dunkel."""
+    meldungen = []
+    monkeypatch.setattr(L, "log", meldungen.append)
+    monkeypatch.setattr(L, "ZURUECK_S", 0.05)
+    d, st, b, li = licht_mit_state(tmp, 40, vorher=1200)
+    assert not li.steuert and li.alt == 1200
+    lage = []
+    w = Weg([ConnectionRefusedError("weg")], beobachten=lambda i: lage.append((li.zurueck, lesen(d), os.path.exists(st))))
+    n = int(L.WEG_S // L.FEHLER_PAUSE_S)                                      # Fehler Nr. n kommt WEG_S nach dem ersten
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=n + 40)   # danach weiter weg
+    assert lage[n] == (None, 40, True)                                        # bis WEG_S: nichts
+    assert lage[n + 1][0] == 1200                                             # dann einmal der Rueckweg
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 1200)
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=1)
+    assert not os.path.exists(st) and li.alt is None and li.zurueck is None and lesen(d) == 1200
+    assert sum("zurueck zur Ausgangshelligkeit" in m for m in meldungen) == 1
+    b.beenden(2)
+
+
+def test_ohne_datei_und_ohne_steuern_bleibt_wert(tmp, monkeypatch):
+    """Absichtlich dunkles Display (keine Datei, nie gesteuert): saga-raum weg aendert nichts."""
+    monkeypatch.setattr(L, "log", lambda m: None)
+    d, st, b, li = licht_mit_state(tmp, 40)
+    w = Weg([ConnectionRefusedError("weg")])
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=int(L.WEG_S // L.FEHLER_PAUSE_S) + 10)
+    time.sleep(0.1)
+    assert lesen(d) == 40 and li.zurueck is None and not os.path.exists(st)
+    b.beenden(2)
+
+
+def test_nicht_speicherbar_absturz_mindestens_halbes_maximum(tmp, monkeypatch):
+    """Zustandsdatei nicht schreibbar, dann Absturz gedimmt: beim Neustart gilt der gedimmte Wert nicht als Ausgang -
+    "aus" fuehrt mindestens auf 50 % des Maximums. Ein heller Startwert bleibt der Ausgang."""
+    monkeypatch.setattr(L, "ZURUECK_S", 0.05)
+    blockiert = os.path.join(tmp, "datei")
+    open(blockiert, "w").write("x")                                            # Ordner der Zustandsdatei ist eine Datei
+    st = os.path.join(blockiert, "saga-raum", "helligkeit-ausgang")
+    d = backlight(tmp, "intel_backlight", "raw", 1500, 1200)
+    b = L.Blende(L.Datei(d), 1500, 1200, takt_s=0.01)
+    b.starten()
+    li = L.Licht(b, 1200, st, log=lambda m: None)
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15) and not li.gemerkt
+    b.beenden(2)                                                                # Absturz: nichts gespeichert
+    b2 = L.Blende(L.Datei(d), 1500, 15, takt_s=0.01)
+    b2.starten()
+    li2 = L.Licht(b2, 15, st, log=lambda m: None)
+    assert li2.alt is None and li2.ausgang == 15
+    li2.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    li2.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert langsam_bis(lambda: b2.ruhig.is_set() and lesen(d) == 750)          # max(15, 50 % von 1500)
+    li2.folgen({"stand": 3, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b2.ruhig.is_set() and lesen(d) == 15)
+    li2.zuruecksetzen()                                                         # Ende ebenso
+    assert lesen(d) == 750
+    # heller Startwert, nicht speicherbar: der Startwert gilt
+    open(os.path.join(d, "brightness"), "w").write("1400")
+    b3 = L.Blende(L.Datei(d), 1500, 1400, takt_s=0.01)
+    b3.starten()
+    li3 = L.Licht(b3, 1400, st, log=lambda m: None)
+    li3.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b3.ruhig.is_set() and lesen(d) == 15)
+    li3.zuruecksetzen()
+    assert lesen(d) == 1400
+
+
+def test_speicherbar_absichtlich_dunkel_bleibt(tmp, monkeypatch):
+    """Zustandsdatei schreibbar, Display absichtlich dunkel (300): Automatik an und wieder aus fuehrt auf 300 zurueck."""
+    monkeypatch.setattr(L, "ZURUECK_S", 0.05)
+    d, st, b, li = licht_mit_state(tmp, 300)
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15) and open(st).read() == "300"
+    li.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 300)
+    b.beenden(2)
+
+
+def test_sensor_vertrauen_uebersteht_neustart():
+    """Nach einem Neustart von saga-raum im dunklen Raum (0 lx) gilt der Sensor weiter, wenn er vorher Licht gemessen hat
+    (abends Min statt Uhrzeit-Kurve). Gemerkt wird hoechstens einmal je MERKEN_S."""
+    u = Uhr(um(12))
+    gemerkt = []
+    r = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u.uhr, mono=u.mono, merken=gemerkt.append)
+    r.einstellen({"an": True}, False, "Europe/Berlin")
+    messreihe(r, u, 150.0)
+    assert len(gemerkt) == 1 and gemerkt[0] == pytest.approx(um(12) + H.SENSOR_VERTRAUEN_S, abs=60)
+    messreihe(r, u, 150.0, n=100)                                     # innerhalb einer Stunde: nicht erneut
+    assert len(gemerkt) == 1
+    u.weiter(H.MERKEN_S)
+    messreihe(r, u, 150.0)
+    assert len(gemerkt) == 2 and gemerkt[1] > gemerkt[0]
+    # Neustart abends (vor der Nacht), dunkler Raum
+    u2 = Uhr(um(20), mono=5.0)
+    r2 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u2.uhr, mono=u2.mono, vertrauen_bis=gemerkt[-1])
+    r2.einstellen({"an": True}, False, "Europe/Berlin")
+    messreihe(r2, u2, 0.0)
+    assert r2.stand["quelle"] == "sensor" and r2.stand["ziel"] == 10
+    # ohne gemerktes Vertrauen, abgelaufen oder unsinnig: Uhrzeit wie bisher
+    for v in (None, um(19), "x", True, float("nan"), float("inf")):
+        u3 = Uhr(um(20), mono=5.0)
+        r3 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u3.uhr, mono=u3.mono, vertrauen_bis=v)
+        r3.einstellen({"an": True}, False, "Europe/Berlin")
+        messreihe(r3, u3, 0.0)
+        assert r3.stand["quelle"] == "uhr", v
+    # Uhr falsch (weit in der Zukunft gemerkt): hoechstens SENSOR_VERTRAUEN_S
+    r4 = H.Regler(sensor=FakeSensor(), log=lambda m: None, uhr=u2.uhr, mono=u2.mono, vertrauen_bis=um(20) + 10 ** 9)
+    assert r4._lebt_bis - u2.mono() <= H.SENSOR_VERTRAUEN_S
+
+
+def test_sensor_vertrauen_merken_fehler_und_dienst(tmp):
+    meldungen = []
+
+    def kaputt(bis):
+        raise OSError("schreibgeschuetzt")
+    u = Uhr(um(12))
+    r = H.Regler(sensor=FakeSensor(), log=meldungen.append, uhr=u.uhr, mono=u.mono, merken=kaputt)
+    r.einstellen({"an": True}, False, "Europe/Berlin")
+    messreihe(r, u, 150.0)                                            # keine Ausnahme, einmal gemeldet
+    assert r.stand["quelle"] == "sensor" and sum("nicht gemerkt" in m for m in meldungen) == 1
+    # Dienst: Vertrauen aus einstellungen.json, Ende dorthin
+    from saga_raum.dienst import Dienst
+    from saga_raum.konfig import Konfig
+    from saga_raum import geheim
+    Einstellungen(tmp).setzen(helligkeit_sensor_bis=round(time.time()) + 3600)
+    d = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
+               Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
+    assert d.licht._lebt_bis is not None and 3500 < d.licht._lebt_bis - time.monotonic() <= 3601
+    d.licht.messen(200.0)
+    bis = Einstellungen(tmp).get("helligkeit_sensor_bis")
+    assert bis == pytest.approx(time.time() + H.SENSOR_VERTRAUEN_S, abs=60)
+
+
+def test_paket_startet_licht_beim_update_nicht_neu():
+    """3078: ein Neustart beim Update stellte nachts kurz die Ausgangshelligkeit her (bewusst kein *_with_restart)."""
+    spec = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saga-raum.spec")).read()
+    zeilen = [z for z in spec.splitlines() if not z.lstrip().startswith("#")]
+    assert not [z for z in zeilen if "saga-raum-licht" in z and "postun" in z]
