@@ -301,90 +301,191 @@
     }
   }
 
-  // --- Home Assistant (3082): Anzeigen als Wert, freigegebene Aktionen als Knopf. Ids sind Kennungen der Freigabe in Saga,
-  // nie Entitaeten. Knoepfe werden nur neu gebaut, wenn sich die Liste aendert; Sperre und Haken je id ueberleben das.
+  // --- Home Assistant (3082, Leiste 3086): freigegebene Aktionen als Knopf-Kachel, Anzeigen als Wert-Kachel in einem
+  // Raster unter beiden Spalten. Ids sind Kennungen der Freigabe in Saga, nie Entitaeten; art ist nur die Domain (fuer das
+  // Symbol), zustand der Rohwert aus HA. Aeltere Server liefern art/zustand nicht: dann Symbol neutral und wie bisher die
+  // Wirkung als zweite Zeile. Kacheln werden nur neu gebaut, wenn sich die Liste aendert; Zustand, Sperre, Haken und
+  // erwarteter Zustand je id ueberleben das.
   const HA_ZUSTAND = { on: "An", off: "Aus", playing: "Spielt", paused: "Pausiert", idle: "Bereit", standby: "Standby",
     buffering: "Lädt", open: "Offen", closed: "Geschlossen", opening: "Öffnet", closing: "Schließt", home: "Zuhause",
     not_home: "Unterwegs", heat: "Heizen", cool: "Kühlen", auto: "Automatisch", cleaning: "Reinigt", docked: "In der Station",
     returning: "Fährt zurück", unavailable: "Nicht verfügbar", unknown: "Unbekannt" };
+  // media_player ehrlich: eingeschaltet ohne Wiedergabe ist nicht "Aus"
+  const HA_MEDIEN = { off: "Aus", on: "Nichts läuft", idle: "Nichts läuft", standby: "Nichts läuft", playing: "Spielt",
+    paused: "Pausiert", buffering: "Lädt" };
+  const HA_AN = new Set(["on", "playing", "buffering", "open", "opening", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "cleaning"]);
+  // erwarteter Zustand nach einem Tipp: aus der Wirkung (Saga: raum_ki.WIRKUNG), umschalten aus dem bisherigen Zustand
+  const HA_ZIEL = { einschalten: "on", ausschalten: "off", "öffnen": "open", "schließen": "closed", abspielen: "playing",
+    pausieren: "paused" };
+  const HA_GEGENTEIL = { on: "off", off: "on", playing: "paused", paused: "playing", open: "closed", closed: "open" };
   const HA_OK_MS = 2500;        // so lange steht der Haken; so lange bleibt der Knopf auch gesperrt (Doppeltipp, "toggle")
   const HA_FEHLER_MS = 1000;    // nach einem Fehler kurz gesperrt (der Dienst sperrt dieselbe Aktion ebenfalls 1 s)
+  const HA_ERWARTET_MS = 10000; // so lange steht der erwartete Zustand hoechstens, solange HA ihn nicht bestaetigt
   const haLaeuft = new Set();
   const haOk = new Map();       // id -> Zeitpunkt, bis zu dem der Haken steht
   const haSperre = new Map();   // id -> Zeitpunkt, bis zu dem der Knopf gesperrt bleibt
+  const haErwartet = new Map(); // id -> { z: erwarteter Rohzustand, bis }
   const haZahl = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+  // Linien-Symbole (24er-Raster wie im Entwurf), nur Pfade; Farbe ueber currentColor
+  const HA_SYMBOLE = {
+    light: ["M9 18h6", "M10 22h4", "M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"],
+    scene: ["M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z", "M18 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z",
+      "M18 3v3M16.5 4.5h3"],
+    media_player: ["M9 18V5l11-2v13", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M14 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
+    switch: ["M7 7h10a5 5 0 0 1 0 10H7a5 5 0 0 1 0-10z", "M13 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
+    power: ["M18.4 6.6a9 9 0 1 1-12.8 0", "M12 2v10"],
+    thermometer: ["M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"],
+    haus: ["M3 11l9-7 9 7", "M5 10v10h14V10"],
+  };
+  function haSymbolName(x, anzeige) {
+    const a = x.art || "";
+    if (a === "light" || a === "scene" || a === "media_player") return a;
+    if (a === "switch" || a === "input_boolean") return "switch";
+    if (anzeige) return /^°|^K$/.test(x.einheit || "") ? "thermometer" : "haus";
+    return "power";
+  }
+  function haSymbol(name) {
+    const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
+    for (const [k, v] of [["viewBox", "0 0 24 24"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "ha-symbol"],
+      ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.8"], ["data-symbol", name]]) s.setAttribute(k, v);
+    for (const d of HA_SYMBOLE[name]) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.appendChild(p); }
+    return s;
+  }
+  function haZustandText(art, z) {
+    if (art === "media_player" && HA_MEDIEN[z]) return HA_MEDIEN[z];
+    return HA_ZUSTAND[z] || "";
+  }
+  // leuchtet im Akzent: eingeschaltet bzw. spielt; ein media_player, der an ist, aber nichts abspielt, nicht
+  const haLeuchtet = (z, text) => !!text && HA_AN.has(z) && text !== HA_MEDIEN.idle;
   function haWert(x) {
     if (!x.erreichbar) return "";
     const z = x.zustand || "";
-    const t = /^-?\d+(\.\d+)?$/.test(z) ? haZahl.format(Number(z)) : (HA_ZUSTAND[z] || z);
+    const t = /^-?\d+(\.\d+)?$/.test(z) ? haZahl.format(Number(z)) : (haZustandText(x.art, z) || z);
     return t && x.einheit ? t + " " + x.einheit : t;
   }
-  function haKnopfStand(b) {
-    const id = b.dataset.id, x = b._x, jetztMs = Date.now(), ok = (haOk.get(id) || 0) > jetztMs;
-    b.disabled = haLaeuft.has(id) || (haSperre.get(id) || 0) > jetztMs;
-    b.setAttribute("aria-busy", haLaeuft.has(id) ? "true" : "false");
-    b.classList.toggle("ok", ok);
-    const u = b.querySelector(".ha-unter");
-    u.textContent = ok ? "✓" : (x.wirkung || "");
-    u.hidden = !u.textContent;
+  // Erwarteter Zustand nach einem Tipp: steht, bis /zustand ihn bestaetigt oder HA_ERWARTET_MS um sind. Ein anderer Wert
+  // in dieser Zeit ueberschreibt ihn nicht (der Dienst fragt sofort nach dem Tipp neu ab, HA meldet dann oft noch den
+  // alten Zustand). "on" (Saga: zustand_erwartet) heisst eingeschaltet: bestaetigt durch alles ausser aus/nicht verfuegbar.
+  function haBestaetigt(e, z) {
+    return e === "on" ? !!z && !["off", "unavailable", "unknown"].includes(z) : z === e;
   }
-  function szenenZeichnen(z) {
+  function haErwartetAktiv(x) {
+    const e = haErwartet.get(x.id);
+    if (!e) return null;
+    if (e.bis > Date.now() && !haBestaetigt(e.z, x.zustand || "")) return e;
+    haErwartet.delete(x.id);
+    return null;
+  }
+  // Zustand einer Aktion: nur bekannte Werte (Szenen melden in HA einen Zeitstempel - nie anzeigen)
+  function haAktionZustand(x) {
+    if (x.art === "scene") return "";
+    const e = haErwartetAktiv(x);
+    return e ? e.z : x.zustand || "";
+  }
+  function haAktionText(x, z) {
+    return z === "on" && haErwartet.has(x.id) ? "An" : haZustandText(x.art, z);   // erwartet "on": eingeschaltet
+  }
+  function haKnopfStand(b) {
+    const id = b.dataset.id, x = b._x, jetztMs = Date.now(), laeuft = haLaeuft.has(id);
+    const z = haAktionZustand(x), zt = haAktionText(x, z);
+    const ok = !zt && (haOk.get(id) || 0) > jetztMs;
+    b.disabled = laeuft || (haSperre.get(id) || 0) > jetztMs;
+    b.setAttribute("aria-busy", laeuft ? "true" : "false");
+    b.classList.toggle("ok", ok && !laeuft);
+    b.classList.toggle("an", !laeuft && haLeuchtet(z, zt));
+    const unter = laeuft ? "schaltet …" : ok ? "✓" : zt || (x.art === "scene" ? "" : x.wirkung || "");
+    const u = b.querySelector(".ha-unter");
+    if (u.textContent !== unter) u.textContent = unter;
+    u.hidden = !unter;
+    b.classList.toggle("mit-unter", !!unter);
+    b.setAttribute("aria-label", x.name + (laeuft ? ", schaltet" : zt ? ", " + zt.toLowerCase() : ok ? ", erledigt"
+      : x.wirkung && x.art !== "scene" ? ": " + x.wirkung : ""));
+    // aria-pressed nur, wo der Knopf wirklich umschaltet und der Zustand an/aus bekannt ist
+    if (x.wirkung === "umschalten" && (z === "on" || z === "off") && !laeuft) b.setAttribute("aria-pressed", z === "on" ? "true" : "false");
+    else b.removeAttribute("aria-pressed");
+  }
+  function haAnzeigeStand(k) {
+    const x = k._x, t = haWert(x), w = k.querySelector(".ha-wert");
+    if (w.textContent !== (t || "–")) w.textContent = t || "–";
+    k.classList.toggle("weg", !t);
+    k.classList.toggle("an", !!t && haLeuchtet(x.zustand || "", t));
+    k.setAttribute("aria-label", x.name + ", " + (t || (x.erreichbar ? "kein Wert" : "nicht erreichbar")));
+    if (t) w.removeAttribute("aria-label"); else w.setAttribute("aria-label", x.erreichbar ? "kein Wert" : "nicht erreichbar");
+  }
+  function haStaende() {
+    document.querySelectorAll("#ha-raster .ha-aktion").forEach(haKnopfStand);
+  }
+  function leisteZeichnen(z) {
     const a = z.aktionen || [], w = z.ha_anzeigen || [];
-    zeigen("ha-karte", a.length > 0 || w.length > 0);
-    zeigen("ha-werte", w.length > 0);
-    zeigen("ha-knoepfe", a.length > 0);
-    const werte = $("ha-werte"), wm = JSON.stringify(w);
-    if (werte.dataset.marke !== wm) {           // Werte kommen mit dem Zustand-Takt; nur bei Aenderung anfassen
-      werte.dataset.marke = wm;
-      leeren(werte);
-      for (const x of w) {
-        const t = haWert(x), k = el("div", "ha-wert" + (t ? "" : " weg"));
-        const dt = el("dt", "", x.name);
-        dt.title = x.name;
-        k.appendChild(dt);
-        const dd = el("dd", "", t || "–");
-        if (!t) dd.setAttribute("aria-label", x.erreichbar ? "kein Wert" : "nicht erreichbar");
-        k.appendChild(dd);
-        werte.appendChild(k);
-      }
-    }
-    const box = $("ha-knoepfe"), am = JSON.stringify(a.map((x) => [x.id, x.name, x.wirkung]));
-    if (box.dataset.marke !== am) {
-      box.dataset.marke = am;
+    zeigen("ha-leiste", a.length > 0 || w.length > 0);
+    const box = $("ha-raster");
+    const marke = JSON.stringify([a.map((x) => [x.id, x.name, x.wirkung, x.art || ""]), w.map((x) => [x.id, x.name, x.art || "", x.einheit || ""])]);
+    if (box.dataset.marke !== marke) {
+      box.dataset.marke = marke;
       leeren(box);
       for (const x of a) {
-        const b = el("button", "ha-knopf");
+        const b = el("button", "karte ha-kachel ha-aktion");
         b.type = "button";
         b.dataset.id = x.id;
-        b._x = x;
-        b.setAttribute("aria-label", x.name + (x.wirkung ? ": " + x.wirkung : ""));
-        b.appendChild(el("span", "ha-name", x.name));
-        b.appendChild(el("span", "ha-unter"));
+        b.appendChild(haSymbol(haSymbolName(x, false)));
+        const t = el("span", "ha-text");
+        t.appendChild(el("span", "ha-name", x.name));
+        t.appendChild(el("span", "ha-unter"));
+        b.appendChild(t);
         b.addEventListener("click", () => haAusloesen(b));
         box.appendChild(b);
       }
+      for (const x of w) {                       // Anzeige: kein Knopf, nur Symbol, Name (klein) und Wert (deutlich)
+        const k = el("div", "karte ha-kachel ha-anzeige");
+        k.dataset.id = x.id;
+        k.setAttribute("role", "group");
+        k.appendChild(haSymbol(haSymbolName(x, true)));
+        const t = el("span", "ha-text");
+        t.appendChild(el("span", "ha-name", x.name));
+        t.appendChild(el("span", "ha-wert"));
+        k.appendChild(t);
+        box.appendChild(k);
+      }
     }
-    box.querySelectorAll(".ha-knopf").forEach(haKnopfStand);
+    const ax = new Map(a.map((x) => [x.id, x])), wx = new Map(w.map((x) => [x.id, x]));
+    box.querySelectorAll(".ha-aktion").forEach((b) => { b._x = ax.get(b.dataset.id); haKnopfStand(b); });
+    box.querySelectorAll(".ha-anzeige").forEach((k) => { k._x = wx.get(k.dataset.id); haAnzeigeStand(k); });
+  }
+  function haZiel(x, alt, erwartet) {
+    if (!x.art || x.art === "scene") return "";              // aeltere Server ohne Zustand: wie bisher nur der Haken
+    const z = typeof erwartet === "string" && erwartet ? erwartet
+      : x.wirkung === "umschalten" || x.wirkung === "abspielen oder pausieren" ? HA_GEGENTEIL[alt] || "" : HA_ZIEL[x.wirkung] || "";
+    return z === "on" || haZustandText(x.art, z) ? z : "";
   }
   async function haAusloesen(b) {
     const id = b.dataset.id;
     if (haLaeuft.has(id) || (haSperre.get(id) || 0) > Date.now()) return;
+    const alt = haAktionZustand(b._x);        // angezeigter Zustand (fuer umschalten)
+    haErwartet.delete(id);
     haLaeuft.add(id);
     haKnopfStand(b);
     const r = await post("/api/aktion", { id });
     const ms = r.ok ? HA_OK_MS : HA_FEHLER_MS;
     haSperre.set(id, Date.now() + ms);       // erst danach loest der Knopf wieder aus
     haLaeuft.delete(id);
+    const x = (document.querySelector('#ha-raster .ha-aktion[data-id="' + CSS.escape(id) + '"]') || b)._x;
     if (r.ok) {
-      haOk.set(id, Date.now() + HA_OK_MS);
-      // Rueckgaengig wie bei den Listen, wenn Saga die Gegen-Aktion freigegeben hat (sonst nur der Haken)
+      // erwarteten Zustand zeigen, bis HA ihn bestaetigt (hoechstens HA_ERWARTET_MS); ohne Zustand der Haken
+      const ziel = haZiel(x, alt, r.d.zustand_erwartet);
+      if (ziel) {
+        haErwartet.set(id, { z: ziel, bis: Date.now() + HA_ERWARTET_MS });
+        setTimeout(haStaende, HA_ERWARTET_MS + 50);
+      } else {
+        haOk.set(id, Date.now() + HA_OK_MS);
+      }
+      // Rueckgaengig wie bei den Listen, wenn Saga die Gegen-Aktion freigegeben hat (sonst nur die Ansage)
       if (r.d.undo) toast(r.d.sagen || "Erledigt.", r.d.undo); else setText("ha-ansage", r.d.sagen || "Erledigt.");
     } else {
       haOk.delete(id);
       toast(r.d.fehler || "Nicht möglich.");
     }
-    setTimeout(() => document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand), ms + 50);
-    document.querySelectorAll("#ha-knoepfe .ha-knopf").forEach(haKnopfStand);   // b kann inzwischen neu gebaut sein
+    setTimeout(haStaende, ms + 50);
+    haStaende();                              // b kann inzwischen neu gebaut sein
   }
 
   function timerZeichnen() {
@@ -703,7 +804,7 @@
       setText("sperre-titel", s.sperre.code === "anmeldung" ? "Anmeldung abgelehnt" : s.sperre.code === "raum_gesperrt" ? "Display gesperrt" : "Nicht verfügbar");
       setText("sperre-text", s.sperre.text || "");
     }
-    if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); szenenZeichnen(s.zustand); }
+    if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); leisteZeichnen(s.zustand); }
     themaSetzen(s, a);
     nachlesenZeichnen(s);
     spracheZeichnen(s);
@@ -712,15 +813,64 @@
     uhr();
   }
 
+  // --- Neu laden nach einem Update (3086) --------------------------------------------------------------------
+  // Nach einem Update startet nur der Dienst neu; der WebSocket verbindet sich wieder, die Seite bliebe aber die alte.
+  // Der Dienst setzt seine Version beim Ausliefern in index.html (meta saga-raum-version) und schickt sie mit jedem
+  // Zustand. Weicht sie ab, laedt sich die Seite neu, sobald niemand bedient: keine Beruehrung seit NEU_RUHE_MS, keine
+  // Bildschirmtastatur, kein Dialog, kein Gespraech, keine Karte zum Nachlesen, keine laufende Aktion, kein offenes
+  // Rueckgaengig. Vorher fragt sie die Seite einmal ab: nur wenn der Dienst wirklich die neue Version ausliefert (sonst
+  // drohten eine Fehlerseite ohne Rueckweg oder eine Schleife). Hoechstens einmal je Zielversion (sessionStorage).
+  const NEU_SCHLUESSEL = "saga-raum-neu-geladen";
+  const NEU_RUHE_MS = 15000;
+  const NEU_PAUSE_MS = 60000;   // nach einem vergeblichen Versuch so lange nicht erneut abfragen
+  const versionAus = (doc) => { const m = doc.querySelector('meta[name="saga-raum-version"]'); return (m && m.getAttribute("content")) || ""; };
+  let seitenVersion = versionAus(document);
+  let dienstVersion = "";
+  let wsOffen = false;
+  let bedientZuletzt = 0;
+  let neuVersuch = 0;
+  function versionMerken(s) {
+    if (typeof s.version !== "string" || !s.version) return;
+    if (!seitenVersion) seitenVersion = s.version;      // Seite ohne Angabe (nicht vom Dienst ausgeliefert): erste Meldung
+    dienstVersion = s.version;
+  }
+  function wirdBedient() {
+    if (Date.now() - bedientZuletzt < NEU_RUHE_MS || haLaeuft.size) return true;
+    if (!$("tastatur").hidden || ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden)) return true;
+    if (!$("toast").hidden && !$("toast-knopf").hidden) return true;
+    if (!S) return false;
+    if (S.sprache && S.sprache.phase && S.sprache.phase !== "ruhe") return true;
+    if (nachlesenSichtbar(S)) return true;
+    return S.ansicht === "einrichten" && !!Tastatur.registrieren($("feld-adresse")).wert;
+  }
+  async function neuLadenPruefen() {
+    if (!wsOffen || !dienstVersion || dienstVersion === seitenVersion || Date.now() < neuVersuch || wirdBedient()) return;
+    try { if (sessionStorage.getItem(NEU_SCHLUESSEL) === dienstVersion) return; } catch (e) { return; }
+    neuVersuch = Date.now() + NEU_PAUSE_MS;
+    try {
+      const r = await fetch("/", { cache: "no-store" });
+      const neu = r.ok ? versionAus(new DOMParser().parseFromString(await r.text(), "text/html")) : "";
+      if (neu !== dienstVersion || wirdBedient()) return;
+      sessionStorage.setItem(NEU_SCHLUESSEL, dienstVersion);
+    } catch (e) {
+      return;                                             // Dienst gerade weg oder kein sessionStorage: nicht neu laden
+    }
+    location.reload();
+  }
+
   // --- Verbindung zum Dienst ---------------------------------------------------------------------------------
   let wsWarte = 1000;
   function verbinden() {
     const ws = new WebSocket("ws://" + location.host + "/ws");
+    ws.onopen = () => { wsOffen = true; };
     ws.onmessage = (ev) => {
       wsWarte = 1000;
-      try { zeichnen(JSON.parse(ev.data)); } catch (e) { /* unlesbar: ignorieren */ }
+      let s = null;
+      try { s = JSON.parse(ev.data); zeichnen(s); } catch (e) { /* unlesbar: ignorieren */ }
+      if (s && typeof s === "object") versionMerken(s);
     };
     ws.onclose = () => {
+      wsOffen = false;
       setText("start-text", "Verbindung zum Dienst unterbrochen …");
       if (S) { $("seite").dataset.ansicht = "start"; for (const v of ANSICHTEN) zeigen("v-" + v, v === "start"); zeigen("v-nachlesen", false); }
       setTimeout(verbinden, wsWarte);
@@ -811,10 +961,11 @@
 
   async function start() {
     document.addEventListener("pointerdown", beruehrt, { capture: true, passive: true });
+    for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => { bedientZuletzt = Date.now(); }, { capture: true, passive: true });
     knoepfe();
     await Tastatur.init($("tastatur"));
     uhr();
-    setInterval(() => { uhr(); impulse(); }, 1000);
+    setInterval(() => { uhr(); impulse(); neuLadenPruefen(); }, 1000);
     verbinden();
   }
 

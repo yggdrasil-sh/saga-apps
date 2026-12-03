@@ -460,7 +460,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await page.click('#gekoppelt-weiter');
     await warteAnsicht('ruhe');
     ok('Listen und Termine', await until(async () => (await page.locator('#listen .eintrag').count()) === 3 && (await page.locator('#termine .termin').count()) >= 3));
-    ok('3082: ohne HA keine Kachel-Karte', await page.isHidden('#ha-karte'));
+    ok('3086: ohne HA keine Kachel-Leiste', await page.isHidden('#ha-leiste'));
     ok('Uhr in Zeitzone', /^\d\d:\d\d$/.test((await page.textContent('#v-ruhe .js-uhr')).trim()));
     await shot('raum-ruhezustand.png');
 
@@ -830,75 +830,169 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Mikro-Knopf weg', await page.isHidden('#mikro-knopf'));
     ok('Punkt beschriftet', ((await page.getAttribute('#punkt', 'aria-label')) || '').startsWith('Mikrofon aus'));
 
-    // --- 3082: Home Assistant im Ruhezustand: Anzeigen als Wert, Aktionen als Knopf ---
+    // --- 3082/3086: Home Assistant als Kachel-Leiste unter beiden Spalten: Aktionen als Knopf, Anzeigen als Wert ---
     {
-      const AKT = [{ id: 'a1b2c3d4', name: 'Küchenlicht an', wirkung: 'einschalten' },
-        { id: 'e5f60718', name: 'Stehlampe im Wohnzimmer neben dem großen Sofa am Fenster zum Garten hin ausschalten', wirkung: 'ausschalten' }];
-      const ANZ = [{ id: '9f8e7d6c', name: 'Temperatur', zustand: '21.5', einheit: '°C', erreichbar: true },
-        { id: '11223344', name: 'Musik', zustand: 'playing', einheit: '', erreichbar: true },
-        { id: '55667788', name: 'Luftfeuchte im Badezimmer oben unter dem Dach', zustand: '', einheit: '%', erreichbar: false }];
+      const AKT = [{ id: 'a1b2c3d4', name: 'Küchenlicht', wirkung: 'umschalten', art: 'light', zustand: 'on', erreichbar: true },
+        { id: 'e5f60718', name: 'Stehlampe im Wohnzimmer neben dem großen Sofa am Fenster zum Garten hin', wirkung: 'ausschalten', art: 'switch', zustand: 'off', erreichbar: true },
+        { id: 'c0ffee01', name: 'Gemütlich', wirkung: 'Szene aktivieren', art: 'scene', zustand: '2026-12-03T10:00:00+00:00', erreichbar: true },
+        { id: 'c0ffee02', name: 'Radio', wirkung: 'abspielen oder pausieren', art: 'media_player', zustand: 'paused', erreichbar: true }];
+      const ANZ = [{ id: '9f8e7d6c', name: 'Temperatur', zustand: '21.5', einheit: '°C', erreichbar: true, art: 'sensor' },
+        { id: '11223344', name: 'Musik', zustand: 'idle', einheit: '', erreichbar: true, art: 'media_player' },
+        { id: '55667788', name: 'Luftfeuchte im Badezimmer oben unter dem Dach', zustand: '', einheit: '%', erreichbar: false, art: 'sensor' }];
+      const mit = (liste, id, f) => liste.map((x) => (x.id === id ? Object.assign({}, x, f) : x));
+      const thema = (th) => until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
       await page.emulateMedia({ colorScheme: 'dark' });
       await ctl('/zustand_extra', {});
-      await ctl('/ha', { aktionen: AKT, anzeigen: ANZ });
-      const knoepfe = page.locator('#ha-knoepfe .ha-knopf');
-      ok('3082: Karte mit 2 Knoepfen und 3 Werten', await until(async () => (await page.isVisible('#ha-karte')) && (await knoepfe.count()) === 2
-        && (await page.locator('#ha-werte .ha-wert').count()) === 3));
+      await ctl('/ha', { aktionen: AKT, anzeigen: ANZ, warten: 0, gegen: {}, erwartet: {}, schaltet: {} });
+      const aktionen = page.locator('#ha-raster .ha-aktion');
+      const kacheln = () => page.evaluate(() => [...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => {
+        const r = k.getBoundingClientRect(), u = k.querySelector('.ha-unter'), w = k.querySelector('.ha-wert'), s = k.querySelector('svg.ha-symbol'), n = k.querySelector('.ha-name');
+        return { tag: k.tagName, id: k.dataset.id, name: n.textContent, unter: u && !u.hidden ? u.textContent : null, wert: w ? w.textContent : null,
+          wertLabel: w ? w.getAttribute('aria-label') : null, label: k.getAttribute('aria-label'), pressed: k.getAttribute('aria-pressed'), an: k.classList.contains('an'),
+          symbol: s && s.getAttribute('data-symbol'), sym: s ? [s.getAttribute('aria-hidden'), s.getAttribute('stroke'), s.getAttribute('fill')].join('|') : '',
+          x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: r.height, disabled: !!k.disabled, busy: k.getAttribute('aria-busy'),
+          ueber: k.scrollWidth > k.clientWidth + 1, zeilen: Math.round(n.clientHeight / parseFloat(getComputedStyle(n).lineHeight)) };
+      }));
+      const kachel = async (id) => (await kacheln()).find((k) => k.id === id) || {};
+      ok('3086: Leiste mit 4 Knoepfen und 3 Anzeigen', await until(async () => (await page.isVisible('#ha-leiste')) && (await aktionen.count()) === 4
+        && (await page.locator('#ha-raster .ha-anzeige').count()) === 3));
+      ok('3086: alte Karte "Zuhause" oben rechts entfaellt', (await page.locator('#ha-karte, .rechts .ha-kachel').count()) === 0);
+      ok('3086: Leiste ist nav "Zuhause"', await page.evaluate(() => { const n = document.getElementById('ha-leiste'); return n.tagName === 'NAV' && n.getAttribute('aria-label') === 'Zuhause'; }));
       ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha"]');
-      const werte = await page.evaluate(() => [...document.querySelectorAll('#ha-werte .ha-wert')].map((k) => [k.querySelector('dt').textContent, k.querySelector('dd').textContent, k.querySelector('dd').getAttribute('aria-label')]));
-      ok('3082: Werte mit Einheit, Zustand uebersetzt, nicht erreichbar als Strich', JSON.stringify(werte) === JSON.stringify([['Temperatur', '21,5 °C', null], ['Musik', 'Spielt', null],
-        ['Luftfeuchte im Badezimmer oben unter dem Dach', '–', 'nicht erreichbar']]), werte);
-      const kn = await page.evaluate(() => [...document.querySelectorAll('#ha-knoepfe .ha-knopf')].map((b) => { const r = b.getBoundingClientRect(), n = b.querySelector('.ha-name');
-        return { tag: b.tagName, typ: b.type, label: b.getAttribute('aria-label'), w: r.width, h: r.height, ueber: b.scrollWidth > b.clientWidth + 1,
-          zeilen: Math.round(n.clientHeight / parseFloat(getComputedStyle(n).lineHeight)), gekuerzt: n.scrollHeight > n.clientHeight + 1 }; }));
-      ok('3082: echte Knoepfe mit Namen und Wirkung als Label, mindestens 48 px', kn.every((b) => b.tag === 'BUTTON' && b.typ === 'button' && b.w >= 48 && b.h >= 48)
-        && kn[0].label === 'Küchenlicht an: einschalten', kn);
-      ok('3082: langer Name auf zwei Zeilen gekuerzt, nichts laeuft ueber', kn[1].zeilen <= 2 && kn[1].gekuerzt && !kn.some((b) => b.ueber), kn);
-      const breit = await page.evaluate(() => { const k = document.getElementById('ha-karte').getBoundingClientRect();
-        return [...document.querySelectorAll('#ha-karte .ha-wert, #ha-karte .ha-knopf')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= k.left && r.right <= k.right + 0.5; }); });
-      ok('3082: Kacheln bleiben in der Karte', breit);
-      const html = await page.evaluate(() => document.getElementById('ha-karte').outerHTML);
+      // Lage: volle Breite unter beiden Spalten, 4 je Reihe, mind. 72 px
+      const lage = () => page.evaluate(() => {
+        const r = document.querySelector('#v-ruhe .raster').getBoundingClientRect(), g = document.getElementById('ha-raster').getBoundingClientRect();
+        const l = document.getElementById('ha-leiste'), li = document.querySelector('#listen .karte'), uhr = document.querySelector('#v-ruhe .uhr').getBoundingClientRect();
+        const ks = [...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => k.getBoundingClientRect());
+        const reihen = {};
+        ks.forEach((k) => { const y = Math.round(k.top + l.scrollTop); reihen[y] = (reihen[y] || 0) + 1; });
+        return { links: g.left - r.left, rechts: r.right - g.right, unter: g.top - r.bottom, rasterH: r.height, unten: l.getBoundingClientRect().bottom, vh: innerHeight,
+          reihen: Object.keys(reihen).sort((a, b) => a - b).map((y) => reihen[y]), minH: Math.min(...ks.map((k) => k.height)),
+          breiten: [...new Set(ks.map((k) => Math.round(k.width)))], leisteH: l.clientHeight, leisteScroll: l.scrollHeight > l.clientHeight + 1,
+          listeOben: li ? li.getBoundingClientRect().top : 0, rasterUnten: r.bottom, uhrUnten: uhr.bottom, docW: document.documentElement.scrollWidth, w: innerWidth };
+      });
+      let la = await lage();
+      ok('3086: Leiste ueber die volle Breite unter beiden Spalten', Math.abs(la.links) < 1 && Math.abs(la.rechts) < 1 && la.unter >= 0 && la.unten <= la.vh, la);
+      ok('3086: hoechstens 4 je Reihe (4 + 3), gleich breit, mind. 72 px hoch', JSON.stringify(la.reihen) === '[4,3]' && la.breiten.length === 1 && la.minH >= 72, la);
+      let k = await kacheln();
+      ok('3086: Symbol je Domain (Licht, Schalter, Szene, Musik; Thermometer, Musik, neutral)',
+        JSON.stringify(k.map((x) => x.symbol)) === JSON.stringify(['light', 'switch', 'scene', 'media_player', 'thermometer', 'media_player', 'haus'])
+        && k.every((x) => x.sym === 'true|currentColor|none'), k.map((x) => [x.symbol, x.sym]));
+      ok('3086: Aktionen sind Knoepfe, Anzeigen nicht', k.slice(0, 4).every((x) => x.tag === 'BUTTON') && k.slice(4).every((x) => x.tag === 'DIV'), k.map((x) => x.tag));
+      const [licht, lampe, szene, radio] = k;
+      ok('3086: Licht an: "An" mit Akzent, aria-label mit Zustand, aria-pressed beim Umschalten',
+        licht.unter === 'An' && licht.an && licht.label === 'Küchenlicht, an' && licht.pressed === 'true', licht);
+      ok('3086: Schalter aus: "Aus" neutral, kein aria-pressed (schaltet nur aus)', lampe.unter === 'Aus' && !lampe.an && lampe.pressed === null
+        && lampe.label === lampe.name + ', aus' && AKT[1].name.startsWith(lampe.name), lampe);
+      ok('3086: Szene ohne Zustand (Zeitstempel aus HA nicht gezeigt): nur Symbol und Name', szene.unter === null && szene.label === 'Gemütlich' && !szene.an, szene);
+      ok('3086: media_player pausiert: "Pausiert", nicht an', radio.unter === 'Pausiert' && !radio.an && radio.label === 'Radio, pausiert', radio);
+      ok('3086: langer Name gekuerzt, nichts laeuft ueber', lampe.zeilen <= 1 && !k.some((x) => x.ueber), k.map((x) => [x.zeilen, x.ueber]));
+      ok('3086: Anzeigen: Wert deutsch mit Einheit, idle = "Nichts läuft", nicht erreichbar als Strich mit Label',
+        JSON.stringify(k.slice(4).map((x) => [x.name, x.wert, x.wertLabel, x.label])) === JSON.stringify([['Temperatur', '21,5 °C', null, 'Temperatur, 21,5 °C'],
+          ['Musik', 'Nichts läuft', null, 'Musik, Nichts läuft'], [ANZ[2].name, '–', 'nicht erreichbar', ANZ[2].name + ', nicht erreichbar']]), k.slice(4));
+      const farben = (id) => page.evaluate((i) => {
+        const e = document.querySelector('#ha-raster [data-id="' + i + '"]'), p = document.createElement('span');
+        p.style.color = 'var(--akzent)';
+        document.body.appendChild(p);
+        const akzent = getComputedStyle(p).color;
+        p.remove();
+        return { akzent, symbol: getComputedStyle(e.querySelector('svg')).color, rand: getComputedStyle(e).borderTopColor, text: getComputedStyle(e).color,
+          toenung: getComputedStyle(e, '::before').backgroundColor };
+      }, id);
+      let f1 = await farben('a1b2c3d4'), f2 = await farben('e5f60718');
+      ok('3086: "an" leuchtet im Akzent (Symbol, Rand, Toenung), "aus" neutral', f1.symbol === f1.akzent && f1.rand === f1.akzent && f1.toenung === f1.akzent
+        && f2.symbol === f2.text && f2.rand !== f2.akzent, { f1, f2 });
+      // media_player ehrlich: aus, nicht verfuegbar, spielt
+      for (const [z, soll, an] of [['off', 'Aus', false], ['unavailable', 'Nicht verfügbar', false], ['playing', 'Spielt', true], ['standby', 'Nichts läuft', false],
+        ['on', 'Nichts läuft', false], ['paused', 'Pausiert', false]]) {
+        await ctl('/ha', { anzeigen: mit(ANZ, '11223344', { zustand: z }) });
+        ok('3086: Anzeige media_player ' + z + ' -> ' + soll + (an ? ' (leuchtet)' : ''), await until(async () => { const x = await kachel('11223344'); return x.wert === soll && x.an === an; }, 8000),
+          await kachel('11223344'));
+      }
+      ok('3086: Anzeige "Spielt" nicht als Knopf', (await kachel('11223344')).tag === 'DIV');
+      await ctl('/ha', { anzeigen: ANZ });
+      const html = await page.evaluate(() => document.getElementById('ha-leiste').outerHTML);
       ok('3082: keine Entitaets-IDs in der Oberflaeche', !/light\.|media_player\.|sensor\.|switch\./.test(html));
-      // Knopf: waehrend der Anfrage gesperrt (kein zweites Ausloesen), danach Haken
-      await ctl('/ha', { warten: 1.2 });
-      const vorher = (await ctl('/status')).ha_ausgeloest.length;
-      await knoepfe.first().click();
-      ok('3082: Knopf waehrend der Anfrage gesperrt', await until(() => page.evaluate(() => { const b = document.querySelector('#ha-knoepfe .ha-knopf'); return b.disabled && b.getAttribute('aria-busy') === 'true'; }), 1000));
-      await knoepfe.first().click({ force: true }).catch(() => null);
-      await page.evaluate(() => document.querySelector('#ha-knoepfe .ha-knopf').click());
-      ok('3082: Knopf zeigt danach den Haken', await until(async () => (await knoepfe.first().locator('.ha-unter').textContent()) === '✓', 5000));
-      ok('3082: genau einmal ausgeloest', JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vorher)) === '["a1b2c3d4"]', (await ctl('/status')).ha_ausgeloest);
-      ok('3082: Ansage fuer Screenreader', (await page.textContent('#ha-ansage')) === 'Küchenlicht an ist erledigt.');
-      ok('3082: keine Animation am Knopf', await page.evaluate(() => [...document.querySelectorAll('#ha-karte *')].every((e) => e.getAnimations().length === 0
+      ok('3086: keine Animation in der Leiste', await page.evaluate(() => [...document.querySelectorAll('#ha-leiste, #ha-leiste *')].every((e) => e.getAnimations().length === 0
         && getComputedStyle(e).transitionDuration.split(',').every((d) => parseFloat(d) === 0))));
-      ok('3082: Haken verschwindet wieder, Knopf frei', await until(async () => (await knoepfe.first().locator('.ha-unter').textContent()) === 'einschalten'
-        && !(await knoepfe.first().isDisabled()), 5000));
+      // Fokusrahmen sichtbar (Tastatur), nicht abgeschnitten
+      await page.keyboard.press('Shift');
+      await aktionen.first().focus();
+      const fokus = await page.evaluate(() => { const b = document.activeElement, cs = getComputedStyle(b), l = document.getElementById('ha-leiste').getBoundingClientRect(), r = b.getBoundingClientRect();
+        const aussen = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+        return { fv: b.matches(':focus-visible'), stil: cs.outlineStyle, breite: parseFloat(cs.outlineWidth), drin: r.left - aussen >= l.left - 0.5 && r.top - aussen >= l.top - 0.5 }; });
+      ok('3086: Fokusrahmen sichtbar und nicht abgeschnitten', fokus.fv && fokus.stil === 'solid' && fokus.breite >= 2 && fokus.drin, fokus);
+      await page.evaluate(() => document.activeElement.blur());
+
+      // Tipp: sofort "schaltet …" (gesperrt), danach der erwartete Zustand, auch wenn HA noch kurz den alten meldet
+      // (Attrappe: "HA" meldet den neuen Zustand erst 5 s nach dem Knopf, der Dienst fragt sofort und nach 3 s ab)
+      await ctl('/ha', { warten: 1.2, schaltet: { a1b2c3d4: 'off' }, schaltet_s: 5 });
+      let vorher = (await ctl('/status')).ha_ausgeloest.length;
+      await aktionen.first().click();
+      ok('3086: waehrend der Anfrage "schaltet …", gesperrt, aria-busy', await until(async () => { const x = await kachel('a1b2c3d4');
+        return x.unter === 'schaltet …' && x.disabled && x.busy === 'true' && x.label === 'Küchenlicht, schaltet' && !x.an; }, 1000), await kachel('a1b2c3d4'));
+      await aktionen.first().click({ force: true }).catch(() => null);
+      await page.evaluate(() => document.querySelector('#ha-raster .ha-aktion').click());
+      ok('3086: nach Erfolg erwarteter Zustand (umschalten: an -> "Aus")', await until(async () => { const x = await kachel('a1b2c3d4'); return x.unter === 'Aus' && !x.an && x.busy !== 'true' && x.pressed === 'false'; }, 5000),
+        await kachel('a1b2c3d4'));
+      ok('3082: genau einmal ausgeloest', JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vorher)) === '["a1b2c3d4"]', (await ctl('/status')).ha_ausgeloest);
+      ok('3082: Ansage fuer Screenreader', (await page.textContent('#ha-ansage')) === 'Küchenlicht ist erledigt.');
+      await sleep(3500);                                    // Dienst fragt sofort und nach 3 s neu; HA meldet hier noch "on"
+      ok('3086: alter Zustand vom Server ueberschreibt den erwarteten nicht', (await kachel('a1b2c3d4')).unter === 'Aus', await kachel('a1b2c3d4'));
       await ctl('/ha', { warten: 0 });
-      // Fehler von Saga: der ehrliche Satz als Hinweis, Knopf wieder frei
+      ok('3086: HA zieht nach (Attrappe meldet "off")', await until(async () => (await ctl('/status')).ha_zustaende.a1b2c3d4 === 'off', 8000));
+      await sleep(2500);
+      ok('3086: HA bestaetigt: bleibt "Aus"', (await kachel('a1b2c3d4')).unter === 'Aus');
+      await ctl('/ha', { aktionen: AKT, schaltet: {}, schaltet_s: 0 });   // jemand schaltet wieder ein: nach der Bestaetigung gilt der Server
+      ok('3086: nach der Bestaetigung gilt der Server sofort wieder (nicht erst nach 10 s)', await until(async () => { const x = await kachel('a1b2c3d4'); return x.unter === 'An' && x.an; }, 2000), await kachel('a1b2c3d4'));
+      // zustand_erwartet der Antwort hat Vorrang vor der Wirkung; ein anderer Wert innerhalb von 10 s ueberschreibt ihn nicht,
+      // danach gilt wieder HA. Radio: pausiert, "abspielen oder pausieren" (ergaebe "Spielt"), Saga erwartet "off"
+      await ctl('/ha', { erwartet: { c0ffee02: 'off' } });
+      await page.locator('#ha-raster .ha-aktion[data-id="c0ffee02"]').click();
+      const t0 = Date.now();
+      ok('3086: zustand_erwartet der Antwort ("Aus", nicht leuchtend)', await until(async () => { const x = await kachel('c0ffee02'); return x.unter === 'Aus' && !x.an; }, 5000), await kachel('c0ffee02'));
+      await ctl('/ha', { aktionen: mit(AKT, 'c0ffee02', { zustand: 'playing' }) });       // anderer Wert, keine Bestaetigung
+      await sleep(4000);
+      ok('3086: abweichender Wert innerhalb von 10 s ueberschreibt die Erwartung nicht', (await kachel('c0ffee02')).unter === 'Aus' && Date.now() - t0 < 9500, await kachel('c0ffee02'));
+      ok('3086: nach ~10 s ohne Bestaetigung wieder der Zustand von HA', await until(async () => { const x = await kachel('c0ffee02'); return x.unter === 'Spielt' && x.an; }, 9000), await kachel('c0ffee02'));
+      ok('3086: Frist etwa 10 s', Date.now() - t0 >= 9500, Date.now() - t0);
+      // "on" erwartet: bestaetigt durch jeden Zustand ausser aus/nicht verfuegbar (z. B. "playing")
+      await ctl('/ha', { erwartet: { c0ffee02: 'on' }, aktionen: mit(AKT, 'c0ffee02', { zustand: 'off' }) });
+      await until(async () => (await kachel('c0ffee02')).unter === 'Aus' && !(await kachel('c0ffee02')).disabled, 8000);
+      await page.locator('#ha-raster .ha-aktion[data-id="c0ffee02"]').click();
+      ok('3086: erwartet "on" -> "An" mit Akzent', await until(async () => { const x = await kachel('c0ffee02'); return x.unter === 'An' && x.an; }, 5000), await kachel('c0ffee02'));
+      await ctl('/ha', { aktionen: mit(AKT, 'c0ffee02', { zustand: 'playing' }) });
+      ok('3086: HA meldet "playing": bestaetigt, "Spielt"', await until(async () => (await kachel('c0ffee02')).unter === 'Spielt', 5000), await kachel('c0ffee02'));
+      await ctl('/ha', { erwartet: {}, aktionen: AKT });
+      // Szene: Haken statt Zustand
+      await page.locator('#ha-raster .ha-aktion[data-id="c0ffee01"]').click();
+      ok('3086: Szene zeigt kurz den Haken', await until(async () => (await kachel('c0ffee01')).unter === '✓', 5000));
+      ok('3086: Haken verschwindet wieder, Szene ohne zweite Zeile', await until(async () => { const x = await kachel('c0ffee01'); return x.unter === null && !x.disabled; }, 5000));
+      // Fehler von Saga: der ehrliche Satz als Hinweis, alter Zustand, Knopf wieder frei
       await ctl('/erzwingen', { endung: '/ha/aktion', status: 502, body: { error: 'Home Assistant antwortet nicht.', code: 'raum_ha_fehler', sagen: 'Home Assistant antwortet nicht.' } });
-      await knoepfe.nth(1).click();
+      await aktionen.nth(1).click();
       ok('3082: Fehlersatz aus der Server-Antwort', await until(async () => (await page.isVisible('#toast')) && (await page.textContent('#toast-text')) === 'Home Assistant antwortet nicht.'));
-      // erwartet: Chromium meldet die 502 des lokalen Dienstes (gewollter Fehler) als Konsolenfehler - nur diese eine entfernen
       const i502 = fehler.findIndex((f) => /status of 502/.test(f));
       ok('3082: 502 des Dienstes genau einmal in der Konsole', i502 >= 0 && fehler.filter((f) => /status of 502/.test(f)).length === 1, fehler);
       if (i502 >= 0) fehler.splice(i502, 1);
-      ok('3082: nach Fehler kein Haken, Knopf nach kurzer Sperre frei', (await knoepfe.nth(1).locator('.ha-unter').textContent()) === 'ausschalten'
-        && await until(async () => !(await knoepfe.nth(1).isDisabled()), 3000));
+      ok('3086: nach Fehler alter Zustand ("Aus"), Knopf nach kurzer Sperre frei', (await kachel('e5f60718')).unter === 'Aus'
+        && await until(async () => !(await kachel('e5f60718')).disabled, 3000), await kachel('e5f60718'));
       // Rueckgaengig wie bei den Listen (Saga liefert ein Token, wenn die Gegen-Aktion freigegeben ist)
       await ctl('/ha', { gegen: { a1b2c3d4: 'e5f60718' } });
-      await until(async () => !(await knoepfe.first().isDisabled()), 5000);
+      await until(async () => !(await kachel('a1b2c3d4')).disabled, 5000);
       const vorUndo = (await ctl('/status')).ha_ausgeloest.length;
-      await knoepfe.first().click();
-      ok('3082: Toast mit Satz von Saga und Rueckgaengig', await until(async () => (await page.isVisible('#toast-knopf')) && (await page.textContent('#toast-text')) === 'Küchenlicht an ist erledigt.'));
+      await aktionen.first().click();
+      ok('3082: Toast mit Satz von Saga und Rueckgaengig', await until(async () => (await page.isVisible('#toast-knopf')) && (await page.textContent('#toast-text')) === 'Küchenlicht ist erledigt.'));
       await page.click('#toast-knopf');
       ok('3082: Rueckgaengig loest die Gegen-Aktion aus', await until(async () => JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vorUndo)) === '["a1b2c3d4","e5f60718"]'),
         (await ctl('/status')).ha_ausgeloest);
-      await ctl('/ha', { gegen: {} });
+      await ctl('/ha', { gegen: {}, aktionen: AKT });
       // Doppeltipp per Touch (250 ms Abstand, schnelle Antwort) und ein zweites Fenster: je genau ein Aufruf
       const tctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin', hasTouch: true });
       const tp = await tctx.newPage();
       await tp.goto(UI + '/');
-      await tp.waitForSelector('#ha-knoepfe .ha-knopf');
-      const tk = tp.locator('#ha-knoepfe .ha-knopf').nth(1);
+      await tp.waitForSelector('#ha-raster .ha-aktion');
+      const tk = tp.locator('#ha-raster .ha-aktion').nth(1);
       await until(async () => !(await tk.isDisabled()), 5000);
       let vor2 = (await ctl('/status')).ha_ausgeloest.length;
       await tk.tap();
@@ -907,9 +1001,9 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await sleep(1500);
       ok('3082: zwei Touch-Taps im Abstand von 250 ms loesen genau einmal aus', JSON.stringify((await ctl('/status')).ha_ausgeloest.slice(vor2)) === '["e5f60718"]',
         (await ctl('/status')).ha_ausgeloest.slice(vor2));
-      await until(async () => !(await tk.isDisabled()) && !(await knoepfe.nth(1).isDisabled()), 5000);
+      await until(async () => !(await tk.isDisabled()) && !(await aktionen.nth(1).isDisabled()), 5000);
       vor2 = (await ctl('/status')).ha_ausgeloest.length;
-      await knoepfe.nth(1).click();
+      await aktionen.nth(1).click();
       await sleep(300);
       await tk.tap();
       await sleep(1500);
@@ -918,70 +1012,96 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await tctx.close();
       fehler.splice(0, fehler.length, ...fehler.filter((f) => !/status of 409/.test(f)));
       // Wert folgt dem Zustand-Takt
-      await ctl('/ha', { anzeigen: [Object.assign({}, ANZ[0], { zustand: '22' })].concat(ANZ.slice(1)) });
-      ok('3082: Wert aktualisiert (22 °C)', await until(async () => (await page.locator('#ha-werte dd').first().textContent()) === '22 °C', 8000));
+      await ctl('/ha', { anzeigen: mit(ANZ, '9f8e7d6c', { zustand: '22' }) });
+      ok('3082: Wert aktualisiert (22 °C)', await until(async () => (await kachel('9f8e7d6c')).wert === '22 °C', 8000));
       await ctl('/ha', { anzeigen: ANZ });
-      await until(async () => (await page.locator('#ha-werte dd').first().textContent()) === '21,5 °C', 8000);
-      // Themes: lesbar (Kontrast Name und Wert gegen die Kachel) und Bilder fuer Sayuri, Hell, Dunkel
+      await until(async () => (await kachel('9f8e7d6c')).wert === '21,5 °C', 8000);
+
+      // aelterer Server (3082) ohne art/zustand/erreichbar bei Aktionen: neutrales Symbol, Wirkung als zweite Zeile, Haken
+      await ctl('/ha', { aktionen: [{ id: 'a1b2c3d4', name: 'Küchenlicht an', wirkung: 'einschalten' }], anzeigen: [{ id: '11223344', name: 'Musik', zustand: 'playing', einheit: '', erreichbar: true }] });
+      ok('3086: alter Server: Kacheln wie bisher', await until(async () => { const x = await kachel('a1b2c3d4'); return x.symbol === 'power' && x.unter === 'einschalten'; }, 8000), await kachel('a1b2c3d4'));
+      k = await kacheln();
+      ok('3086: alter Server: Label mit Wirkung, Anzeige neutral mit Wert', k[0].label === 'Küchenlicht an: einschalten' && !k[0].an && k[0].pressed === null
+        && k[1].symbol === 'haus' && k[1].wert === 'Spielt', k);
+      await until(async () => !(await kachel('a1b2c3d4')).disabled, 5000);
+      await aktionen.first().click();
+      ok('3086: alter Server: Haken nach dem Tipp', await until(async () => (await kachel('a1b2c3d4')).unter === '✓', 5000), await kachel('a1b2c3d4'));
+      ok('3086: alter Server: danach wieder die Wirkung', await until(async () => (await kachel('a1b2c3d4')).unter === 'einschalten', 5000));
+
+      // Themes: lesbar (Kontrast gegen die Kachel), "an" im Akzent; Bilder 1920x1280 mit Licht an, Schalter aus, Szene,
+      // Musik "Nichts läuft" und Temperatur
+      const BILD_AKT = [AKT[0], Object.assign({}, AKT[1], { name: 'Stehlampe' }), AKT[2]];
+      const BILD_ANZ = [ANZ[1], ANZ[0]];
+      await ctl('/ha', { aktionen: BILD_AKT, anzeigen: BILD_ANZ });
+      await until(async () => (await kacheln()).length === 5 && (await kachel('a1b2c3d4')).unter === 'An', 8000);
       const kontrastHa = () => page.evaluate(() => {
         const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
         const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
-        const k = (sel) => { const e = document.querySelector(sel); let g = null;
+        const k = (e) => { let g = null;
           for (let p = e; p && !g; p = p.parentElement) { const c = rgb(getComputedStyle(p).backgroundColor); if (c.a > 0.5) g = c; }
+          if (!g) g = rgb(getComputedStyle(document.body).backgroundColor);
           const a = lum(rgb(getComputedStyle(e).color)), b = lum(g); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
-        return Math.min(k('#ha-knoepfe .ha-name'), k('#ha-knoepfe .ha-unter'), k('#ha-werte dt'), k('#ha-werte dd'));
+        const sel = [...document.querySelectorAll('#ha-raster .ha-name, #ha-raster .ha-unter:not([hidden]), #ha-raster .ha-wert')];
+        return Math.min(...sel.map(k));
       });
-      await page.evaluate(() => { document.getElementById('toast').hidden = true; });       // Hinweis von oben nicht im Bild
-      for (const [name, schema, th] of [['sayuri', 'dark', 'sayuri'], ['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['pergament', 'dark', 'pergament']]) {
+      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+      for (const [name, schema, th] of [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri', 'dark', 'sayuri'], ['pergament', 'dark', 'pergament']]) {
         await page.emulateMedia({ colorScheme: schema });
         await ctl('/zustand_extra', th ? { theme: th } : {});
-        await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
+        await thema(th);
         await until(() => page.evaluate(() => !document.documentElement.classList.contains('pg-bau')), 8000);
         await sleep(400);
-        const k = await kontrastHa();
-        ok('3082: Kacheln lesbar im Theme ' + name + ' (Kontrast ' + k.toFixed(1) + ')', k >= 4.5, k);
-        if (['sayuri', 'hell', 'dunkel'].includes(name)) {
-          await shot('raum-ha-' + name + '.png');
-          if (SHOTS) await page.locator('#ha-karte').screenshot({ path: path.join(SHOTS, 'raum-ha-karte-' + name + '.png') });
+        const kt = await kontrastHa();
+        ok('3086: Kacheln lesbar im Theme ' + name + ' (Kontrast ' + kt.toFixed(1) + ')', kt >= 4.5, kt);
+        f1 = await farben('a1b2c3d4');
+        f2 = await farben('e5f60718');
+        ok('3086: Theme ' + name + ': "an" im Akzent des Themes, "aus" neutral', f1.symbol === f1.akzent && f1.rand === f1.akzent && f2.symbol !== f2.akzent, { f1, f2 });
+        if (['saga', 'sayuri', 'pergament'].includes(name)) {
+          await page.setViewportSize({ width: 1920, height: 1280 });
+          await sleep(300);
+          la = await lage();
+          ok('3086: 1920x1280 ' + name + ': Leiste volle Breite, eine Reihe 4 + eine mit 1, nichts quer gescrollt', Math.abs(la.links) < 1 && Math.abs(la.rechts) < 1
+            && JSON.stringify(la.reihen) === '[4,1]' && la.minH >= 72 && la.docW <= la.w && la.unten <= la.vh, la);
+          await shot('raum-3086-' + name + '-1920.png');
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await sleep(300);
+          await shot('raum-3086-' + name + '-1280.png');
         }
       }
       await page.emulateMedia({ colorScheme: 'dark' });
       await ctl('/zustand_extra', {});
-      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
-      // hoechstens 12 je Liste; nur Anzeigen: keine leere Knopf-Flaeche; ganz leer: keine Karte
-      // Platz: bei 4+4 Kacheln ist die erste Liste (Titel und zwei Eintraege) ohne Scrollen sichtbar; bei 12+12 und 3+2 Bilder
-      const platz = () => page.evaluate(() => {
-        const r = document.querySelector('#v-ruhe .rechts'), k = document.getElementById('ha-karte'), i = document.getElementById('ha-inhalt');
-        const li = document.querySelectorAll('#listen .karte')[0], e = li.querySelectorAll('.eintrag');
-        return { scroll: r.scrollTop, unten: Math.min(r.getBoundingClientRect().bottom, innerHeight), titel: li.getBoundingClientRect().top,
-          zwei: e[1] ? e[1].getBoundingClientRect().bottom : 9999, karte: k.getBoundingClientRect().height, innen: i.scrollHeight > i.clientHeight + 1,
-          knopfMin: Math.min(...[...document.querySelectorAll('#ha-knoepfe .ha-knopf')].map((b) => b.getBoundingClientRect().height)) };
-      });
+      await thema('');
+      // viele Eintraege: hoechstens zwei Reihen sichtbar, darunter scrollt nur die Leiste; Listen und Uhr bleiben sichtbar
       const viele = (n, p, f) => Array.from({ length: n }, (_, i) => f(p + i, i));
-      const anz = (n) => viele(n, 'w', (id, i) => ({ id, name: ['Temperatur', 'Luftfeuchte', 'Musik', 'Strom'][i % 4] + (i > 3 ? ' ' + i : ''), zustand: String(20 + i / 2), einheit: '°C', erreichbar: true }));
-      const akt = (n) => viele(n, 'k', (id, i) => ({ id, name: ['Küchenlicht an', 'Küchenlicht aus', 'Stehlampe', 'Fernseher'][i % 4] + (i > 3 ? ' ' + i : ''), wirkung: i % 2 ? 'ausschalten' : 'einschalten' }));
-      await ctl('/zustand_extra', { theme: 'sayuri' });
-      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === 'sayuri');
-      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
-      for (const [na, nk] of [[3, 2], [4, 4], [12, 12]]) {
-        await ctl('/ha', { anzeigen: anz(na), aktionen: akt(nk) });
-        await until(async () => (await page.locator('#ha-werte .ha-wert').count()) === na && (await knoepfe.count()) === nk);
-        await sleep(300);
-        const pl = await platz();
-        if (na === 4) ok('3082: 4+4 Kacheln: erste Liste mit Titel und zwei Eintraegen ohne Scrollen sichtbar', pl.scroll === 0 && pl.zwei <= pl.unten && !pl.innen, pl);
-        if (na === 12) ok('3082: 12+12: Karte hoechstens 50vh, Inhalt scrollt in der Karte, Liste sichtbar', pl.karte <= 401 && pl.innen && pl.titel < pl.unten - 60, pl);
-        ok('3082: ' + na + '+' + nk + ': Knoepfe mindestens 48 px hoch', pl.knopfMin >= 48, pl);
-        await shot('raum-ha-sayuri-' + na + '-' + nk + '.png');
+      const anz = (n) => viele(n, 'w', (id, i) => ({ id, name: ['Temperatur', 'Luftfeuchte', 'Musik', 'Strom'][i % 4] + (i > 3 ? ' ' + i : ''), zustand: String(20 + i / 2), einheit: '°C', erreichbar: true, art: 'sensor' }));
+      const akt = (n) => viele(n, 'k', (id, i) => ({ id, name: ['Küchenlicht', 'Flurlicht', 'Stehlampe', 'Fernseher'][i % 4] + (i > 3 ? ' ' + i : ''), wirkung: 'umschalten',
+        art: ['light', 'light', 'switch', 'media_player'][i % 4], zustand: i % 3 ? 'off' : 'on', erreichbar: true }));
+      for (const [bw, bh] of [[1280, 800], [1920, 1280]]) {
+        await page.setViewportSize({ width: bw, height: bh });
+        for (const [na, nk] of [[0, 4], [3, 2], [12, 12]]) {
+          await ctl('/ha', { anzeigen: anz(na), aktionen: akt(nk) });
+          await until(async () => (await page.locator('#ha-raster .ha-anzeige').count()) === na && (await aktionen.count()) === nk);
+          await sleep(300);
+          la = await lage();
+          const h2 = 2 * la.minH + Math.max(16, 0.02 * bh) + 12;
+          if (nk === 4) ok('3086: ' + bw + 'x' + bh + ' 4 Knoepfe: eine Reihe, kein Scrollen', JSON.stringify(la.reihen) === '[4]' && !la.leisteScroll, la);
+          if (na === 12) ok('3086: ' + bw + 'x' + bh + ' 12+12: hoechstens zwei Reihen sichtbar, Leiste scrollt in sich',
+            la.leisteH <= h2 + 1 && la.leisteScroll && la.reihen.every((n) => n <= 4) && la.reihen.length === 6, la);
+          ok('3086: ' + bw + 'x' + bh + ' ' + na + '+' + nk + ': Liste und Uhr bleiben sichtbar, nichts quer gescrollt',
+            la.listeOben < la.rasterUnten - 60 && la.uhrUnten <= la.rasterUnten && la.docW <= la.w && la.minH >= 72 && la.unten <= la.vh, la);
+          if (na === 12 || (na === 3 && bw === 1920)) await shot('raum-3086-' + na + '-' + nk + '-' + bw + '.png');
+        }
       }
-      await ctl('/zustand_extra', {});
-      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+      await page.setViewportSize({ width: 1280, height: 800 });
       // wie Saga: hoechstens 20 Aktionen und 12 Anzeigen
       await ctl('/ha', { aktionen: akt(25), anzeigen: anz(15) });
-      ok('3082: hoechstens 20 Knoepfe und 12 Werte (Grenzen von Saga)', await until(async () => (await knoepfe.count()) === 20 && (await page.locator('#ha-werte .ha-wert').count()) === 12));
+      ok('3082: hoechstens 20 Knoepfe und 12 Werte (Grenzen von Saga)', await until(async () => (await aktionen.count()) === 20 && (await page.locator('#ha-raster .ha-anzeige').count()) === 12));
       await ctl('/ha', { aktionen: [] });
-      ok('3082: nur Anzeigen: Knopf-Bereich verborgen', await until(async () => (await page.isHidden('#ha-knoepfe')) && (await page.isVisible('#ha-werte'))));
+      ok('3086: nur Anzeigen: Leiste nur mit Anzeigen', await until(async () => (await aktionen.count()) === 0 && (await page.isVisible('#ha-leiste'))));
+      const mitLeiste = (await lage()).rasterH;
       await ctl('/ha', { aktionen: [], anzeigen: [] });
-      ok('3082: leere Listen: keine Karte, kein Rahmen', await until(() => page.isHidden('#ha-karte')));
+      ok('3086: ohne Aktionen und Anzeigen: keine Leiste, Spalten bekommen den Platz', await until(() => page.isHidden('#ha-leiste'))
+        && await until(async () => (await page.evaluate(() => document.querySelector('#v-ruhe .raster').getBoundingClientRect().height)) > mitLeiste + 50));
     }
 
     // --- Gesperrt / Offline ---
@@ -998,6 +1118,51 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await shot('raum-offline.png');
     await ctl('/aufheben', {});
     await warteAnsicht('ruhe', 15000);
+
+    // --- 3086: nach einem Update des Dienstes laedt sich die Seite selbst neu, aber nur im Ruhezustand und einmal ---
+    {
+      const meta = () => page.evaluate(() => document.querySelector('meta[name="saga-raum-version"]').getAttribute('content'));
+      const alt = () => page.evaluate(() => window.__alteSeite === 1);
+      await warteAnsicht('ruhe', 15000);
+      ok('3086: Seite traegt die Version des Dienstes', (await meta()) === 'raum/9.9.9-test', await meta());
+      await page.evaluate(() => { window.__alteSeite = 1; document.getElementById('toast').hidden = true; });
+      let ladungen = 0;
+      page.on('load', () => { ladungen++; });
+      await page.mouse.click(5, 300);                         // gerade beruehrt: erst nach 15 s Ruhe neu laden
+      await ctl('/version', { version: 'raum/9.9.10-test' });
+      await sleep(5000);
+      ok('3086: kurz nach einer Beruehrung kein Neuladen', (await alt()) && ladungen === 0);
+      await page.evaluate(() => document.getElementById('menue-knopf').click());   // Dialog offen (ohne neue Beruehrung)
+      await sleep(12000);
+      ok('3086: offenes Menue: kein Neuladen', (await alt()) && ladungen === 0);
+      await page.evaluate(() => document.getElementById('m-schliessen').click());
+      ok('3086: im Ruhezustand neu geladen', await until(async () => !(await alt()) && ladungen === 1, 8000), ladungen);
+      ok('3086: neue Seite mit neuer Version', (await meta()) === 'raum/9.9.10-test', await meta());
+      await warteAnsicht('ruhe', 15000);
+      // keine Schleife: Die Pruefabfrage sieht die neue Seite, beim Neuladen kommt aber (z. B. aus einem Zwischenspeicher)
+      // noch die alte -> genau ein Neuladen, danach bleibt die Seite stehen. (Nur die Abfrage wird umgeschrieben: ein per
+      // route.fulfill gelieferter Dokument-Aufruf darf in Chromium keinen WebSocket zu 127.0.0.1 oeffnen.)
+      await page.route(UI + '/', async (r) => {
+        if (r.request().isNavigationRequest()) return r.continue();
+        const res = await r.fetch();
+        r.fulfill({ response: res, body: (await res.text()).replace('content="raum/9.9.10-test"', 'content="raum/9.9.11-test"') });
+      });
+      await page.evaluate(() => { window.__alteSeite = 1; });
+      await ctl('/version', { version: 'raum/9.9.10-test', ws: 'raum/9.9.11-test' });
+      ok('3086: einmal neu geladen', await until(async () => !(await alt()) && ladungen === 2, 8000), ladungen);
+      await warteAnsicht('ruhe', 15000);
+      await sleep(5000);
+      ok('3086: alte Seite trotz neuer Version: kein zweites Neuladen (keine Schleife)', ladungen === 2 && (await meta()) === 'raum/9.9.10-test'
+        && (await page.evaluate(() => sessionStorage.getItem('saga-raum-neu-geladen'))) === 'raum/9.9.11-test', ladungen);
+      await page.unroute(UI + '/');
+      // Dienst meldet eine neue Version, liefert aber noch die alte Seite: nicht neu laden
+      await page.evaluate(() => { window.__alteSeite = 1; });
+      await ctl('/version', { version: 'raum/9.9.10-test', ws: 'raum/9.9.12-test' });
+      await sleep(4000);
+      ok('3086: Dienst liefert noch die alte Seite: kein Neuladen', (await alt()) && ladungen === 2, ladungen);
+      await ctl('/version', { version: 'raum/9.9.10-test' });   // wie gerade geladen: im weiteren Lauf kein Neuladen mehr
+      await warteAnsicht('ruhe', 15000);
+    }
 
     // --- Das bin ich nicht (Menue mit Rueckfrage) ---
     const vor = await ctl('/status');

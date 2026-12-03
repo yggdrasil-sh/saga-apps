@@ -77,13 +77,16 @@ class Attrappe:
         self.undo = {}
         self.code_fest = None
         # Home Assistant (3082): wie Saga ab 2962 - Listen nur mit ?kann=ha; kennt_kann=False spielt einen aelteren Server
-        self.ha_aktionen = []             # [{id, name, wirkung}]
-        self.ha_anzeigen = []             # [{id, name, zustand, einheit, erreichbar}]
+        self.ha_aktionen = []             # [{id, name, wirkung, art, zustand, erreichbar}] (3086: art/zustand/erreichbar neu)
+        self.ha_anzeigen = []             # [{id, name, zustand, einheit, erreichbar, art}]
         self.kennt_kann = True
         self.zustand_kann = []            # Query "kann" je /zustand (Tests pruefen die Anmeldung)
         self.ha_ausgeloest = []           # ids von POST /ha/aktion
         self.ha_warten = 0.0              # so lange braucht "Home Assistant" je Knopf (Sperre im Browser-Test)
         self.ha_gegen = {}                # id -> id der freigegebenen Gegen-Aktion (dann gibt es ein Rueckgaengig-Token)
+        self.ha_erwartet = {}             # 3086: id -> "zustand_erwartet" der Antwort (fehlt = aelterer Server)
+        self.ha_schaltet = {}             # 3086: id -> neuer Zustand, den "HA" nach dem Knopf meldet (fehlt = unveraendert)
+        self.ha_schaltet_s = 0.0          # 3086: ... erst nach so vielen Sekunden (bis dahin meldet /zustand den alten)
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
         self.sprache_antworten = []
         self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
@@ -284,12 +287,19 @@ class Attrappe:
         self.ha_ausgeloest.append(aid)
         if self.ha_warten:
             await asyncio.sleep(self.ha_warten)
+        if aid in self.ha_schaltet:
+            if self.ha_schaltet_s:
+                asyncio.get_running_loop().call_later(self.ha_schaltet_s, x.__setitem__, "zustand", self.ha_schaltet[aid])
+            else:
+                x["zustand"] = self.ha_schaltet[aid]
         tok = None
         if self.ha_gegen.get(aid):                # wie raum_ki.ha_ausfuehren: Token nur mit freigegebener Gegen-Aktion
             tok = "rg_" + secrets.token_urlsafe(18)
             self.undo[tok] = ("ha", self.ha_gegen[aid], None)
-        return web.json_response({"ok": True, "aktion": x["name"], "sagen": x["name"] + " ist erledigt.", "rueckgaengig": tok,
-                                  "gueltig": 60 if tok else None})
+        d = {"ok": True, "aktion": x["name"], "sagen": x["name"] + " ist erledigt.", "rueckgaengig": tok, "gueltig": 60 if tok else None}
+        if aid in self.ha_erwartet:
+            d["zustand_erwartet"] = self.ha_erwartet[aid]
+        return web.json_response(d)
 
     async def h_entkoppeln(self, request):
         h = request.headers.get("Authorization", "")

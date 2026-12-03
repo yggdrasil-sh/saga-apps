@@ -181,3 +181,7 @@ html[data-theme="pergament"] .nl-zutaten, html[data-theme="pergament"] .nl-schri
 html[data-theme="pergament"] .nl-schritte li::before { font-family: "IM Fell English", Georgia, serif; font-weight: 400; background: transparent;
   color: var(--text); border: 2px solid #3a2a1a; }
 html[data-theme="pergament"] .nl-zu { border-color: transparent; }
+
+/* Kachel-Leiste Zuhause (3086): Kartenstil kommt ueber .karte; Werte in der Ziffern-Schrift des Themes (wie Uhr und Timer) */
+html[data-theme="saga"] .ha-wert { font-family: "Fraunces", Georgia, serif; }
+html[data-theme="sayuri"] .ha-wert { font-family: "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums tabular-nums; font-size: max(24px, 3.2vh); }

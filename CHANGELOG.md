@@ -8,6 +8,15 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Kachel-Leiste „Zuhause“ nach Entwurf, Seite lädt nach Updates neu (3086):** Die Home-Assistant-Kacheln
+  stehen jetzt als Leiste unter beiden Spalten (vier je Reihe, mind. 72 px, höchstens zwei Reihen sichtbar, darüber scrollt
+  die Leiste); die Karte oben rechts entfällt, die Listen bekommen den Platz zurück. Aktionen zeigen ein Symbol je Domain
+  und – mit `art`/`zustand` von neueren Servern – „An“/„Aus“ bzw. „Spielt“/„Pausiert“, „an“ im Akzent des Themes; beim Tipp
+  „schaltet …“, danach der erwartete Zustand, bis HA ihn bestätigt (höchstens 10 s), der Dienst fragt dafür 3 s nach dem
+  Tipp noch einmal ab. Anzeigen sind keine Knöpfe mehr; `media_player` zeigt ehrlich „Nichts läuft“ oder „Nicht verfügbar“
+  statt „Bereit“. Ältere Server funktionieren wie bisher. Außerdem lädt sich die Oberfläche nach einem Update des Dienstes
+  selbst neu (Version in `index.html` und im Zustand), sobald niemand bedient, höchstens einmal je Version – bisher lief
+  Firefox im Kiosk nach einem Update mit der alten Seite weiter.
 - **Raumdisplay: Home-Assistant-Kacheln im Ruhezustand (3082):** saga-raum fragt `/zustand?kann=ha` ab; Saga (ab 2962)
   liefert dann die freigegebenen Aktionen und Anzeigen dieses Displays, ältere Server ignorieren den Parameter (dann wie
   bisher). Im Ruhezustand steht oben rechts die Karte „Zuhause“: Anzeigen als Kachel mit Name und Wert (Zahlen deutsch

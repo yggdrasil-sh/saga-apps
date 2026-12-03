@@ -6,6 +6,7 @@ Schutz gegen fremde Webseiten im selben Browser und DNS-Rebinding:
   - keine CORS-Koepfe, CSP ohne fremde Quellen, Rahmen verboten
 Der Browser bekommt nie ein Token; Eingaben (z. B. das WLAN-Passwort) werden nicht geloggt."""
 import asyncio
+import html
 import json
 import os
 
@@ -38,6 +39,13 @@ def _darstellung_einsetzen(body, d):
     return body.replace(b'<html lang="de">', b'<html lang="de"' + attr.encode() + b">", 1) if attr else body
 
 
+def _version_einsetzen(body, version):
+    """3086: Version des Dienstes, der diese Seite ausliefert. Meldet der Dienst spaeter (nach einem Update und
+    Neustart) ueber den WebSocket eine andere Version, laedt sich die Seite im Ruhezustand selbst neu (app.js)."""
+    v = html.escape(str(version or ""), quote=True).encode()
+    return body.replace(b'<meta name="saga-raum-version" content="">', b'<meta name="saga-raum-version" content="' + v + b'">', 1)
+
+
 def _sicherheit(resp, port):
     h = resp.headers
     h["X-Content-Type-Options"] = "nosniff"
@@ -48,7 +56,7 @@ def _sicherheit(resp, port):
     h["Content-Security-Policy"] = (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
                                     f"connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; base-uri 'none'; "
                                     f"form-action 'none'; frame-ancestors 'none'")
-    h.setdefault("Cache-Control", "no-store")
+    h.setdefault("Cache-Control", "no-store")         # auch HTML/JS/CSS: ein Neuladen nach einem Update holt die neuen Dateien
 
 
 def app_bauen(dienst, port, ui_dir=UI_DIR):
@@ -84,7 +92,7 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
         with open(p, "rb") as f:
             body = f.read()
         if request.path in ("/", "/index.html"):
-            body = _darstellung_einsetzen(body, dienst.darstellung())
+            body = _version_einsetzen(_darstellung_einsetzen(body, dienst.darstellung()), dienst.version)
         return web.Response(body=body, content_type=_TYPEN[os.path.splitext(p)[1]].split(";")[0],
                             charset="utf-8" if "charset" in _TYPEN[os.path.splitext(p)[1]] else None)
 

@@ -19,13 +19,28 @@ Home Assistant), Gesperrt und Offline (Uhr und Timer laufen weiter).
 
 Home Assistant (3082): Das Display fragt `/zustand?kann=ha` ab. Saga (ab 2962) liefert dann die für dieses Display
 freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere Server ignorieren den Parameter, dann bleibt
-alles wie bisher. Anzeigen stehen als Kachel mit Name und Wert (mit dem Zustand-Takt aktualisiert), Aktionen als großer
-Knopf. Ein Tipp geht an den lokalen Dienst (`POST /api/aktion`, Ursprungsprüfung wie alle schreibenden Aufrufe); der
-schickt nur eine id aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion` und sperrt dieselbe Aktion danach 1 s
-(zweites Fenster). Während der Anfrage und solange der Haken steht (2,5 s) ist der Knopf gesperrt; ein Fehler zeigt den
-Satz von Saga. Liefert Saga ein Rückgängig-Token (Gegen-Aktion freigegeben), bietet der Hinweis „Rückgängig“ an, über
-denselben Weg wie bei Listen. Wie Saga höchstens 20 Aktionen und 12 Anzeigen; die Karte ist höchstens halb so hoch wie der
-Bildschirm, darüber scrollt ihr Inhalt. Ohne Einträge keine Karte.
+alles wie bisher. Aktionen und Anzeigen stehen als Kachel-Leiste „Zuhause“ unter beiden Spalten (3086, Entwurf
+`Main.dc.html`): vier Kacheln je Reihe, höchstens zwei Reihen sichtbar, darüber scrollt nur die Leiste; ohne Einträge
+keine Leiste. Aktionen sind Knöpfe mit Symbol je Domain (`art`: Licht, Szene, Musik, Schalter, sonst neutral) und Name;
+mit Zustand aus HA (`zustand`) zeigen sie „An“/„Aus“ bzw. „Spielt“/„Pausiert“, „an“ leuchtet im Akzent des Themes.
+Anzeigen sind keine Knöpfe: Symbol, Name und Wert (mit dem Zustand-Takt aktualisiert; `media_player` ehrlich: „Aus“,
+„Nichts läuft“, „Spielt“, „Pausiert“, „Nicht verfügbar“). Ältere Server ohne `art`/`zustand`: neutrales Symbol und die
+Wirkung als zweite Zeile wie bisher. Ein Tipp geht an den lokalen Dienst (`POST /api/aktion`, Ursprungsprüfung wie alle
+schreibenden Aufrufe); der schickt nur eine id aus dem letzten `/zustand` an `POST /api/raum/v1/ha/aktion`, sperrt
+dieselbe Aktion danach 1 s (zweites Fenster) und fragt `/zustand` sofort und 3 s später noch einmal ab. Während der
+Anfrage steht „schaltet …“ und der Knopf ist gesperrt; danach zeigt er den erwarteten Zustand (`zustand_erwartet` der
+Antwort, sonst aus der Wirkung), bis `/zustand` ihn bestätigt (erwartet „on“: jeder Zustand außer aus/nicht verfügbar)
+oder 10 s vergangen sind; ein anderer Wert dazwischen überschreibt ihn nicht (Szenen: 2,5 s Haken). Ein Fehler
+zeigt den Satz von Saga und den alten Zustand. Liefert Saga ein Rückgängig-Token (Gegen-Aktion freigegeben), bietet der
+Hinweis „Rückgängig“ an, über denselben Weg wie bei Listen. Wie Saga höchstens 20 Aktionen und 12 Anzeigen.
+
+Nach einem Update (3086): Ein Paket-Update startet nur `saga-raum` neu, der Kiosk-Browser verbindet sich wieder. Der
+Dienst trägt seine Version in die ausgelieferte `index.html` ein (`meta saga-raum-version`) und schickt sie mit jedem
+Zustand; weicht sie ab, lädt sich die Seite selbst neu, sobald niemand bedient (15 s ohne Berührung, keine Tastatur,
+kein Dialog, kein Gespräch, keine Karte zum Nachlesen, kein offenes Rückgängig). Vorher prüft sie, dass der Dienst die neue
+Seite wirklich ausliefert, und lädt je Zielversion höchstens einmal neu (`sessionStorage`). Alle Dateien der Oberfläche
+kommen mit `Cache-Control: no-store`. Seiten aus der Zeit vor 3086 kennen das noch nicht: nach dem ersten Update auf
+diese Version einmal den Kiosk neu starten (`systemctl restart saga-raum-kiosk`) oder das Gerät.
 
 Alle Eingabefelder nutzen eine eigene Bildschirmtastatur (`saga_raum/ui/tastatur.js`, Layouts als JSON in
 `saga_raum/ui/tastatur/`, Stufe 1: Deutsch QWERTZ). Es gibt keine `<input>`-Felder: kein System-Keyboard, keine

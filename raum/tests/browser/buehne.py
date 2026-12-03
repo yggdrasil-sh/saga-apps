@@ -81,6 +81,7 @@ async def main():
         return web.json_response({"ansicht": d.ansicht(), "phase": d.phase, "starts": att.zahl("koppeln/start"),
                                   "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
                                   "ha_ausgeloest": att.ha_ausgeloest, "zustand_kann": att.zustand_kann[-1:],
+                                  "ha_zustaende": {a["id"]: a.get("zustand") for a in att.ha_aktionen},
                                   "listen": att.listen})
 
     async def einloesen(request):
@@ -159,7 +160,29 @@ async def main():
         att.ha_anzeigen = b.get("anzeigen", att.ha_anzeigen)
         att.ha_warten = float(b.get("warten", 0))
         att.ha_gegen = b.get("gegen", att.ha_gegen)
+        att.ha_erwartet = b.get("erwartet", att.ha_erwartet)      # 3086: zustand_erwartet der Antwort je id
+        att.ha_schaltet = b.get("schaltet", att.ha_schaltet)      # 3086: Zustand, den "HA" nach dem Knopf meldet ...
+        att.ha_schaltet_s = float(b.get("schaltet_s", att.ha_schaltet_s))   # ... erst nach so vielen Sekunden
         d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
+    ws_version = [None]
+    schnappschuss = d.schnappschuss
+
+    def schnappschuss_test():
+        s = schnappschuss()
+        if ws_version[0]:
+            s["version"] = ws_version[0]
+        return s
+    d.schnappschuss = schnappschuss_test
+
+    async def version(request):
+        # 3086: Update des Dienstes nachstellen (neue Version im Zustand und in der ausgelieferten index.html); "ws" meldet
+        # im Zustand eine andere Version als die ausgelieferte Seite (Dienst liefert noch die alte Seite)
+        b = await request.json()
+        d.version = b["version"]
+        ws_version[0] = b.get("ws")
+        d.melden()
         return web.json_response({"ok": True})
 
     async def rechner_cmds(request):
@@ -184,6 +207,7 @@ async def main():
     app.router.add_post("/seite", seite)
     app.router.add_post("/erledigt", erledigt_setzen)
     app.router.add_post("/ha", ha)
+    app.router.add_post("/version", version)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

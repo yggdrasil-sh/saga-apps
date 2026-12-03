@@ -1,6 +1,8 @@
-"""Home Assistant im Ruhezustand (Bugs-DB 3082): /zustand?kann=ha, Uebernahme von "aktionen" und "ha_anzeigen" und der
-lokale Ausloese-Endpunkt POST /api/aktion (nur ids aus dem letzten /zustand, Ursprungspruefung, ehrliche Fehlersaetze)."""
+"""Home Assistant im Ruhezustand (Bugs-DB 3082, Leiste 3086): /zustand?kann=ha, Uebernahme von "aktionen" und
+"ha_anzeigen" (3086: mit art, zustand, erreichbar) und der lokale Ausloese-Endpunkt POST /api/aktion (nur ids aus dem
+letzten /zustand, Ursprungspruefung, ehrliche Fehlersaetze, erwarteter Zustand, zweite Abfrage kurz danach)."""
 import asyncio
+import html
 
 import aiohttp
 
@@ -8,10 +10,10 @@ from saga_raum.dienst import HA_AKTIONEN_MAX, HA_ANZEIGEN_MAX, TEXT_HA_UNBEKANNT
 from saga_raum.saga_api import HaFehler, Offline, einordnen
 from test_raum import UI, run, umgebung, vorkoppeln, warte_bis
 
-AKTIONEN = [{"id": "a1b2c3d4", "name": "Küchenlicht an", "wirkung": "einschalten"},
-            {"id": "e5f60718", "name": "Küchenlicht aus", "wirkung": "ausschalten"}]
-ANZEIGEN = [{"id": "9f8e7d6c", "name": "Temperatur", "zustand": "21.5", "einheit": "°C", "erreichbar": True},
-            {"id": "11223344", "name": "Musik", "zustand": "playing", "einheit": "", "erreichbar": True}]
+AKTIONEN = [{"id": "a1b2c3d4", "name": "Küchenlicht an", "wirkung": "einschalten", "art": "light", "zustand": "off", "erreichbar": True},
+            {"id": "e5f60718", "name": "Küchenlicht aus", "wirkung": "ausschalten", "art": "light", "zustand": "off", "erreichbar": True}]
+ANZEIGEN = [{"id": "9f8e7d6c", "name": "Temperatur", "zustand": "21.5", "einheit": "°C", "erreichbar": True, "art": "sensor"},
+            {"id": "11223344", "name": "Musik", "zustand": "playing", "einheit": "", "erreichbar": True, "art": "media_player"}]
 
 
 async def _betrieb(att, d, sp):
@@ -31,12 +33,29 @@ def test_bereinigen_ha_anzeigen_grenzen_und_typen():
     a = z["ha_anzeigen"]
     assert len(a) == HA_ANZEIGEN_MAX == 12 and len(z["aktionen"]) == HA_AKTIONEN_MAX == 20      # wie Saga
     assert [x["id"] for x in a[:2]] == ["id0", "7"]                        # Zahl als Text, Ungueltiges und Doppeltes weg
-    assert a[1] == {"id": "7", "name": "Zahl", "zustand": "", "einheit": "", "erreichbar": False}
+    assert a[1] == {"id": "7", "name": "Zahl", "zustand": "", "einheit": "", "erreichbar": False, "art": ""}
     assert len(a[0]["name"]) == 60 and len(a[0]["zustand"]) == 60 and len(a[0]["einheit"]) == 20 and a[0]["erreichbar"] is True
-    assert set(a[0]) == {"id", "name", "zustand", "einheit", "erreichbar"}
-    assert len(z["aktionen"][0]["wirkung"]) == 40 and set(z["aktionen"][0]) == {"id", "name", "wirkung"}
+    assert set(a[0]) == {"id", "name", "zustand", "einheit", "erreichbar", "art"}
+    assert len(z["aktionen"][0]["wirkung"]) == 40
+    assert z["aktionen"][0] == {"id": "a0", "name": "A", "wirkung": "w" * 40, "art": "", "zustand": "", "erreichbar": False}
     # aeltere Server: Felder fehlen oder sind kaputt -> leer
     assert zustand_bereinigen({})["ha_anzeigen"] == [] and zustand_bereinigen({"ha_anzeigen": "x"})["ha_anzeigen"] == []
+
+
+def test_bereinigen_art_zustand_erreichbar_3086():
+    """art nur als Domain [a-z_]{1,32} (sonst ""), zustand als Text hoechstens 60 Zeichen, erreichbar nur bei True."""
+    arten = ["light", "media_player", "input_boolean", "Light", "light.kueche", "x" * 33, 5, None, ["scene"], "lícht",
+             "scene\n", "a" * 32]                         # 12 = HA_ANZEIGEN_MAX
+    roh = [{"id": f"a{i}", "name": "A", "art": art, "zustand": "z" * 99 if i == 0 else ("on" if i % 2 else 7),
+            "erreichbar": True if i < 3 else "ja"} for i, art in enumerate(arten)]
+    z = zustand_bereinigen({"aktionen": roh, "ha_anzeigen": [dict(r, id="w" + r["id"]) for r in roh]})
+    for liste in (z["aktionen"], z["ha_anzeigen"]):
+        assert [x["art"] for x in liste] == ["light", "media_player", "input_boolean"] + [""] * 8 + ["a" * 32]
+        assert [x["erreichbar"] for x in liste] == [True] * 3 + [False] * 9
+    assert len(z["aktionen"][0]["zustand"]) == 60 and z["aktionen"][1]["zustand"] == "on" and z["aktionen"][2]["zustand"] == ""
+    # aeltere Server ohne die Felder: leer und nicht erreichbar (die Oberflaeche zeigt dann wie bisher die Wirkung)
+    alt = zustand_bereinigen({"aktionen": [{"id": "a1", "name": "Licht", "wirkung": "einschalten"}]})["aktionen"]
+    assert alt == [{"id": "a1", "name": "Licht", "wirkung": "einschalten", "art": "", "zustand": "", "erreichbar": False}]
 
 
 def test_einordnen_ha_fehler_bleibt_offline():
@@ -75,7 +94,8 @@ def test_aktion_loest_aus_und_holt_zustand():
             await _betrieb(att, d, sp)
             n = att.zahl("/zustand")
             st, r = await d.aktion("a1b2c3d4")
-            assert st == 200 and r == {"ok": True, "sagen": "Küchenlicht an ist erledigt.", "undo": None}   # ohne Gegen-Aktion
+            assert st == 200 and r == {"ok": True, "sagen": "Küchenlicht an ist erledigt.", "undo": None,   # ohne Gegen-Aktion
+                                       "zustand_erwartet": ""}                                     # aelterer Server
             assert att.ha_ausgeloest == ["a1b2c3d4"]
             assert [a[3] for a in att.aufrufe if a[1].endswith("/ha/aktion")] == [{"id": "a1b2c3d4"}]
             await warte_bis(lambda: att.zahl("/zustand") > n, timeout=3, was="sofortige Abfrage")
@@ -190,4 +210,58 @@ def test_rueckgaengig_ueber_den_bestehenden_weg():
             att.ha_aktionen = [a for a in att.ha_aktionen if a["id"] != "e5f60718"]
             st, x = await d.rueckgaengig(r["undo"])
             assert st == 400 and x["fehler"] == "Rückgängig ist nicht mehr möglich."
+    run(t())
+
+
+def test_aktion_reicht_zustand_erwartet_durch_3086():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await _betrieb(att, d, sp)
+            att.ha_erwartet = {"a1b2c3d4": "on", "e5f60718": "x" * 99}
+            st, r = await d.aktion("a1b2c3d4")
+            assert st == 200 and r["zustand_erwartet"] == "on"
+            st, r = await d.aktion("e5f60718")
+            assert st == 200 and r["zustand_erwartet"] == "x" * 60
+            att.ha_erwartet = {"a1b2c3d4": 5}
+            assert (await d.aktion("a1b2c3d4"))[1]["zustand_erwartet"] == ""
+    run(t())
+
+
+def test_zweite_abfrage_kurz_nach_dem_knopf_3086():
+    """Nach einem Knopf holt der Dienst den Zustand sofort und ha_nachfrage_s spaeter noch einmal (HA meldet den neuen
+    Zustand oft erst nach dem Dienstaufruf); mehrere Tipps kurz hintereinander planen nur eine zweite Abfrage."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await _betrieb(att, d, sp)
+            d.ha_nachfrage_s = 0.6
+            att.ha_schaltet = {"a1b2c3d4": "on"}
+            n = att.zahl("/zustand")
+            assert (await d.aktion("a1b2c3d4"))[0] == 200
+            assert (await d.aktion("e5f60718"))[0] == 200
+            await warte_bis(lambda: att.zahl("/zustand") >= n + 1, timeout=0.5, was="sofortige Abfrage")
+            await asyncio.sleep(0.3)
+            m = att.zahl("/zustand")
+            assert m <= n + 2                                            # vor der Frist keine weitere
+            await warte_bis(lambda: att.zahl("/zustand") == m + 1, timeout=1.5, was="zweite Abfrage")
+            await asyncio.sleep(1.0)
+            assert att.zahl("/zustand") == m + 1                          # genau eine (zustand_s ist 30 s)
+            assert d.zustand["aktionen"][0]["zustand"] == "on"
+    run(t())
+
+
+def test_seite_traegt_version_und_wird_nicht_gecacht_3086():
+    """Die Oberflaeche erkennt ein Update an der Version (meta in index.html, version im Zustand); HTML, JS und CSS kommen
+    mit Cache-Control: no-store, damit ein Neuladen wirklich die neuen Dateien holt."""
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            d.version = 'raum/2.5.1-rc.7"<x>'
+            async with aiohttp.ClientSession() as s:
+                for pfad in ("/", "/index.html", "/app.js", "/style.css", "/themes.css", "/tastatur.js"):
+                    async with s.get(UI + pfad) as r:
+                        assert r.status == 200 and r.headers.get("Cache-Control") == "no-store", pfad
+                        text = await r.text()
+                    if pfad in ("/", "/index.html"):
+                        assert ('<meta name="saga-raum-version" content="%s">' % html.escape(d.version, quote=True)) in text
+                        assert text.count("saga-raum-version") == 1
+            assert d.schnappschuss()["version"] == d.version
     run(t())

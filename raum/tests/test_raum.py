@@ -652,7 +652,7 @@ def test_zustand_bereinigen():
                             "aktionen": [{"id": "s1", "name": "Abend"}], "fremd": 1})
     assert z["zeitzone"] == "" and len(z["termine"][0]["titel"]) == 120
     assert [li["id"] for li in z["listen"]] == [5] and z["listen"][0]["eintraege"] == [{"id": 1, "text": "x"}]
-    assert z["aktionen"] == [{"id": "s1", "name": "Abend", "wirkung": ""}] and "fremd" not in z
+    assert z["aktionen"] == [{"id": "s1", "name": "Abend", "wirkung": "", "art": "", "zustand": "", "erreichbar": False}] and "fremd" not in z
     assert z["ha_anzeigen"] == []
 
 

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <meta name="referrer" content="no-referrer">
+<meta name="saga-raum-version" content="">
 <title>Raumdisplay</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/themes.css">
@@ -101,18 +102,15 @@
       </div>
       <div class="rechts">
         <div class="karte js-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div></div>
-        <!-- 3082: Home Assistant - Anzeigen (Wert) und freigegebene Aktionen (Knopf); ohne Eintraege ganz verborgen -->
-        <section class="karte ha-karte" id="ha-karte" hidden aria-labelledby="ha-titel">
-          <h2 class="titel" id="ha-titel">Zuhause</h2>
-          <div class="ha-inhalt" id="ha-inhalt">
-            <dl class="ha-werte" id="ha-werte" hidden></dl>
-            <div class="ha-knoepfe" id="ha-knoepfe" hidden></div>
-          </div>
-          <p class="nur-sr" id="ha-ansage" role="status"></p>
-        </section>
         <div id="listen" class="listen"></div>
       </div>
     </div>
+    <!-- 3086: Home Assistant als Kachel-Leiste unter beiden Spalten: freigegebene Aktionen (Knopf) und Anzeigen (Wert),
+         4 je Reihe, hoechstens zwei Reihen sichtbar (darueber scrollt die Leiste); ohne Eintraege ganz verborgen -->
+    <nav class="ha-leiste" id="ha-leiste" aria-label="Zuhause" hidden>
+      <div class="ha-raster" id="ha-raster"></div>
+      <p class="nur-sr" id="ha-ansage" role="status"></p>
+    </nav>
   </section>
 
   <!-- Karte zum Nachlesen (3053): Rezept/Anleitung, bleibt bis "Schließen" (spaetestens zur Nacht) ueber dem Ruhezustand -->

@@ -92,7 +92,7 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .schloss { font-size: 8vh; }
 
 /* Ruhezustand */
-.raster { display: grid; grid-template-columns: 1fr 1fr; gap: 2.6vw; height: 100%; min-height: 0; }
+.raster { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 2.6vw; flex: 1; min-height: 0; }
 .links { display: flex; flex-direction: column; gap: 2.6vh; min-height: 0; }
 .rechts { display: flex; flex-direction: column; gap: 2vh; min-height: 0; overflow-y: auto; }
 .termine { flex: 1; min-height: 0; overflow: hidden; }
@@ -115,30 +115,41 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .eintrag.nachlauf.verblasst { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .eintrag.nachlauf { transition: none; } }
 html[data-ruhig] .eintrag.nachlauf { transition: none; }
-/* 3082: Home Assistant im Ruhezustand - Anzeigen und Knoepfe als kompakte Kacheln (3 Spalten bei 1280 px), nur
-   Theme-Variablen, keine Animation. Die Karte ist hoechstens 50vh hoch, darueber scrollt nur ihr Inhalt (Titel bleibt), damit
-   die erste Liste darunter sichtbar bleibt. Innenabstand im Scrollbereich: Platz fuer den Fokusring. */
-.ha-karte { flex: none; display: flex; flex-direction: column; max-height: 50vh; }
-.ha-karte h2.titel { margin: 0 0 1vh; font-weight: inherit; }
-.ha-inhalt { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px; margin: -6px; }
-.ha-werte, .ha-knoepfe { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20vh), 1fr)); gap: 1vh; margin: 0; }
-.ha-werte:not([hidden]) + .ha-knoepfe { margin-top: 1vh; }
-.ha-wert { min-width: 0; padding: .8vh 1.4vh; border-radius: 1.2vh; background: transparent; border: 1px solid var(--linie); }
-.ha-wert dt { color: var(--leise); font-size: 1.7vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ha-wert dd { margin: .1vh 0 0; font-size: 2.6vh; font-weight: 600; font-variant-numeric: tabular-nums;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ha-wert.weg dd { color: var(--leise); font-weight: 400; }
-.ha-knopf { min-width: 0; min-height: max(48px, 7vh); padding: .8vh 1.4vh; border-radius: 1.2vh; border: 2px solid var(--rand);
-  background: var(--flaeche2); color: var(--text); font: inherit; text-align: start; cursor: pointer; display: flex;
-  flex-direction: column; justify-content: center; gap: .2vh; transition: none; }
-.ha-name { font-size: 2.2vh; font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
-  -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ha-unter { font-size: 1.7vh; color: var(--leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ha-knopf:active:not(:disabled) { background: var(--flaeche); border-color: var(--akzent); }
-.ha-knopf:disabled { cursor: progress; }
-.ha-knopf[aria-busy="true"] .ha-name { color: var(--leise); }
-.ha-knopf.ok { border-color: var(--ok); }
-.ha-knopf.ok .ha-unter { color: var(--ok); font-weight: 600; font-size: 2vh; }
+/* 3086: Home Assistant als Kachel-Leiste unter beiden Spalten (Entwurf Main.dc.html, nav unten): 4 Kacheln je Reihe,
+   Symbol und Text nebeneinander mittig, mind. 72 px hoch. Hoechstens zwei Reihen sichtbar, darueber scrollt nur die Leiste
+   (Innenabstand: Platz fuer den Fokusring). Kartenstil und Schrift kommen ueber .karte aus dem Theme; "an" leuchtet im
+   Akzent des Themes (Symbol, Rand, leichte Toenung). Keine Animation. */
+#v-ruhe { --kachel-h: max(72px, 9vh); --kachel-abstand: max(16px, 2vh); display: flex; flex-direction: column; gap: var(--kachel-abstand); }
+.ha-leiste { flex: none; max-height: calc(2 * var(--kachel-h) + var(--kachel-abstand) + 12px); overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; padding: 6px; margin: -6px; }
+.ha-raster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: var(--kachel-h); gap: var(--kachel-abstand); }
+.karte.ha-kachel { position: relative; min-width: 0; min-height: var(--kachel-h); margin: 0; padding: .6vh max(14px, 1.8vh);
+  border: 2px solid transparent; border-radius: max(18px, 2.25vh); display: flex; align-items: center; justify-content: center;
+  gap: max(12px, 1.5vh); color: var(--text); font: inherit; font-size: max(20px, 2.5vh); line-height: 1.2; text-align: start;
+  transition: none; overflow: hidden; }
+.ha-kachel > * { position: relative; }                 /* ueber der Toenung (::before) */
+button.ha-kachel { cursor: pointer; }
+.ha-symbol { flex: none; width: max(24px, 3vh); height: max(24px, 3vh); fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+.ha-text { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; gap: .2vh; }
+.ha-name { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ha-unter, .ha-anzeige .ha-name { font-size: max(15px, 1.9vh); color: var(--leise); }
+.ha-unter { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ha-kachel.mit-unter .ha-name, .ha-anzeige .ha-name { -webkit-line-clamp: 1; }
+.ha-wert { font-size: max(22px, 2.9vh); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.ha-anzeige.weg .ha-wert { color: var(--leise); font-weight: 400; }
+/* an: Akzent des Themes (Selektor staerker als html[data-theme] .karte, damit auch die Theme-Raender folgen) */
+.ha-leiste .ha-kachel.an { border-color: var(--akzent); }
+.ha-kachel.an::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--akzent); opacity: .12;
+  pointer-events: none; }
+.ha-kachel.an .ha-symbol { color: var(--akzent); }
+.ha-kachel.an .ha-unter { color: var(--akzent); font-weight: 600; }
+.ha-leiste button.ha-kachel:active:not(:disabled) { border-color: var(--akzent); }
+.ha-kachel:disabled { cursor: progress; }
+.ha-kachel[aria-busy="true"] .ha-name { color: var(--leise); }
+.ha-leiste .ha-kachel.ok { border-color: var(--ok); }
+.ha-kachel.ok .ha-unter { color: var(--ok); font-weight: 600; }
 .timer { display: flex; align-items: center; gap: 2.4vh; }
 .timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -179,6 +190,8 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 
 @media (max-width: 900px) {
   .raster, .koppeln { grid-template-columns: 1fr; }
+  .raster { grid-template-rows: none; }
+  .ha-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Sprache: hört zu / denkt / Antwort (Ruhezustand bleibt darunter, Uhr und Timer laufen weiter) */

@@ -129,6 +129,8 @@ HA_ANZEIGEN_MAX = 12            # wie Saga (raum_ha.ANZEIGEN_MAX)
 HA_SPERRE_S = 1.0               # dieselbe Aktion nach einer Anfrage so lange nicht erneut (Doppeltipp, zweites Fenster)
 HA_NAME_MAX = 60
 HA_ID_RX = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+HA_ART_RX = re.compile(r"[a-z_]{1,32}")          # 3086: Domain der Entitaet ("light", "scene", ...), nie die Entitaet selbst
+HA_NACHFRAGE_S = 3.0            # 3086: nach einem Knopf noch einmal /zustand (HA meldet den neuen Zustand oft erst spaeter)
 
 
 def _ha_liste(roh, n):
@@ -146,6 +148,10 @@ def _ha_liste(roh, n):
         ids.add(i)
         out.append(dict(a, id=i))
     return out
+
+
+def _ha_art(v):
+    return v if isinstance(v, str) and HA_ART_RX.fullmatch(v) else ""
 
 
 def zustand_bereinigen(z):
@@ -174,13 +180,15 @@ def zustand_bereinigen(z):
             x["rubriken_folge"] = [_s(r, 120) for r in (li.get("rubriken_folge") if isinstance(li.get("rubriken_folge"), list) else [])
                                    if isinstance(r, str)][:GRUPPEN_MAX + ERLEDIGT_MAX]
         listen.append(x)
+    # 3086: art (Domain), zustand (Rohwert aus HA) und erreichbar auch fuer Aktionen; aeltere Server: fehlen -> "", "", False
     aktionen = []
     for a in _ha_liste(z.get("aktionen"), HA_AKTIONEN_MAX):
         aktionen.append({"id": a["id"], "name": _s(a.get("name") or a.get("titel"), HA_NAME_MAX),
-                         "wirkung": _s(a.get("wirkung"), 40)})
+                         "wirkung": _s(a.get("wirkung"), 40), "art": _ha_art(a.get("art")), "zustand": _s(a.get("zustand"), 60),
+                         "erreichbar": a.get("erreichbar") is True})
     # 3082: Anzeigen aus Home Assistant (nur mit ?kann=ha; aeltere Server: fehlt oder leer). zustand ist der Rohwert aus HA
     anzeigen = [{"id": a["id"], "name": _s(a.get("name"), HA_NAME_MAX), "zustand": _s(a.get("zustand"), 60),
-                 "einheit": _s(a.get("einheit"), 20), "erreichbar": a.get("erreichbar") is True}
+                 "einheit": _s(a.get("einheit"), 20), "erreichbar": a.get("erreichbar") is True, "art": _ha_art(a.get("art"))}
                 for a in _ha_liste(z.get("ha_anzeigen"), HA_ANZEIGEN_MAX)]
     zeit = z.get("zeit")
     sp = z.get("sprache")
@@ -255,6 +263,8 @@ class Dienst:
         self._aktion_lock = asyncio.Lock()
         self._ha_laeuft = {}          # 3082: id der HA-Aktion -> gesperrt bis (monotonic; inf solange die Anfrage laeuft)
         self.ha_sperre_s = HA_SPERRE_S
+        self.ha_nachfrage_s = HA_NACHFRAGE_S
+        self._ha_nachfrage = None     # 3086: geplante zweite Abfrage nach einem Knopf (eine fuer alle Tipps in kurzer Folge)
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
@@ -377,6 +387,8 @@ class Dienst:
             self._task = None
 
     async def beenden(self):
+        if self._ha_nachfrage is not None:
+            self._ha_nachfrage.cancel()
         await self.anhalten()
         await self.sprachkette.beenden()
         await self.licht.beenden()
@@ -907,8 +919,13 @@ class Dienst:
             return 404, {"fehler": TEXT_HA_UNBEKANNT}
         if st != 200:
             return st, d
-        self.jetzt_abfragen()                                           # Anzeigen und Knoepfe gleich neu holen
-        return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200), "undo": self._undo_merken(d)}
+        self.jetzt_abfragen()                                           # Anzeigen und Knoepfe gleich neu holen ...
+        if self._ha_nachfrage is not None:                              # ... und 3086: kurz danach noch einmal (Geraete
+            self._ha_nachfrage.cancel()                                 # melden den neuen Zustand oft erst nach dem Aufruf)
+        self._ha_nachfrage = asyncio.get_running_loop().call_later(self.ha_nachfrage_s, self.jetzt_abfragen)
+        # 3086: zustand_erwartet (neuere Server) zeigt die Oberflaeche, bis HA den neuen Zustand meldet
+        return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200), "undo": self._undo_merken(d),
+                     "zustand_erwartet": _s(d.get("zustand_erwartet"), 60)}
 
     async def wlan(self, ssid, passwort):
         """Andockstelle WLAN (Ticket 13): wlan.befehl bekommt die SSID als Argument und das Passwort (UTF-8, ohne
