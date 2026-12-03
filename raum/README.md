@@ -19,9 +19,10 @@ Home Assistant), Gesperrt und Offline (Uhr und Timer laufen weiter).
 
 Home Assistant (3082): Das Display fragt `/zustand?kann=ha` ab. Saga (ab 2962) liefert dann die für dieses Display
 freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere Server ignorieren den Parameter, dann bleibt
-alles wie bisher. Aktionen und Anzeigen stehen als Kachel-Leiste „Zuhause“ unter beiden Spalten (3086, Entwurf
-`Main.dc.html`): vier Kacheln je Reihe, höchstens zwei Reihen sichtbar, darüber scrollt nur die Leiste; ohne Einträge
-keine Leiste. Aktionen sind Knöpfe mit Symbol je Domain (`art`: Licht, Szene, Musik, Schalter, sonst neutral) und Name;
+alles wie bisher. Aktionen und Anzeigen stehen in der Kachel „Zuhause“ des Rasters (3086, Lage seit 3089/3027 aus dem
+Layout, Standard rechts unten): sichtbare Überschrift „Zuhause“ wie die anderen Karten, so viele HA-Kacheln je Reihe, wie
+die Kachel Felder breit ist (2 Felder: zwei, 4 Felder: vier), darüber scrollt nur die Kachel; Name, Zustand und Wert
+stehen in derselben Schrift (Grundschrift des Themes). Ohne Einträge siehe „Leere Zuhause-Kachel“ unten. Aktionen sind Knöpfe mit Symbol je Domain (`art`: Licht, Szene, Musik, Schalter, sonst neutral) und Name;
 mit Zustand aus HA (`zustand`) zeigen sie „An“/„Aus“ bzw. „Spielt“/„Pausiert“, „an“ leuchtet im Akzent des Themes.
 Anzeigen sind keine Knöpfe: Symbol, Name und Wert (mit dem Zustand-Takt aktualisiert; `media_player` ehrlich: „Aus“,
 „Nichts läuft“, „Spielt“, „Pausiert“, „Nicht verfügbar“). Ältere Server ohne `art`/`zustand`: neutrales Symbol und die
@@ -33,6 +34,24 @@ Antwort, sonst aus der Wirkung), bis `/zustand` ihn bestätigt (erwartet „on�
 oder 10 s vergangen sind; ein anderer Wert dazwischen überschreibt ihn nicht (Szenen: 2,5 s Haken). Ein Fehler
 zeigt den Satz von Saga und den alten Zustand. Liefert Saga ein Rückgängig-Token (Gegen-Aktion freigegeben), bietet der
 Hinweis „Rückgängig“ an, über denselben Weg wie bei Listen. Wie Saga höchstens 20 Aktionen und 12 Anzeigen.
+
+Raster des Ruhezustands (3027): Der Ruhezustand ist ein Raster aus 4 × 3 Feldern. Saga liefert die Lage in `/zustand`
+als `"layout": {"version": 1, "spalten": 4, "zeilen": 3, "standard": …, "kacheln": [{"typ", "x", "y", "w", "h"}]}`
+(x/y ab 0, w/h in Feldern; der Dienst reicht nur Form und Größen durch). Typen: `uhr` (Uhr und Datum), `termine`, `liste`
+(alle freigegebenen Listen), `zuhause` (HA), `timer` und `zuletzt` („Zuletzt gesagt“). Unbekannte Typen (neuere Server)
+werden übersprungen, leere Felder bleiben leer; ist die Lage kaputt (außerhalb, Überlappung, doppelter Typ), gilt der
+Standard. Standard, auch bei älteren Servern ohne `layout`: links die Uhr (Zeile 1) über den Terminen (Zeilen 2–3),
+rechts die Liste (Zeilen 1–2) über Zuhause (Zeile 3). Inhalte richten sich nach der Kachel (Container-Größen), nichts ragt
+hinaus: Listen und Zuhause scrollen in sich, Termine werden gekürzt („… weitere Termine“). Schmale Fenster (bis 900 px)
+zeigen eine Spalte in der Reihenfolge des Layouts (Zeile, dann Spalte). Leere Zuhause-Kachel (kein HA, nichts
+freigegeben, älterer Server ohne `?kann=ha`): Sie wird ausgeblendet und ein Nachbar wächst hinein – zuerst die Kachel
+direkt darüber mit gleicher Spaltenspanne (im Standard die Liste, dann über alle drei Zeilen), sonst die darunter, sonst
+links/rechts mit gleicher Zeilenspanne; Listen und Termine gewinnen am meisten durch Höhe, ein Leer-Hinweis auf einem
+Viertel des Bildschirms wäre nur Rauschen. Nur ohne solchen Nachbarn bleibt sie mit „Keine Geräte freigegeben“ stehen.
+Timer: Mit Kachel `timer` stehen laufende Timer dort (sonst „Kein Timer läuft“); ohne sie (Standard) oben in der Liste,
+ohne Liste bei der Uhr – laufende Timer verschwinden nie. „Zuletzt gesagt“ zeigt die letzte erkannte Frage und Antwort,
+die das Display gezeigt hat, mit Uhrzeit, nur im Speicher der Seite (nichts auf Platte, kein eigener Weg zum Server);
+nach 60 Minuten (und nach Neuladen) steht wieder „Noch nichts gesagt“.
 
 Nach einem Update (3086): Ein Paket-Update startet nur `saga-raum` neu, der Kiosk-Browser verbindet sich wieder. Der
 Dienst trägt seine Version in die ausgelieferte `index.html` ein (`meta saga-raum-version`) und schickt sie mit jedem

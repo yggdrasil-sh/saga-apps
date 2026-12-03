@@ -8,6 +8,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Ruhezustand als Raster mit Layout aus Saga (3027), Kachel „Zuhause“ (3089):** Der Ruhezustand ist ein
+  Raster aus 4 × 3 Feldern; die Lage der Kacheln (Uhr, Termine, Liste, Zuhause, Timer, „Zuletzt gesagt“) kommt von Saga
+  (`layout` in `/zustand`), ältere Server ohne Layout zeigen den Standard: links Uhr über Terminen, rechts Liste über
+  Zuhause. Unbekannte Kacheltypen werden übersprungen, kaputte Lage fällt auf den Standard zurück. Inhalte passen sich der
+  Kachel an, nichts ragt hinaus (Listen und Zuhause scrollen in sich, Termine enden mit „… weitere Termine“). „Zuhause“
+  steht jetzt rechts unten statt halbbreit unter den Terminen, mit sichtbarer Überschrift und einer Schrift für Name,
+  Zustand und Wert; ohne Geräte wächst die Liste in die Fläche. Laufende Timer stehen in der Timer-Kachel, ohne sie oben in
+  der Liste. „Zuletzt gesagt“ zeigt die letzte Frage und Antwort eine Stunde lang, nur im Speicher der Seite.
 - **Raumdisplay: Kachel-Leiste „Zuhause“ nach Entwurf, Seite lädt nach Updates neu (3086):** Die Home-Assistant-Kacheln
   stehen jetzt als Leiste unter beiden Spalten (vier je Reihe, mind. 72 px, höchstens zwei Reihen sichtbar, darüber scrollt
   die Leiste); die Karte oben rechts entfällt, die Listen bekommen den Platz zurück. Aktionen zeigen ein Symbol je Domain

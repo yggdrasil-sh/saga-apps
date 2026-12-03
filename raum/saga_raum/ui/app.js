@@ -30,6 +30,7 @@
   let uhrMinute = "";
   function uhr() {
     nachlaufPruefen();
+    zuletztZeichnen();
     const tz = zeitzone() || systemzone() || undefined;
     const d = jetzt();
     if (!uhrFormat || uhrFormat.tz !== tz) {
@@ -165,13 +166,18 @@
     return new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "numeric", timeZone: "UTC" }).format(b);
   }
 
-  function termineZeichnen(z) {
+  function termineZeichnen(z, neu) {
     const box = $("termine");
-    leeren(box);
     const tz = zeitzone();
     const heute = z.heute || new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(jetzt());
+    // 3027: nur bei anderen Daten, anderer Lage oder Fenstergroesse neu bauen und kuerzen (der Zustand kommt waehrend
+    // eines Gespraechs oft, Messen kostet ein Layout)
+    const marke = JSON.stringify([z.termine, z.termine_mehr, heute, tz || "", rasterMarke]);
+    if (!neu && box.dataset.marke === marke) return;
+    box.dataset.marke = "";
+    leeren(box);
     const liste = (z.termine || []).slice(0, 8);
-    if (!liste.length) { box.appendChild(el("p", "leer", "Keine Termine in den nächsten Tagen.")); return; }
+    if (!liste.length) { box.appendChild(el("p", "leer", "Keine Termine in den nächsten Tagen.")); box.dataset.marke = marke; return; }
     const ul = el("ul", "zeilen");
     let tag = "";
     for (const t of liste) {
@@ -193,7 +199,24 @@
       ul.appendChild(li);
     }
     box.appendChild(ul);
-    if (z.termine_mehr || (z.termine || []).length > liste.length) box.appendChild(el("p", "leise", "… weitere Termine"));
+    if (z.termine_mehr || (z.termine || []).length > liste.length) box.appendChild(el("p", "leise mehr", "… weitere Termine"));
+    if (termineKuerzen()) box.dataset.marke = marke;          // verborgen (nicht messbar): beim naechsten Zustand erneut
+  }
+
+  // 3027: Termine passen sich der Kachel an - was nicht ganz hineinpasst, faellt hinten weg (ein Tag ohne Termine darunter
+  // mit), dafuer steht "… weitere Termine" da. Nur sichtbar messbar (in der Karte zum Nachlesen ist der Ruhezustand verborgen).
+  function termineKuerzen() {
+    const box = $("termine");
+    if (!box || !box.clientHeight) return false;
+    const ul = box.querySelector("ul.zeilen");
+    let mehr = box.querySelector("p.mehr");
+    while (ul && box.scrollHeight > box.clientHeight + 1 && ul.querySelector("li.termin")) {
+      const t = ul.querySelectorAll("li.termin");
+      t[t.length - 1].remove();
+      if (ul.lastElementChild && ul.lastElementChild.classList.contains("tag")) ul.lastElementChild.remove();
+      if (!mehr) { mehr = el("p", "leise mehr", "… weitere Termine"); box.appendChild(mehr); }
+    }
+    return true;
   }
 
   // 3044 (Nachtrag): abgehakte Punkte (l.erledigt, nie in eintraege/gruppen) in ihre Rubrik einsortieren; Reihenfolge der
@@ -299,6 +322,106 @@
       if (l.mehr) k.appendChild(el("p", "leise", "… weitere Einträge"));
       box.appendChild(k);
     }
+  }
+
+  // --- Raster des Ruhezustands (3027) -------------------------------------------------------------------------
+  // Saga liefert in /zustand "layout": {version, spalten, zeilen, standard, kacheln: [{typ, x, y, w, h}]} (x/y ab 0 in
+  // Feldern). Aeltere Server liefern nichts: dann der Standard. Unbekannte Typen (neuere Server) werden uebersprungen;
+  // kaputte Lage (ausserhalb, Ueberlappung, doppelter Typ) -> Standard. Leere Felder bleiben leer.
+  const RASTER_TYPEN = ["uhr", "termine", "liste", "zuhause", "timer", "zuletzt"];
+  const RASTER_STANDARD = { spalten: 4, zeilen: 3, kacheln: [{ typ: "uhr", x: 0, y: 0, w: 2, h: 1 }, { typ: "termine", x: 0, y: 1, w: 2, h: 2 },
+    { typ: "liste", x: 2, y: 0, w: 2, h: 2 }, { typ: "zuhause", x: 2, y: 2, w: 2, h: 1 }] };
+  function rasterLayout(l) {
+    const ganz = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+    if (!l || typeof l !== "object" || !ganz(l.spalten, 1, 8) || !ganz(l.zeilen, 1, 8) || !Array.isArray(l.kacheln)) return RASTER_STANDARD;
+    const belegt = new Set(), typen = new Set(), out = [];
+    for (const k of l.kacheln) {
+      if (!k || typeof k !== "object" || !RASTER_TYPEN.includes(k.typ)) continue;     // unbekannter Typ: ueberspringen
+      if (typen.has(k.typ) || !ganz(k.x, 0, l.spalten - 1) || !ganz(k.y, 0, l.zeilen - 1) || !ganz(k.w, 1, l.spalten - k.x)
+        || !ganz(k.h, 1, l.zeilen - k.y)) return RASTER_STANDARD;
+      for (let x = k.x; x < k.x + k.w; x++) {
+        for (let y = k.y; y < k.y + k.h; y++) {
+          if (belegt.has(x + "," + y)) return RASTER_STANDARD;
+          belegt.add(x + "," + y);
+        }
+      }
+      typen.add(k.typ);
+      out.push({ typ: k.typ, x: k.x, y: k.y, w: k.w, h: k.h });
+    }
+    return out.length ? { spalten: l.spalten, zeilen: l.zeilen, kacheln: out } : RASTER_STANDARD;
+  }
+  // Leere Zuhause-Kachel (kein HA, nichts freigegeben, aelterer Server): nicht als leere Flaeche stehen lassen - ein Nachbar
+  // waechst hinein: zuerst der direkt darueber mit gleicher Spaltenspanne (Listen und Termine profitieren am meisten von
+  // Hoehe), sonst der darunter, sonst links/rechts mit gleicher Zeilenspanne. Ohne solchen Nachbarn bleibt sie mit Hinweis.
+  function rasterOhneLeeres(kacheln, leer) {
+    const z = kacheln.find((k) => k.typ === "zuhause");
+    if (!z || !leer) return { kacheln, hinweis: !!z };
+    const rest = kacheln.filter((k) => k !== z);
+    const n = rest.find((k) => k.x === z.x && k.w === z.w && k.y + k.h === z.y)
+      || rest.find((k) => k.x === z.x && k.w === z.w && k.y === z.y + z.h)
+      || rest.find((k) => k.y === z.y && k.h === z.h && k.x + k.w === z.x)
+      || rest.find((k) => k.y === z.y && k.h === z.h && k.x === z.x + z.w);
+    if (!n) return { kacheln, hinweis: true };
+    const g = n.x === z.x ? { y: Math.min(n.y, z.y), h: n.h + z.h } : { x: Math.min(n.x, z.x), w: n.w + z.w };
+    return { kacheln: rest.map((k) => (k === n ? Object.assign({}, k, g) : k)), hinweis: false };
+  }
+  let rasterMarke = "";
+  function rasterAnwenden(z) {
+    const l = rasterLayout(z.layout);
+    const leer = !(z.aktionen || []).length && !(z.ha_anzeigen || []).length;
+    const { kacheln, hinweis } = rasterOhneLeeres(l.kacheln, leer);
+    const marke = JSON.stringify([l.spalten, l.zeilen, kacheln, hinweis && leer]);
+    if (marke === rasterMarke) return;
+    rasterMarke = marke;
+    const r = $("raster");
+    r.style.setProperty("--spalten", String(l.spalten));
+    r.style.setProperty("--zeilen", String(l.zeilen));
+    const nach = new Map(kacheln.map((k) => [k.typ, k]));
+    r.querySelectorAll(".kachel").forEach((e) => {
+      const k = nach.get(e.dataset.typ);
+      e.hidden = !k;
+      if (!k) return;
+      for (const [v, w] of [["--gx", k.x + 1], ["--gy", k.y + 1], ["--gw", k.w], ["--gh", k.h], ["--folge", k.y * l.spalten + k.x]]) e.style.setProperty(v, String(w));
+    });
+    // HA-Kacheln je Reihe = Breite der Kachel in Feldern (bei 1 Feld 1, bei 2 zwei, bei 4 vier)
+    const zh = nach.get("zuhause");
+    $("ha-raster").style.setProperty("--ha-spalten", String(zh ? zh.w : 2));
+    zeigen("ha-leer", !!zh && leer);
+    // Timer: eigene Kachel, sonst oben in der Liste, sonst bei der Uhr (laufende Timer verschwinden nie)
+    const tk = $("ruhe-timer");
+    const ziel = nach.has("timer") ? "timer" : nach.has("liste") ? "liste" : nach.has("uhr") ? "uhr" : (kacheln[0] || {}).typ;
+    const box = r.querySelector('.kachel[data-typ="' + ziel + '"]') || r.querySelector(".k-liste");
+    tk.classList.toggle("fest", ziel === "timer");
+    if (tk.parentElement !== box || box.firstElementChild !== tk) box.insertBefore(tk, box.firstElementChild);
+    timerZeichnen();
+  }
+
+  // --- Zuletzt gesagt (3027): letzte erkannte Frage und Antwort, die das Display in der Phase "antwort" gezeigt hat. Nur
+  // im Speicher der Seite (kein Speichern, kein neuer Weg zum Server), nach 60 Minuten wieder weg. Texte nur als Text.
+  const ZULETZT_MS = 60 * 60 * 1000;
+  let zuletzt = null;            // { frage, antwort, zeit }
+  let zuletztMarke = null;
+  let zuletztPhase = "";
+  function zuletztMerken(sp) {
+    const phase = (sp && sp.phase) || "";
+    const neu = phase === "antwort" && zuletztPhase !== "antwort";      // je Antwort einmal (Zeit = als sie kam)
+    zuletztPhase = phase;
+    if (phase !== "antwort" || !(sp.erkannt || sp.sagen)) return;
+    const frage = String(sp.erkannt || ""), antwort = String(sp.sagen || "");
+    if (!neu && zuletzt && zuletzt.frage === frage && zuletzt.antwort === antwort) return;
+    zuletzt = { frage, antwort, zeit: Date.now() };
+  }
+  function zuletztZeichnen() {
+    if (zuletzt && Date.now() - zuletzt.zeit > ZULETZT_MS) zuletzt = null;
+    const box = $("zuletzt");
+    if (!box || zuletztMarke === zuletzt) return;
+    zuletztMarke = zuletzt;
+    leeren(box);
+    if (!zuletzt) { box.appendChild(el("p", "leer", "Noch nichts gesagt")); return; }
+    const f = uhrFormat ? uhrFormat.zeit : new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+    box.appendChild(el("p", "zuletzt-zeit", f.format(new Date(zuletzt.zeit + versatz))));
+    if (zuletzt.frage) box.appendChild(el("p", "zuletzt-frage", "„" + zuletzt.frage + "“"));
+    if (zuletzt.antwort) box.appendChild(el("p", "zuletzt-antwort", zuletzt.antwort));
   }
 
   // --- Home Assistant (3082, Leiste 3086): freigegebene Aktionen als Knopf-Kachel, Anzeigen als Wert-Kachel in einem
@@ -417,7 +540,7 @@
   }
   function leisteZeichnen(z) {
     const a = z.aktionen || [], w = z.ha_anzeigen || [];
-    zeigen("ha-leiste", a.length > 0 || w.length > 0);
+    // 3027: leer -> die Kachel verbirgt rasterAnwenden (Nachbar waechst hinein) oder zeigt den Hinweis
     const box = $("ha-raster");
     const marke = JSON.stringify([a.map((x) => [x.id, x.name, x.wirkung, x.art || ""]), w.map((x) => [x.id, x.name, x.art || "", x.einheit || ""])]);
     if (box.dataset.marke !== marke) {
@@ -493,7 +616,10 @@
     const t = jetzt().getTime() / 1000;
     const marke = tl.map((x) => x.id).join(",");
     document.querySelectorAll(".js-timer").forEach((k) => {
-      k.hidden = !tl.length;
+      const fest = k.classList.contains("fest");       // 3027: eigene Kachel "timer" bleibt stehen, ohne Timer mit Hinweis
+      k.hidden = !tl.length && !fest;
+      const leer = k.querySelector(".js-timer-leer");
+      if (leer) leer.hidden = !!tl.length;
       const box = k.querySelector(".js-timer-liste");
       if (box.dataset.marke !== marke) {          // nur bei neuen/entfernten Timern neu aufbauen (Knöpfe bleiben stehen)
         box.dataset.marke = marke;
@@ -804,7 +930,10 @@
       setText("sperre-titel", s.sperre.code === "anmeldung" ? "Anmeldung abgelehnt" : s.sperre.code === "raum_gesperrt" ? "Display gesperrt" : "Nicht verfügbar");
       setText("sperre-text", s.sperre.text || "");
     }
+    zuletztMerken(s.sprache);
+    if (a === "ruhe") rasterAnwenden(s.zustand || {});
     if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); leisteZeichnen(s.zustand); }
+    zuletztZeichnen();
     themaSetzen(s, a);
     nachlesenZeichnen(s);
     spracheZeichnen(s);
@@ -966,6 +1095,10 @@
     await Tastatur.init($("tastatur"));
     uhr();
     setInterval(() => { uhr(); impulse(); neuLadenPruefen(); }, 1000);
+    // 3027: Termine nach Groesse der Kachel kuerzen - neu bei anderer Fenstergroesse und nachgeladenen Schriften
+    const termineNeu = () => { if (S && S.zustand && S.ansicht === "ruhe") termineZeichnen(S.zustand, true); };
+    window.addEventListener("resize", termineNeu);
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", termineNeu);
     verbinden();
   }
 

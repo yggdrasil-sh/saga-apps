@@ -91,11 +91,40 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .bestaetigung .knopfreihe, .hinweis-karte .knopfreihe { justify-content: center; }
 .schloss { font-size: 8vh; }
 
-/* Ruhezustand */
-.raster { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 2.6vw; flex: 1; min-height: 0; }
-.links { display: flex; flex-direction: column; gap: 2.6vh; min-height: 0; }
-.rechts { display: flex; flex-direction: column; gap: 2vh; min-height: 0; overflow-y: auto; }
-.termine { flex: 1; min-height: 0; overflow: hidden; }
+/* Ruhezustand (3027): Raster aus Kacheln (Standard 4 x 3 Felder), Lage je Kachel aus app.js (rasterAnwenden setzt --gx/--gy
+   = Spalte/Zeile ab 1, --gw/--gh = Spanne). Gleiche Abstaende in beiden Richtungen. Jede Kachel ist ein Groessen-Container:
+   Uhr und Inhalte richten sich nach der Kachel (cqh/cqw), nichts ragt hinaus - Listen scrollen in sich, Termine werden
+   gekuerzt ("… weitere Termine"), Zuhause scrollt in sich. */
+#v-ruhe { --raster-abstand: max(16px, 2.4vh); --kachel-h: max(72px, 7.8vh); --kachel-abstand: max(12px, 1.6vh);
+  display: flex; flex-direction: column; }
+.raster { display: grid; grid-template-columns: repeat(var(--spalten, 4), minmax(0, 1fr)); grid-template-rows: repeat(var(--zeilen, 3), minmax(0, 1fr));
+  gap: var(--raster-abstand); flex: 1; min-height: 0; }
+.kachel { grid-column: var(--gx, auto) / span var(--gw, 1); grid-row: var(--gy, auto) / span var(--gh, 1); min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; gap: var(--raster-abstand); overflow: hidden; container-type: size; }
+.kachel > .karte { margin: 0; min-height: 0; display: flex; flex-direction: column; }
+.k-uhr { justify-content: center; }
+.k-uhr .uhr { font-size: min(22vh, 56cqh, 29cqw); }
+.k-uhr .datum { font-size: min(3.4vh, 9cqh, 7cqw); }
+.k-termine > .termine, .k-zuletzt > .karte, .k-timer > .karte { flex: 1 1 auto; }
+#termine { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.k-liste > .karte { flex: none; }
+.listen { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; display: flex; flex-direction: column;
+  gap: var(--raster-abstand); }
+.listen > .karte { flex: none; }
+.ruhe-timer .leer { margin: 0; }
+.ruhe-timer .timer { flex-wrap: wrap; gap: 1vh 2vh; }
+.ruhe-timer .timer .zeit { font-size: min(6vh, 15cqw); }
+.ruhe-timer .timer .name { flex: 1 1 6em; font-size: 2.4vh; }
+.termine .mehr { font-size: 2.2vh; margin: 1vh 0 0; }
+/* Kopfzeile einer Liste in schmalen Kacheln: Titel kuerzen, "+ Eintrag" bleibt einzeilig */
+.kopfzeile .titel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kopfzeile .knopf { flex: none; white-space: nowrap; }
+/* Zuletzt gesagt (3027): letzte Frage und Antwort, nur im Speicher der Seite, nach 60 Minuten wieder leer */
+.zuletzt-inhalt { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 1vh; }
+.zuletzt-inhalt p { margin: 0; }
+.zuletzt-zeit { color: var(--leise); font-size: 1.9vh; font-variant-numeric: tabular-nums; }
+.zuletzt-frage { color: var(--leise); font-size: 2.4vh; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.zuletzt-antwort { font-size: 2.7vh; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
 .zeilen { margin: 0; padding: 0; list-style: none; font-size: 2.7vh; }
 .zeilen li { padding: 1vh 0; border-bottom: 1px solid var(--linie); display: flex; align-items: center; gap: 1.6vh; }
 .zeilen li:last-child { border-bottom: none; }
@@ -115,14 +144,20 @@ body.tastatur-offen .ansicht { padding-bottom: var(--tastatur-h); }
 .eintrag.nachlauf.verblasst { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .eintrag.nachlauf { transition: none; } }
 html[data-ruhig] .eintrag.nachlauf { transition: none; }
-/* 3086: Home Assistant als Kachel-Leiste unter beiden Spalten (Entwurf Main.dc.html, nav unten): 4 Kacheln je Reihe,
-   Symbol und Text nebeneinander mittig, mind. 72 px hoch. Hoechstens zwei Reihen sichtbar, darueber scrollt nur die Leiste
-   (Innenabstand: Platz fuer den Fokusring). Kartenstil und Schrift kommen ueber .karte aus dem Theme; "an" leuchtet im
-   Akzent des Themes (Symbol, Rand, leichte Toenung). Keine Animation. */
-#v-ruhe { --kachel-h: max(72px, 9vh); --kachel-abstand: max(16px, 2vh); display: flex; flex-direction: column; gap: var(--kachel-abstand); }
-.ha-leiste { flex: none; max-height: calc(2 * var(--kachel-h) + var(--kachel-abstand) + 12px); overflow-y: auto; overflow-x: hidden;
-  overscroll-behavior: contain; padding: 6px; margin: -6px; }
-.ha-raster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: var(--kachel-h); gap: var(--kachel-abstand); }
+/* 3086/3089: Home Assistant als Kachel "Zuhause" im Raster: Ueberschrift wie die Karten, darunter so viele Kacheln je Reihe,
+   wie die Kachel Felder breit ist (--ha-spalten aus app.js), Symbol und Text nebeneinander mittig, mind. 72 px hoch. Darueber
+   scrollt nur das Kachel-Raster (Innenabstand: Platz fuer den Fokusring, daher darf die Kachel hier ueberstehen). Eine
+   Schriftlinie je Kachel: Name, Zustand und Wert in der Grundschrift des Themes. Kartenstil kommt ueber .karte aus dem
+   Theme; "an" leuchtet im Akzent des Themes (Symbol, Rand, leichte Toenung). Keine Animation. */
+.k-zuhause { overflow: visible; }
+.ha-leiste { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: 1.6vh; padding-bottom: 1.6vh; }
+.ha-leiste > .titel { margin-bottom: 1vh; }
+.ha-leiste > .leer { margin: 0; }
+/* Kacheln in der Karte: zweite Flaeche, damit sie sich von der Karte abheben (staerker als html[data-theme] .karte) */
+.ha-leiste .karte.ha-kachel { background: var(--flaeche2); }
+.ha-raster { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px; margin: -6px;
+  display: grid; grid-template-columns: repeat(var(--ha-spalten, 2), minmax(0, 1fr)); grid-auto-rows: var(--kachel-h);
+  gap: var(--kachel-abstand); align-content: start; }
 .karte.ha-kachel { position: relative; min-width: 0; min-height: var(--kachel-h); margin: 0; padding: .6vh max(14px, 1.8vh);
   border: 2px solid transparent; border-radius: max(18px, 2.25vh); display: flex; align-items: center; justify-content: center;
   gap: max(12px, 1.5vh); color: var(--text); font: inherit; font-size: max(20px, 2.5vh); line-height: 1.2; text-align: start;
@@ -189,9 +224,13 @@ button:focus-visible, .feld:focus-visible, a:focus-visible { outline: 3px solid 
 .taste.fertig { background: var(--akzent); color: var(--akzent-text); font-weight: 600; }
 
 @media (max-width: 900px) {
-  .raster, .koppeln { grid-template-columns: 1fr; }
-  .raster { grid-template-rows: none; }
-  .ha-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .koppeln { grid-template-columns: 1fr; }
+  /* 3027: schmal eine Spalte, Kacheln in der Reihenfolge des Layouts (Zeile, dann Spalte); die Ansicht scrollt */
+  .raster { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: auto; flex: none; }
+  .kachel { grid-column: auto; grid-row: auto; order: var(--folge, 0); container-type: inline-size; overflow: visible; }
+  .k-uhr .uhr { font-size: min(16vh, 26cqw); }
+  .k-uhr .datum { font-size: 3.4vh; }
+  .ha-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
 }
 
 /* Sprache: hört zu / denkt / Antwort (Ruhezustand bleibt darunter, Uhr und Timer laufen weiter) */

@@ -856,24 +856,30 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       const kachel = async (id) => (await kacheln()).find((k) => k.id === id) || {};
       ok('3086: Leiste mit 4 Knoepfen und 3 Anzeigen', await until(async () => (await page.isVisible('#ha-leiste')) && (await aktionen.count()) === 4
         && (await page.locator('#ha-raster .ha-anzeige').count()) === 3));
-      ok('3086: alte Karte "Zuhause" oben rechts entfaellt', (await page.locator('#ha-karte, .rechts .ha-kachel').count()) === 0);
+      ok('3086: alte Karte "Zuhause" oben rechts entfaellt', (await page.locator('#ha-karte, #listen .ha-kachel').count()) === 0);
       ok('3086: Leiste ist nav "Zuhause"', await page.evaluate(() => { const n = document.getElementById('ha-leiste'); return n.tagName === 'NAV' && n.getAttribute('aria-label') === 'Zuhause'; }));
       ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha"]');
-      // Lage: volle Breite unter beiden Spalten, 4 je Reihe, mind. 72 px
+      // Lage (3089, Raster 3027): Kachel "Zuhause" im Standard rechts unten, halbe Breite, buendig mit dem Raster; so viele
+      // HA-Kacheln je Reihe wie die Kachel Felder breit ist (2), mind. 72 px; darunter scrollt nur das Kachel-Raster
       const lage = () => page.evaluate(() => {
-        const r = document.querySelector('#v-ruhe .raster').getBoundingClientRect(), g = document.getElementById('ha-raster').getBoundingClientRect();
-        const l = document.getElementById('ha-leiste'), li = document.querySelector('#listen .karte'), uhr = document.querySelector('#v-ruhe .uhr').getBoundingClientRect();
+        const r = document.querySelector('#v-ruhe .raster').getBoundingClientRect(), z = document.querySelector('#v-ruhe .k-zuhause').getBoundingClientRect();
+        const g = document.getElementById('ha-raster'), gr = g.getBoundingClientRect(), gap = parseFloat(getComputedStyle(document.querySelector('#v-ruhe .raster')).columnGap);
+        const li = document.querySelector('#listen .karte'), uhr = document.querySelector('#v-ruhe .uhr').getBoundingClientRect();
         const ks = [...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => k.getBoundingClientRect());
         const reihen = {};
-        ks.forEach((k) => { const y = Math.round(k.top + l.scrollTop); reihen[y] = (reihen[y] || 0) + 1; });
-        return { links: g.left - r.left, rechts: r.right - g.right, unter: g.top - r.bottom, rasterH: r.height, unten: l.getBoundingClientRect().bottom, vh: innerHeight,
+        ks.forEach((k) => { const y = Math.round(k.top + g.scrollTop); reihen[y] = (reihen[y] || 0) + 1; });
+        return { links: z.left - (r.left + (r.width + gap) / 2), rechts: r.right - z.right, unterRand: r.bottom - z.bottom, breite: z.width - (r.width - gap) / 2,
+          rasterH: r.height, unten: Math.max(z.bottom, gr.bottom), zUnten: z.bottom, gUnten: gr.bottom, vh: innerHeight,
           reihen: Object.keys(reihen).sort((a, b) => a - b).map((y) => reihen[y]), minH: Math.min(...ks.map((k) => k.height)),
-          breiten: [...new Set(ks.map((k) => Math.round(k.width)))], leisteH: l.clientHeight, leisteScroll: l.scrollHeight > l.clientHeight + 1,
-          listeOben: li ? li.getBoundingClientRect().top : 0, rasterUnten: r.bottom, uhrUnten: uhr.bottom, docW: document.documentElement.scrollWidth, w: innerWidth };
+          breiten: [...new Set(ks.map((k) => Math.round(k.width)))], leisteH: g.clientHeight, leisteScroll: g.scrollHeight > g.clientHeight + 1,
+          listeOben: li ? li.getBoundingClientRect().top : 0, listeH: document.querySelector('#v-ruhe .k-liste').getBoundingClientRect().height,
+          rasterUnten: r.bottom, uhrUnten: uhr.bottom, docW: document.documentElement.scrollWidth, w: innerWidth };
       });
+      const rechtsUnten = (l) => Math.abs(l.links) < 1.5 && Math.abs(l.rechts) < 1.5 && Math.abs(l.unterRand) < 1.5 && Math.abs(l.breite) < 2 && l.gUnten <= l.zUnten + 1;
       let la = await lage();
-      ok('3086: Leiste ueber die volle Breite unter beiden Spalten', Math.abs(la.links) < 1 && Math.abs(la.rechts) < 1 && la.unter >= 0 && la.unten <= la.vh, la);
-      ok('3086: hoechstens 4 je Reihe (4 + 3), gleich breit, mind. 72 px hoch', JSON.stringify(la.reihen) === '[4,3]' && la.breiten.length === 1 && la.minH >= 72, la);
+      ok('3089: Zuhause rechts unten, halbe Breite, buendig mit dem Raster', rechtsUnten(la) && la.unten <= la.vh, la);
+      ok('3089: Ueberschrift "Zuhause" sichtbar', await page.isVisible('#ha-titel') && (await page.textContent('#ha-titel')).trim() === 'Zuhause');
+      ok('3089: 2 je Reihe (2 + 2 + 2 + 1), gleich breit, mind. 72 px hoch', JSON.stringify(la.reihen) === '[2,2,2,1]' && la.breiten.length === 1 && la.minH >= 72, la);
       let k = await kacheln();
       ok('3086: Symbol je Domain (Licht, Schalter, Szene, Musik; Thermometer, Musik, neutral)',
         JSON.stringify(k.map((x) => x.symbol)) === JSON.stringify(['light', 'switch', 'scene', 'media_player', 'thermometer', 'media_player', 'haus'])
@@ -1060,8 +1066,11 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
           await page.setViewportSize({ width: 1920, height: 1280 });
           await sleep(300);
           la = await lage();
-          ok('3086: 1920x1280 ' + name + ': Leiste volle Breite, eine Reihe 4 + eine mit 1, nichts quer gescrollt', Math.abs(la.links) < 1 && Math.abs(la.rechts) < 1
-            && JSON.stringify(la.reihen) === '[4,1]' && la.minH >= 72 && la.docW <= la.w && la.unten <= la.vh, la);
+          ok('3089: 1920x1280 ' + name + ': Zuhause rechts unten, 2 + 2 + 1, nichts quer gescrollt', rechtsUnten(la)
+            && JSON.stringify(la.reihen) === '[2,2,1]' && la.minH >= 72 && la.docW <= la.w && la.unten <= la.vh, la);
+          const sf = await page.evaluate(() => [...document.querySelectorAll('#ha-raster .ha-name, #ha-raster .ha-unter:not([hidden]), #ha-raster .ha-wert')]
+            .map((e) => getComputedStyle(e).fontFamily));
+          ok('3089: ' + name + ': Name, Zustand und Wert in einer Schrift', sf.length >= 5 && new Set(sf).size === 1, sf);
           await shot('raum-3086-' + name + '-1920.png');
           await page.setViewportSize({ width: 1280, height: 800 });
           await sleep(300);
@@ -1071,7 +1080,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await page.emulateMedia({ colorScheme: 'dark' });
       await ctl('/zustand_extra', {});
       await thema('');
-      // viele Eintraege: hoechstens zwei Reihen sichtbar, darunter scrollt nur die Leiste; Listen und Uhr bleiben sichtbar
+      // viele Eintraege: darunter scrollt nur das Kachel-Raster in der Kachel; Listen und Uhr bleiben sichtbar
       const viele = (n, p, f) => Array.from({ length: n }, (_, i) => f(p + i, i));
       const anz = (n) => viele(n, 'w', (id, i) => ({ id, name: ['Temperatur', 'Luftfeuchte', 'Musik', 'Strom'][i % 4] + (i > 3 ? ' ' + i : ''), zustand: String(20 + i / 2), einheit: '°C', erreichbar: true, art: 'sensor' }));
       const akt = (n) => viele(n, 'k', (id, i) => ({ id, name: ['Küchenlicht', 'Flurlicht', 'Stehlampe', 'Fernseher'][i % 4] + (i > 3 ? ' ' + i : ''), wirkung: 'umschalten',
@@ -1083,10 +1092,9 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
           await until(async () => (await page.locator('#ha-raster .ha-anzeige').count()) === na && (await aktionen.count()) === nk);
           await sleep(300);
           la = await lage();
-          const h2 = 2 * la.minH + Math.max(16, 0.02 * bh) + 12;
-          if (nk === 4) ok('3086: ' + bw + 'x' + bh + ' 4 Knoepfe: eine Reihe, kein Scrollen', JSON.stringify(la.reihen) === '[4]' && !la.leisteScroll, la);
-          if (na === 12) ok('3086: ' + bw + 'x' + bh + ' 12+12: hoechstens zwei Reihen sichtbar, Leiste scrollt in sich',
-            la.leisteH <= h2 + 1 && la.leisteScroll && la.reihen.every((n) => n <= 4) && la.reihen.length === 6, la);
+          if (nk === 4) ok('3089: ' + bw + 'x' + bh + ' 4 Knoepfe: zwei Reihen, kein Scrollen', JSON.stringify(la.reihen) === '[2,2]' && !la.leisteScroll, la);
+          if (na === 12) ok('3089: ' + bw + 'x' + bh + ' 12+12: Kachel-Raster scrollt in sich, bleibt in der Kachel',
+            la.gUnten <= la.zUnten + 1 && la.leisteScroll && la.reihen.every((n) => n <= 2) && la.reihen.length === 12 && rechtsUnten(la), la);
           ok('3086: ' + bw + 'x' + bh + ' ' + na + '+' + nk + ': Liste und Uhr bleiben sichtbar, nichts quer gescrollt',
             la.listeOben < la.rasterUnten - 60 && la.uhrUnten <= la.rasterUnten && la.docW <= la.w && la.minH >= 72 && la.unten <= la.vh, la);
           if (na === 12 || (na === 3 && bw === 1920)) await shot('raum-3086-' + na + '-' + nk + '-' + bw + '.png');
@@ -1098,10 +1106,10 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       ok('3082: hoechstens 20 Knoepfe und 12 Werte (Grenzen von Saga)', await until(async () => (await aktionen.count()) === 20 && (await page.locator('#ha-raster .ha-anzeige').count()) === 12));
       await ctl('/ha', { aktionen: [] });
       ok('3086: nur Anzeigen: Leiste nur mit Anzeigen', await until(async () => (await aktionen.count()) === 0 && (await page.isVisible('#ha-leiste'))));
-      const mitLeiste = (await lage()).rasterH;
+      const mitLeiste = (await lage()).listeH;
       await ctl('/ha', { aktionen: [], anzeigen: [] });
-      ok('3086: ohne Aktionen und Anzeigen: keine Leiste, Spalten bekommen den Platz', await until(() => page.isHidden('#ha-leiste'))
-        && await until(async () => (await page.evaluate(() => document.querySelector('#v-ruhe .raster').getBoundingClientRect().height)) > mitLeiste + 50));
+      ok('3089: ohne Aktionen und Anzeigen: keine Zuhause-Kachel, die Liste waechst hinein', await until(() => page.isHidden('#ha-leiste'))
+        && await until(async () => (await page.evaluate(() => document.querySelector('#v-ruhe .k-liste').getBoundingClientRect().height)) > mitLeiste + 50));
     }
 
     // --- Gesperrt / Offline ---

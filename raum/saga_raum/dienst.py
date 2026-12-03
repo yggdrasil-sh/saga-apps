@@ -154,6 +154,34 @@ def _ha_art(v):
     return v if isinstance(v, str) and HA_ART_RX.fullmatch(v) else ""
 
 
+LAYOUT_KACHELN_MAX = 24          # 3027: Layout-Raster des Ruhezustands (Saga: 4x3, jeder Typ hoechstens einmal)
+LAYOUT_TYP_RX = re.compile(r"[a-z_]{1,32}")
+
+
+def _layout(roh):
+    """3027: "layout" aus /zustand -> {version, spalten, zeilen, standard, kacheln: [{typ, x, y, w, h}]} oder None (aeltere
+    Server: fehlt -> die Oberflaeche zeigt den Standard). Nur Form und Groessen werden hier geprueft; unbekannte Typen
+    bleiben stehen (die Oberflaeche ueberspringt sie), Ueberlappung und Grenzen prueft die Oberflaeche und faellt dann auf
+    den Standard zurueck."""
+    if not isinstance(roh, dict):
+        return None
+    zahl = lambda v, lo, hi: v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None  # noqa: E731
+    spalten, zeilen = zahl(roh.get("spalten"), 1, 8), zahl(roh.get("zeilen"), 1, 8)
+    kacheln = roh.get("kacheln")
+    if spalten is None or zeilen is None or not isinstance(kacheln, list):
+        return None
+    out = []
+    for k in kacheln[:LAYOUT_KACHELN_MAX]:
+        if not isinstance(k, dict) or not isinstance(k.get("typ"), str) or not LAYOUT_TYP_RX.fullmatch(k["typ"]):
+            return None
+        x, y, w, h = zahl(k.get("x"), 0, 7), zahl(k.get("y"), 0, 7), zahl(k.get("w"), 1, 8), zahl(k.get("h"), 1, 8)
+        if None in (x, y, w, h):
+            return None
+        out.append({"typ": k["typ"], "x": x, "y": y, "w": w, "h": h})
+    return {"version": zahl(roh.get("version"), 0, 1000) or 0, "spalten": spalten, "zeilen": zeilen,
+            "standard": roh.get("standard") is True, "kacheln": out}
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -206,7 +234,9 @@ def zustand_bereinigen(z):
             # 3046: Freigabe "Spracherkennung ueber Saga" (aeltere Server: fehlt -> None, dann GET /hoeren alle 10 Minuten)
             "hoeren": z["hoeren"] if isinstance(z.get("hoeren"), bool) else None,
             # 3054: Helligkeit automatisch (aeltere Server: fehlt -> aus)
-            "helligkeit": helligkeit.bereinigen(z.get("helligkeit"))}
+            "helligkeit": helligkeit.bereinigen(z.get("helligkeit")),
+            # 3027: Layout-Raster des Ruhezustands (aeltere Server: fehlt -> None, die Oberflaeche zeigt den Standard)
+            "layout": _layout(z.get("layout"))}
 
 
 async def _thread_ganz(fn, *args):

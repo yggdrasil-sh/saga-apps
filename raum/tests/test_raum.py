@@ -662,6 +662,21 @@ def test_zustand_bereinigen_ruhig():
     assert zustand_bereinigen({"ruhig": "ja"})["ruhig"] is False and zustand_bereinigen({"ruhig": 1})["ruhig"] is False
 
 
+def test_zustand_bereinigen_layout():
+    """3027: Layout-Raster wird durchgereicht (nur Form und Groessen), aeltere Server ohne "layout" -> None (Standard)."""
+    assert zustand_bereinigen({})["layout"] is None
+    roh = {"version": 1, "spalten": 4, "zeilen": 3, "standard": False, "fremd": "x",
+           "kacheln": [{"typ": "uhr", "x": 0, "y": 0, "w": 2, "h": 1, "extra": 1}, {"typ": "widget", "x": 2, "y": 0, "w": 2, "h": 3}]}
+    assert zustand_bereinigen({"layout": roh})["layout"] == {
+        "version": 1, "spalten": 4, "zeilen": 3, "standard": False,
+        "kacheln": [{"typ": "uhr", "x": 0, "y": 0, "w": 2, "h": 1}, {"typ": "widget", "x": 2, "y": 0, "w": 2, "h": 3}]}
+    for kaputt in ("x", [], {"spalten": 4, "zeilen": 3}, {"spalten": "4", "zeilen": 3, "kacheln": []},
+                   {"spalten": 4, "zeilen": 3, "kacheln": [{"typ": "uhr", "x": True, "y": 0, "w": 1, "h": 1}]},
+                   {"spalten": 4, "zeilen": 3, "kacheln": [{"typ": "<b>", "x": 0, "y": 0, "w": 1, "h": 1}]},
+                   {"spalten": 4, "zeilen": 3, "kacheln": [{"typ": "uhr", "x": 0, "y": 0, "w": 0, "h": 1}]}):
+        assert zustand_bereinigen({"layout": kaputt})["layout"] is None, kaputt
+
+
 def test_darstellung_wird_gemerkt_und_beim_start_sofort_geliefert():
     """3039: Theme und "Bewegung reduzieren" ueberleben den Neustart (einstellungen.json), die Oberflaeche bekommt sie vor
     dem ersten /zustand - im Schnappschuss und schon im ersten HTML (kein kurzes Hell); Entkoppeln vergisst sie."""

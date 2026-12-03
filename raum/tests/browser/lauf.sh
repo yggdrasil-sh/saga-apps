@@ -3,6 +3,7 @@
 #   PYTHONPATH=<aiohttp, qrcode> SHOTS=<ordner> sh tests/browser/lauf.sh
 #   SKRIPT=cpu_mess.js statt des Tests: CPU-Messung der Themes
 #   SKRIPT=firefox_neuladen.js: Neuladen nach einem Update in Firefox (3086)
+#   SKRIPT=raster.js: Raster des Ruhezustands (3027) und Kachel Zuhause (3089), mit Bildern in SHOTS
 # Ports (nur 127.0.0.1): RAUM_ATT_PORT 9024, RAUM_UI_PORT 9025, RAUM_CTL_PORT 9026
 set -u
 cd "$(dirname "$0")"

@@ -58,6 +58,9 @@ html[data-theme="saga"] .uhr-block { position: relative; }
 html[data-theme="saga"] .uhr-runen { display: block; position: absolute; width: 36vh; height: 36vh; left: 10vh; top: 50%;
   margin-top: -20vh; pointer-events: none; transform: rotate(var(--winkel, 0deg)); transition: transform 6s ease-in-out; }
 html[data-theme="saga"] .uhr-block > .uhr, html[data-theme="saga"] .uhr-block > .datum { position: relative; }
+/* 3027: in der Uhr-Kachel richtet sich der Runenkreis nach der Kachelhoehe (sonst ragt er oben hinaus und wird abgeschnitten) */
+html[data-theme="saga"] .k-uhr .uhr-runen { --runen: min(36vh, 94cqh); width: var(--runen); height: var(--runen); margin-top: calc(var(--runen) / -2);
+  left: min(10vh, 20cqw); }
 .uhr-runen text, .ring-runen text { font-family: "Noto Sans Runic", sans-serif; font-size: 15px; letter-spacing: 9px; }
 html[data-theme="saga"] .sprache-ueber { background: radial-gradient(120vw 90vh at 30% 30%, rgba(19, 32, 47, .97) 0%, rgba(12, 18, 25, .97) 62%); }
 html[data-theme="saga"] .ring .kern { background: radial-gradient(circle at 35% 30%, #f0cf86, #c9a45c 60%, #7a5a12); }
@@ -182,6 +185,5 @@ html[data-theme="pergament"] .nl-schritte li::before { font-family: "IM Fell Eng
   color: var(--text); border: 2px solid #3a2a1a; }
 html[data-theme="pergament"] .nl-zu { border-color: transparent; }
 
-/* Kachel-Leiste Zuhause (3086): Kartenstil kommt ueber .karte; Werte in der Ziffern-Schrift des Themes (wie Uhr und Timer) */
-html[data-theme="saga"] .ha-wert { font-family: "Fraunces", Georgia, serif; }
-html[data-theme="sayuri"] .ha-wert { font-family: "Cormorant Garamond", Georgia, serif; font-variant-numeric: lining-nums tabular-nums; font-size: max(24px, 3.2vh); }
+/* Kachel Zuhause (3086/3089): Kartenstil kommt ueber .karte; Name, Zustand und Wert bleiben in der Grundschrift des Themes
+   (eine Schriftlinie je Kachel, keine eigene Ziffern-Schrift fuer den Wert) */

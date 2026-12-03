@@ -85,32 +85,48 @@
     </div>
   </section>
 
-  <!-- Ruhezustand -->
+  <!-- Ruhezustand (3027): Raster aus Kacheln, Lage aus /zustand "layout" (app.js rasterAnwenden; ohne Layout der Standard:
+       links Uhr ueber Termine, rechts Liste ueber Zuhause). Jede Kachel bleibt im DOM, nicht verwendete sind verborgen. -->
   <section class="ansicht" id="v-ruhe" hidden>
-    <div class="raster">
-      <div class="links">
+    <div class="raster" id="raster">
+      <div class="kachel k-uhr" data-typ="uhr">
         <div class="uhr-block">
           <svg class="uhr-runen" viewBox="0 0 330 330" aria-hidden="true"><defs><path id="runen-uhr" d="M165,165 m-140,0 a140,140 0 1,1 280,0 a140,140 0 1,1 -280,0"/></defs><circle cx="165" cy="165" r="156" fill="none" stroke="rgba(201,164,92,.18)"/><text fill="rgba(201,164,92,.32)"><textPath href="#runen-uhr">ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃ</textPath></text></svg>
           <div class="uhr js-uhr">--:--</div>
           <svg class="uhr-zier" viewBox="0 0 420 16" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="M2 8 H190 M230 8 H418 M210 2 l6 6 -6 6 -6 -6z" fill="none" stroke="#8d7a4a" stroke-width="1.2"/></svg>
           <div class="datum js-datum"></div>
         </div>
+      </div>
+      <div class="kachel k-termine" data-typ="termine">
         <div class="karte termine">
           <div class="titel">Termine</div>
           <div id="termine"></div>
         </div>
       </div>
-      <div class="rechts">
-        <div class="karte js-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div></div>
+      <div class="kachel k-liste" data-typ="liste">
         <div id="listen" class="listen"></div>
       </div>
+      <div class="kachel k-timer" data-typ="timer" hidden></div>
+      <!-- 3086/3089: Home Assistant als Kachel "Zuhause": freigegebene Aktionen (Knopf) und Anzeigen (Wert), so viele je
+           Reihe wie die Kachel Felder breit ist; darueber scrollt nur die Kachel. Ohne Eintraege verborgen, ein Nachbar
+           waechst hinein (sonst ruhiger Hinweis). -->
+      <div class="kachel k-zuhause" data-typ="zuhause">
+        <nav class="karte ha-leiste" id="ha-leiste" aria-label="Zuhause">
+          <div class="titel" id="ha-titel">Zuhause</div>
+          <div class="ha-raster" id="ha-raster"></div>
+          <p class="leer" id="ha-leer" hidden>Keine Geräte freigegeben</p>
+          <p class="nur-sr" id="ha-ansage" role="status"></p>
+        </nav>
+      </div>
+      <div class="kachel k-zuletzt" data-typ="zuletzt" hidden>
+        <div class="karte zuletzt">
+          <div class="titel">Zuletzt gesagt</div>
+          <div class="zuletzt-inhalt" id="zuletzt"><p class="leer">Noch nichts gesagt</p></div>
+        </div>
+      </div>
+      <!-- Timer im Ruhezustand: steht in der Kachel "timer", ohne sie oben in der Liste (sonst bei der Uhr) -->
+      <div class="karte js-timer ruhe-timer" id="ruhe-timer" hidden><div class="titel">Timer</div><div class="js-timer-liste"></div><p class="leer js-timer-leer" hidden>Kein Timer läuft</p></div>
     </div>
-    <!-- 3086: Home Assistant als Kachel-Leiste unter beiden Spalten: freigegebene Aktionen (Knopf) und Anzeigen (Wert),
-         4 je Reihe, hoechstens zwei Reihen sichtbar (darueber scrollt die Leiste); ohne Eintraege ganz verborgen -->
-    <nav class="ha-leiste" id="ha-leiste" aria-label="Zuhause" hidden>
-      <div class="ha-raster" id="ha-raster"></div>
-      <p class="nur-sr" id="ha-ansage" role="status"></p>
-    </nav>
   </section>
 
   <!-- Karte zum Nachlesen (3053): Rezept/Anleitung, bleibt bis "Schließen" (spaetestens zur Nacht) ueber dem Ruhezustand -->
