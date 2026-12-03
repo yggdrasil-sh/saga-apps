@@ -569,6 +569,7 @@
     const x = k._x, t = haWert(x), w = k.querySelector(".ha-wert");
     if (w.textContent !== (t || "–")) w.textContent = t || "–";
     k.classList.toggle("weg", !t);
+    k.classList.toggle("textwert", !!t && !/^-?\d+(\.\d+)?$/.test(x.zustand || ""));   // Text statt Zahl: kleiner, darf umbrechen
     k.classList.toggle("an", !!t && haLeuchtet(x.zustand || "", t));
     k.setAttribute("aria-label", x.name + ", " + (t || (x.erreichbar ? "kein Wert" : "nicht erreichbar")));
     if (t) w.removeAttribute("aria-label"); else w.setAttribute("aria-label", x.erreichbar ? "kein Wert" : "nicht erreichbar");

@@ -15,7 +15,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Kachel an, nichts ragt hinaus (Listen und Zuhause scrollen in sich, Termine enden mit „… weitere Termine“). „Zuhause“
   steht jetzt rechts unten statt halbbreit unter den Terminen, mit sichtbarer Überschrift und einer Schrift für Name,
   Zustand und Wert; ohne Geräte wächst die Liste in die Fläche. Laufende Timer stehen in der Timer-Kachel, ohne sie oben in
-  der Liste. „Zuletzt gesagt“ zeigt die letzte Frage und Antwort eine Stunde lang, nur im Speicher der Seite.
+  der Liste. „Zuletzt gesagt“ zeigt die letzte Frage und Antwort eine Stunde lang, nur im Speicher der Seite. Auch mit
+  wenig Inhalt füllt jede Kachel ihre Rasterfläche (die letzte Listen-Karte streckt sich bis zur Unterkante, kein leerer
+  Hintergrund mehr darunter); Textwerte wie „Nicht verfügbar“ stehen in Namensgröße und ganz lesbar (notfalls zweizeilig),
+  Zahlen bleiben groß; passen alle Geräte, werden die Zuhause-Kacheln höher (bis etwa doppelte Mindesthöhe).
 - **Raumdisplay: Kachel-Leiste „Zuhause“ nach Entwurf, Seite lädt nach Updates neu (3086):** Die Home-Assistant-Kacheln
   stehen jetzt als Leiste unter beiden Spalten (vier je Reihe, mind. 72 px, höchstens zwei Reihen sichtbar, darüber scrollt
   die Leiste); die Karte oben rechts entfällt, die Listen bekommen den Platz zurück. Aktionen zeigen ein Symbol je Domain

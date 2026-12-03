@@ -1,6 +1,7 @@
 // Raster des Ruhezustands (3027) und Kachel "Zuhause" (3089): Lage der Kacheln aus /zustand "layout", Standard ohne
 // Layout (aeltere Server), leere Zuhause-Kachel (Nachbar waechst), Timer-Kachel und Ausweichplatz, "Zuletzt gesagt",
-// unbekannte Typen, kaputte Lage, schmale Fenster; Schriften und Kontrast in allen Themes, Bilder (SHOTS).
+// unbekannte Typen, kaputte Lage, schmale Fenster; Schriften und Kontrast in allen Themes, Bilder (SHOTS). Spaerliche
+// Daten (1 Eintrag, 1 Termin, 2 HA, einer "Nicht verfügbar"): Karten fuellen ihre Kachel, kein HA-Wert abgeschnitten.
 //   RAUM_UI=... RAUM_CTL=... RAUM_ATT_PORT=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/raster.js   (ueber lauf.sh: SKRIPT=raster.js)
 // Der Kiosk ist Firefox; ohne BROWSER Chromium (wie raum_ui.js). Bilder mit BROWSER im Namen, wenn gesetzt.
 'use strict';
@@ -75,6 +76,26 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     const weg = ks.filter((k) => k.top >= r.bottom - 1).length, m = document.getElementById('ha-mehr');
     return { halb, weg, mehr: m.hidden ? '' : m.textContent, minH: Math.min(...ks.map((k) => k.height)), n: ks.length };
   });
+  // Nachbesserung 3027/3089: jede Kachel mit Karte fuellt ihre Rasterflaeche (Oberkante der ersten, Unterkante der letzten
+  // Karte = Kante der Kachel, Toleranz 3 px; was in einer Liste darunter scrollt, zaehlt bis zur Kachelkante), und kein
+  // HA-Wert ist abgeschnitten (scrollWidth <= clientWidth, nicht auf weniger Zeilen gekuerzt)
+  const fuellt = () => page.evaluate(() => {
+    const out = [];
+    document.querySelectorAll('#raster > .kachel').forEach((e) => {
+      if (e.hidden || e.dataset.typ === 'uhr') return;
+      const b = e.getBoundingClientRect();
+      const ks = [...e.querySelectorAll('.karte')].filter((c) => !c.classList.contains('ha-kachel') && !c.closest('[hidden]') && c.offsetHeight)
+        .map((c) => c.getBoundingClientRect());
+      if (!ks.length) { out.push([e.dataset.typ, 'keine Karte']); return; }
+      const oben = Math.min(...ks.map((q) => q.top)), unten = Math.min(b.bottom, Math.max(...ks.map((q) => q.bottom)));
+      if (Math.abs(oben - b.top) > 3 || Math.abs(unten - b.bottom) > 3) out.push([e.dataset.typ, Math.round(oben - b.top), Math.round(b.bottom - unten)]);
+    });
+    document.querySelectorAll('#ha-raster .ha-wert').forEach((w) => {
+      // senkrecht: Ober-/Unterlaengen ragen ein paar px ueber die Zeile, gekuerzt waere eine ganze Zeile
+      if (w.scrollWidth > w.clientWidth || w.scrollHeight > w.clientHeight + parseFloat(getComputedStyle(w).fontSize) / 2) out.push(['ha-wert', w.textContent, w.scrollWidth, w.clientWidth, w.scrollHeight, w.clientHeight]);
+    });
+    return out;
+  });
   const reihenOk = (x) => x.halb === 0 && x.minH >= 72 && x.mehr === (x.weg ? '+' + x.weg + ' weitere' : '');
   const listeMaske = () => page.evaluate(() => { const b = document.getElementById('listen');
     return { klasse: b.classList.contains('ueberlauf'), maske: getComputedStyle(b).maskImage || getComputedStyle(b).webkitMaskImage || '', ueber: b.scrollHeight > b.clientHeight + 2 }; });
@@ -110,6 +131,7 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
       Object.keys(la.k).map((t) => t + ':' + felder(la, t)));
     ok('ohne HA: Zuhause verborgen (kein leerer Hinweis)', await page.isHidden('#ha-leiste'));
     ok('ohne HA: Liste passt ganz, kein Ausblendverlauf', await until(async () => { const m = await listeMaske(); return !m.ueber && !m.klasse; }, 3000), await listeMaske());
+    ok('ohne HA: Karten fuellen jede Kachel bis zur Unterkante', (await fuellt()).length === 0, await fuellt());
     await shot('client-hell-ohne-ha.png');
 
     // --- Standard mit HA: Zuhause rechts unten, halbe Breite, Ueberschrift sichtbar, eine Schriftlinie
@@ -146,6 +168,7 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
       const lm = await listeMaske();
       if (name === 'saga') ok('saga: Uhr 2 x 1 behaelt den Runenkreis', await page.evaluate(() => getComputedStyle(document.querySelector('.k-uhr .uhr-runen')).display === 'block'));
       ok(name + ': Liste laeuft ueber -> Ausblendverlauf', lm.ueber && lm.klasse && /gradient/.test(lm.maske), lm);
+      ok(name + ': Karten fuellen jede Kachel, kein HA-Wert abgeschnitten', (await fuellt()).length === 0, await fuellt());
       await shot('client-' + name + '-standard.png');
     }
     await page.emulateMedia({ colorScheme: 'light' });
@@ -160,6 +183,52 @@ const EIGEN = { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ 
     ok('1280x800: HA-Kacheln mind. 72 px hoch', await page.evaluate(() => Math.min(...[...document.querySelectorAll('#ha-raster .ha-kachel')].map((k) => k.getBoundingClientRect().height)) >= 72));
     await shot('client-hell-1280.png');
     await page.setViewportSize({ width: 1800, height: 1200 });
+
+    // --- spaerliche echte Daten (Geraet): 1 Listeneintrag, 1 Termin, 2 HA-Eintraege (einer "Nicht verfügbar"), dazu ohne HA
+    const tag = new Date(Date.now() + 5 * 86400e3), tagIso = (d) => d.toISOString().slice(0, 10);
+    const SPARSAM = { listen: [{ id: 31, art: 'seite', titel: 'Einkaufsliste', icon: '🛒', bearbeiten: true, mehr: false, eintraege: [{ id: 301, text: 'Mineralwasser' }],
+      gruppen: [{ titel: 'Getränke', eintraege: [{ id: 301, text: 'Mineralwasser' }] }] }],
+      termine: [{ titel: 'Restmülltonne', start: tagIso(tag), ende: tagIso(new Date(tag.getTime() + 86400e3)), ganztag: true }] };
+    const AKT1 = [{ id: 'b1b2b3b4', name: 'Leselicht', wirkung: 'umschalten', art: 'light', zustand: 'on', erreichbar: true }];
+    const ANZ1 = [{ id: 'd1d2d3d4', name: 'Fernseher', zustand: 'unavailable', einheit: '', erreichbar: true, art: 'media_player' }];
+    await ctl('/ha', { aktionen: AKT1, anzeigen: ANZ1 });
+    await until(async () => (await page.locator('#ha-raster .ha-kachel').count()) === 2);
+    for (const [name, schema, th] of THEMEN) {
+      await page.emulateMedia({ colorScheme: schema });
+      await ctl('/zustand_extra', Object.assign({}, SPARSAM, th ? { theme: th } : {}));
+      await thema(th);
+      await until(async () => (await page.locator('#listen li.eintrag').count()) === 1 && (await page.locator('#termine li.termin').count()) === 1);
+      await ruhig();
+      ok(name + ' spaerlich: Karten fuellen jede Kachel, kein HA-Wert abgeschnitten', (await fuellt()).length === 0, await fuellt());
+      ok(name + ' spaerlich: "Nicht verfügbar" ganz lesbar', (await page.textContent('#ha-raster .ha-anzeige .ha-wert')).trim() === 'Nicht verfügbar');
+      la = await lage();
+      ok(name + ' spaerlich: nichts ragt aus einer Kachel', Object.values(la.k).every((k) => !k.raus.length) && la.docW <= la.w,
+        Object.entries(la.k).map(([t, k]) => [t, k.raus.slice(0, 4)]));
+      const ks = await kontrast('#ha-raster .ha-name, #ha-raster .ha-unter, #ha-raster .ha-wert, #termine li, #listen .titel, #listen li .text');
+      ok(name + ' spaerlich: Kontrast >= 4.5 (' + ks.toFixed(1) + ')', ks >= 4.5, ks);
+      const f = await schriften();
+      ok(name + ' spaerlich: Textwert in der Schrift der Kachel', f.wert === f.name && f.wert === f.body, f);
+      await shot('client-' + name + '-spaerlich.png');
+    }
+    // Zuhause mit einer Reihe: Reihe streckt sich (hoeher als die Mindesthoehe), aber nur bis --kachel-max
+    const hz = await page.evaluate(() => ({ k: document.querySelector('#ha-raster .ha-kachel').getBoundingClientRect().height }));
+    ok('spaerlich: Zuhause-Reihe gestreckt, hoechstens --kachel-max', hz.k > 100 && hz.k <= Math.max(120, 0.156 * 1200) + 1, hz);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await ctl('/zustand_extra', SPARSAM);
+    await thema('');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await sleep(600);
+    ok('1280x800 spaerlich: Karten fuellen jede Kachel, kein HA-Wert abgeschnitten', (await fuellt()).length === 0, await fuellt());
+    await shot('client-hell-spaerlich-1280.png');
+    await page.setViewportSize({ width: 1800, height: 1200 });
+    await ctl('/ha', { aktionen: [], anzeigen: [] });
+    ok('spaerlich ohne HA: Zuhause weg, Liste ueber drei Zeilen', await until(async () => { const l = await lage(); return !l.k.zuhause && felder(l, 'liste') === '2,0,2,3'; }, 8000));
+    await sleep(300);
+    ok('spaerlich ohne HA: Karten fuellen jede Kachel', (await fuellt()).length === 0, await fuellt());
+    await shot('client-hell-spaerlich-ohne-ha.png');
+    await ctl('/ha', { aktionen: AKT, anzeigen: ANZ });
+    await ctl('/zustand_extra', {});
+    await until(async () => (await page.locator('#ha-raster .ha-kachel').count()) === 5);
 
     // --- kaputte Lage (Ueberlappung) -> Standard; unbekannter Typ wird uebersprungen
     await ctl('/zustand_extra', { layout: { version: 1, spalten: 4, zeilen: 3, kacheln: [{ typ: 'uhr', x: 0, y: 0, w: 3, h: 1 }, { typ: 'liste', x: 2, y: 0, w: 2, h: 2 }] } });
