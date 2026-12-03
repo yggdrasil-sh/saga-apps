@@ -430,10 +430,10 @@ def test_geraet_finden(tmp):
 
 
 def test_roh_und_prozent():
-    assert L.roh(100, 1500) == 1500 and L.roh(0, 1500) == 0 and L.roh(50, 1500) == 375
-    assert L.roh(1, 1500) == 1                                       # nie ganz dunkel ausser bei 0
-    assert L.roh(10, 1500) == 15 and L.roh(150, 1500) == 1500 and L.roh(-5, 1500) == 0
-    for w in (1, 15, 375, 1500):
+    assert L.roh(100, 1500) == 1500 and L.roh(0, 1500) == 15 and L.roh(50, 1500) == 375
+    assert L.roh(1, 1500) == 15 and L.roh(0, 100) == 1 and L.roh(0, 7) == 1       # nie roh 0: max(1, round(1 % von max))
+    assert L.roh(10, 1500) == 15 and L.roh(150, 1500) == 1500 and L.roh(-5, 1500) == 15
+    for w in (15, 375, 1500):
         assert L.roh(L.prozent(w, 1500), 1500) == w
 
 
@@ -498,6 +498,111 @@ def test_licht_aus_kehrt_zur_ausgangshelligkeit_zurueck(tmp):
     li.zuruecksetzen()                                                         # Dienst endet: Ausgangswert
     assert open(os.path.join(d, "brightness")).read() == "900"
     li.folgen({"stand": 5, "ziel": "x", "dauer": True})                        # Unsinn: wie aus, keine Ausnahme
+
+
+def lesen(d):
+    try:
+        return int(open(os.path.join(d, "brightness")).read())
+    except ValueError:                                                          # Datei wird gerade geschrieben
+        return -1
+
+
+def licht_mit_state(tmp, wert, max_roh=1500, vorher=None):
+    d = backlight(tmp, "intel_backlight", "raw", max_roh, wert)
+    st = os.path.join(tmp, "state", "saga-raum", "helligkeit-ausgang")
+    if vorher is not None:
+        os.makedirs(os.path.dirname(st), exist_ok=True)
+        open(st, "w").write(str(vorher))
+    b = L.Blende(L.Datei(d), max_roh, wert, takt_s=0.01)
+    b.starten()
+    return d, st, b, L.Licht(b, wert, st, log=lambda m: None)
+
+
+def test_neustart_gedimmt_aus_stellt_gemerkten_wert_her(tmp):
+    d, st, b, li = licht_mit_state(tmp, 1200)                                   # 1. Lauf: Ausgang 1200, gespeichert
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15)
+    assert open(st).read() == "1200"                                            # nie ein selbst geschriebener Wert
+    li.folgen({"stand": 2, "ziel": 5, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(5, 1500))
+    assert open(st).read() == "1200"
+    b.beenden(2)                                                                # kill -9: Datei bleibt, Wert gedimmt
+    gedimmt = lesen(d)
+    assert gedimmt < 100
+    b2 = L.Blende(L.Datei(d), 1500, gedimmt, takt_s=0.01)                       # 2. Lauf (Neustart in der Nacht)
+    b2.starten()
+    li2 = L.Licht(b2, gedimmt, st, log=lambda m: None)
+    li2.folgen({"stand": 1, "ziel": None, "dauer": 0})                          # Automatik inzwischen aus
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "ZURUECK_S", 0.05)
+        li2.folgen({"stand": 2, "ziel": None, "dauer": 0})
+    assert langsam_bis(lambda: b2.ruhig.is_set() and lesen(d) == 1200)
+    assert not os.path.exists(st)                                               # wieder "nicht gesteuert"
+    li2.zuruecksetzen()
+    assert lesen(d) == 1200
+    b2.beenden(2)
+
+
+def test_neustart_gedimmt_ende_stellt_her(tmp):
+    d, st, b, li = licht_mit_state(tmp, 40, vorher=900)                          # Rest eines Absturzes: Datei da, Wert gedimmt
+    li.zuruecksetzen()
+    assert lesen(d) == 900 and not os.path.exists(st)
+
+
+def test_ausgang_fehlt_mindestens_halbes_maximum(tmp):
+    d, st, b, li = licht_mit_state(tmp, 300)
+    li.folgen({"stand": 1, "ziel": 10, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15)
+    os.unlink(st)                                                               # Datei weg
+    assert li.wiederherstellen_roh() == 750                                     # max(15, 50 % von 1500)
+    open(st, "w").write("quatsch")                                              # unlesbar
+    assert li.wiederherstellen_roh() == 750
+    li.zuruecksetzen()
+    assert lesen(d) == 750
+    # gespeicherter Wert ist sehr dunkel: Untergrenze "gut lesbar"
+    d2, st2, b2, li2 = licht_mit_state(tmp, 3, vorher=3)
+    li2.zuruecksetzen()
+    assert lesen(d2) == L.roh(L.LESBAR_PROZENT, 1500)
+
+
+def test_state_pfad_und_atomar(tmp, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", tmp)
+    assert L.state_pfad() == os.path.join(tmp, "saga-raum", "helligkeit-ausgang")
+    p = L.state_pfad()
+    assert L.ausgang_schreiben(p, 321) and L.ausgang_lesen(p, 1500) == 321 and L.ausgang_lesen(p, 100) == 100
+    assert os.listdir(os.path.dirname(p)) == ["helligkeit-ausgang"]            # keine Temp-Reste
+    assert L.ausgang_lesen(os.path.join(tmp, "nix"), 1500) is None
+    open(p, "w").write("0")
+    assert L.ausgang_lesen(p, 1500) is None
+
+
+def test_endpunkt_null_schreibt_nie_roh_null(tmp):
+    d, st, b, li = licht_mit_state(tmp, 1000)
+    werte = []
+    orig = b.setzer.setzen
+    b.setzer.setzen = lambda w: (werte.append(w), orig(w))[1]
+    li.folgen({"stand": 1, "ziel": 0, "dauer": 0})
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 15)
+    assert werte and min(werte) >= 15 and 0 not in werte
+    n = len(werte)
+    for kaputt in (float("nan"), float("inf"), "x", True, [1], {}):             # ungueltig: nichts aendern
+        li.folgen({"stand": 2, "ziel": kaputt, "dauer": 0})
+    li.folgen({"stand": 3, "dauer": 0})                                         # fehlt: nichts aendern
+    time.sleep(0.1)
+    assert len(werte) == n and li.steuert and os.path.exists(st)
+    b.beenden(2)
+
+
+def test_beenden_waehrend_blende(tmp):
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    li.folgen({"stand": 1, "ziel": 100, "dauer": 0})
+    assert langsam_bis(lambda: lesen(d) == 1500)
+    li.folgen({"stand": 2, "ziel": 5, "dauer": 5.0})                            # lange Blende nach unten, laeuft noch
+    assert langsam_bis(lambda: lesen(d) < 1450)
+    li.zuruecksetzen()
+    assert not b._thread.is_alive()
+    time.sleep(0.2)
+    assert lesen(d) == 1200 and not os.path.exists(st)                          # kein spaeter Schreibschritt der Blende
 
 
 class Lauf:

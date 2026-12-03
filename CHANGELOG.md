@@ -27,7 +27,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   User-Dienst `saga-raum-licht` (Kiosk-Benutzer, `systemctl --user -M raum@ enable --now saga-raum-licht.service`) holt den
   Wert lokal (`GET /api/helligkeit`, lange Anfrage) und blendet ihn weich über logind ein (`Session.SetBrightness`) – keine
   udev-Regel, keine neue Gruppe, `saga-raum` bleibt ohne Schreibrechte auf `/sys`. Mit „Bewegung reduzieren“ langsamere
-  Übergänge. Automatik aus: zurück zur Helligkeit beim Start des Dienstes.
+  Übergänge. Die Ausgangshelligkeit merkt sich der Dienst dauerhaft
+  (`$XDG_STATE_HOME/saga-raum/helligkeit-ausgang`, nie ein selbst geschriebener Wert); Automatik aus und Ende des Dienstes
+  stellen sie wieder her (mindestens gut lesbar, ohne Datei mindestens 50 %), auch nach Neustart oder Absturz im gedimmten Zustand.
 
 - **Raumdisplay: Themes ohne Dauerlast (3039):** Im Ruhezustand läuft keine Endlos-Animation mehr (Saga-Schimmer der Uhr,
   Sayuri-Leuchten, Funkeln, Nebel, Blütenblätter): Die Oberfläche startet jeden Effekt nur alle paar Sekunden für einen

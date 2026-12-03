@@ -6,8 +6,11 @@ org.freedesktop.login1.Session.SetBrightness darf der Besitzer einer Sitzung mit
 braucht es weder eine udev-Regel noch Schreibrechte auf /sys. Ist brightness fuer diesen Benutzer schon beschreibbar
 (eigene udev-Regel des Admins), schreibt saga-raum-licht direkt.
 
-Kennt kein Token. "ziel": null (Automatik aus): einmal zur Helligkeit zurueck, die beim Start eingestellt war, danach
-nichts mehr. Beim Beenden ebenso. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet der Dienst mit 0."""
+Kennt kein Token. Die Ausgangshelligkeit (vor dem ersten eigenen Schreiben) wird dauerhaft gemerkt
+($XDG_STATE_HOME/saga-raum/helligkeit-ausgang, atomar), damit ein Neustart oder Absturz in gedimmtem Zustand sie nicht
+verliert. "ziel": null (Automatik aus): einmal zu dieser Helligkeit zurueck (mindestens "gut lesbar"), danach nichts mehr
+(die Datei wird entfernt). Beim Beenden ebenso. Fehlt die Datei: max(aktueller Wert, 50 % des Maximums). Ein ungueltiger
+oder fehlender "ziel"-Wert aendert nichts. Ohne Hintergrundbeleuchtung (/sys/class/backlight leer) endet der Dienst mit 0."""
 import argparse
 import http.client
 import json
@@ -30,6 +33,9 @@ SCHRITTE_S = 1 / 15               # Takt beim Einblenden
 FEHLER_PAUSE_S = 5.0
 ANFRAGE_S = 40.0                  # saga-raum antwortet spaetestens nach 25 s
 ZURUECK_S = 2.0                   # Dauer zurueck zur Ausgangshelligkeit
+LESBAR_PROZENT = 30.0             # "aus" stellt nie weniger als das (wie gesehen) her
+NOTFALL_ANTEIL = 0.5              # ohne gemerkten Ausgangswert: mindestens die Haelfte des Maximums
+STATE_DATEI = "helligkeit-ausgang"
 LOGIND = "org.freedesktop.login1"
 _TYP_RANG = {"firmware": 0, "platform": 1, "raw": 2}
 
@@ -66,11 +72,43 @@ def geraet_finden(wurzel=BACKLIGHT):
 
 
 def roh(prozent, max_roh):
-    """Prozent "wie gesehen" -> Rohwert (quadratisch; > 0 % bleibt mindestens 1, damit das Bild nie ganz verschwindet)."""
+    """Prozent "wie gesehen" -> Rohwert (quadratisch). Nie 0 (Bild nie ganz dunkel): Untergrenze max(1, round(1 % von max))."""
     p = max(0.0, min(100.0, float(prozent)))
-    if p <= 0:
-        return 0
-    return max(1, min(max_roh, round(max_roh * (p / 100.0) ** 2)))
+    untergrenze = max(1, round(max_roh * 0.01))
+    return max(untergrenze, min(max_roh, round(max_roh * (p / 100.0) ** 2)))
+
+
+def state_pfad():
+    basis = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(basis, "saga-raum", STATE_DATEI)
+
+
+def ausgang_lesen(pfad, max_roh):
+    """Gemerkte Ausgangshelligkeit (Rohwert) oder None (fehlt, unlesbar, unsinnig)."""
+    try:
+        w = int(_lesen(pfad))
+    except (OSError, ValueError):
+        return None
+    return min(w, max_roh) if w > 0 else None
+
+
+def ausgang_schreiben(pfad, wert):
+    """Atomar (Temp-Datei + rename). -> True bei Erfolg."""
+    tmp = f"{pfad}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(pfad), mode=0o700, exist_ok=True)
+        with open(tmp, "w") as f:
+            f.write(str(int(wert)))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, pfad)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def prozent(wert, max_roh):
@@ -150,6 +188,8 @@ class Blende:
         self._auftrag = None                    # (ziel, dauer)
         self._ende = False
         self._fehler_gemeldet = False
+        self._schloss = threading.Lock()        # ein Schreiber zur Zeit; nach beenden() schreibt die Blende nicht mehr
+        self._thread = None
         self.ruhig = threading.Event()          # gesetzt, wenn keine Blende laeuft (Tests)
         self.ruhig.set()
 
@@ -159,22 +199,41 @@ class Blende:
             self.ruhig.clear()
             self._cv.notify_all()
 
-    def beenden(self):
+    def starten(self):
+        self._thread = threading.Thread(target=self.lauf, name="blende", daemon=True)
+        self._thread.start()
+
+    def beenden(self, warten_s=0.0):
+        """Blende stoppen (Event) und, wenn ein Thread laeuft, auf sein Ende warten (join mit Timeout)."""
         with self._cv:
             self._ende = True
             self._cv.notify_all()
+        t = self._thread
+        if warten_s > 0 and t is not None and t is not threading.current_thread():
+            t.join(warten_s)
+
+    def sofort(self, r):
+        """Rohwert ohne Blende setzen (nach beenden(); sperrt gegen einen noch laufenden Schreibschritt)."""
+        with self._schloss:
+            if r != self.roh:
+                self.setzer.setzen(r)
+                self.roh = r
+                self.ist = prozent(r, self.max_roh)
 
     def _schreiben(self, r):
         if r == self.roh:
             return
-        try:
-            self.setzer.setzen(r)
-            self.roh = r
-            self._fehler_gemeldet = False
-        except OSError as ex:
-            if not self._fehler_gemeldet:
-                self.log(f"Helligkeit nicht setzbar ({ex})")
-                self._fehler_gemeldet = True
+        with self._schloss:
+            if self._ende:
+                return
+            try:
+                self.setzer.setzen(r)
+                self.roh = r
+                self._fehler_gemeldet = False
+            except OSError as ex:
+                if not self._fehler_gemeldet:
+                    self.log(f"Helligkeit nicht setzbar ({ex})")
+                    self._fehler_gemeldet = True
 
     def lauf(self):
         while True:
@@ -216,31 +275,73 @@ def holen(port, stand, timeout=ANFRAGE_S):
 
 
 class Licht:
-    """Verbindet saga-raum (Zielwert) und Blende. folgen() verarbeitet eine Antwort von /api/helligkeit."""
+    """Verbindet saga-raum (Zielwert) und Blende. folgen() verarbeitet eine Antwort von /api/helligkeit.
 
-    def __init__(self, blende, ursprung_roh):
+    Die Ausgangshelligkeit wird vor dem ersten eigenen Schreiben dauerhaft gemerkt (state_datei). Liegt beim Start schon
+    eine Datei, stammt sie von einem Lauf, der nicht aufgeraeumt hat (Absturz, kill -9, Neustart): sie gilt, der aktuelle
+    Wert ist dann ein von uns geschriebener."""
+
+    def __init__(self, blende, start_roh, state_datei=None, log=log):
         self.blende = blende
-        self.ursprung = ursprung_roh
+        self.state = state_datei
+        self.log = log
         self.steuert = False
+        self.alt = ausgang_lesen(state_datei, blende.max_roh) if state_datei else None   # Rest eines frueheren Laufs
+        self.ausgang = self.alt if self.alt is not None else start_roh
+        self.gemerkt = self.alt is not None
 
-    def folgen(self, d):
-        z = d.get("ziel")
-        dauer = d.get("dauer") if isinstance(d.get("dauer"), (int, float)) and not isinstance(d.get("dauer"), bool) else 2.0
-        if isinstance(z, (int, float)) and not isinstance(z, bool):
-            self.steuert = True
-            self.blende.ziel(z, min(max(dauer, 0.0), 30.0))
-        elif self.steuert:                      # Automatik aus: zurueck zur Ausgangshelligkeit, dann Ruhe
-            self.steuert = False
-            self.blende.ziel(prozent(self.ursprung, self.blende.max_roh), ZURUECK_S)
+    def _merken(self):
+        """Vor dem ersten eigenen Schreiben: Ausgangswert sichern (nie einen selbst geschriebenen)."""
+        if self.gemerkt or not self.state:
+            return
+        self.gemerkt = ausgang_schreiben(self.state, self.ausgang)
+        if not self.gemerkt:
+            self.log("Ausgangshelligkeit nicht dauerhaft speicherbar - nur im Speicher")
 
-    def zuruecksetzen(self):
-        if self.steuert:
-            self.steuert = False
-            self.blende.beenden()
+    def wiederherstellen_roh(self):
+        """Rohwert fuer "aus"/Ende: gemerkter Wert (mindestens gut lesbar); ohne Datei max(aktuell, 50 % Maximum)."""
+        m = self.blende.max_roh
+        w = ausgang_lesen(self.state, m) if self.state else None
+        if w is None:
+            if self.state and self.gemerkt:     # Datei sollte da sein, ist aber weg/unlesbar
+                w = max(self.blende.roh, round(m * NOTFALL_ANTEIL))
+            else:                               # nie gespeichert (kein Zustandsordner/nicht schreibbar): Wert aus dem Start
+                w = self.ausgang
+        return max(min(w, m), roh(LESBAR_PROZENT, m))
+
+    def _vergessen(self):
+        self.gemerkt = False
+        self.alt = None
+        if self.state:
             try:
-                self.blende.setzer.setzen(self.ursprung)
+                os.unlink(self.state)
             except OSError:
                 pass
+
+    def folgen(self, d):
+        z = d.get("ziel", "fehlt")
+        dauer = d.get("dauer") if isinstance(d.get("dauer"), (int, float)) and not isinstance(d.get("dauer"), bool) else 2.0
+        if isinstance(z, (int, float)) and not isinstance(z, bool) and math.isfinite(z):
+            if not self.steuert:
+                self._merken()
+            self.steuert = True
+            self.blende.ziel(z, min(max(dauer, 0.0), 30.0))
+        elif z is None and (self.steuert or self.alt is not None):   # Automatik aus: zurueck zur Ausgangshelligkeit, dann Ruhe
+            self.steuert = False
+            self.blende.ziel(prozent(self.wiederherstellen_roh(), self.blende.max_roh), ZURUECK_S)
+            self._vergessen()
+        # sonst (fehlender oder ungueltiger Wert): nichts aendern
+
+    def zuruecksetzen(self):
+        if self.steuert or self.alt is not None:
+            w = self.wiederherstellen_roh()
+            self.steuert = False
+            self.blende.beenden(2.0)             # erst die Blende stoppen, dann zuruecksetzen
+            try:
+                self.blende.sofort(w)
+            except OSError:
+                return                           # Datei bleibt: der naechste Start stellt wieder her
+            self._vergessen()
 
 
 def main(argv=None):
@@ -262,8 +363,8 @@ def main(argv=None):
     setzer = Datei(pfad) if os.access(os.path.join(pfad, "brightness"), os.W_OK) else Logind(name)
     log(f"{name} (max {max_roh}, jetzt {ursprung}) ueber {'sysfs' if isinstance(setzer, Datei) else 'logind'}")
     blende = Blende(setzer, max_roh, ursprung)
-    licht = Licht(blende, ursprung)
-    threading.Thread(target=blende.lauf, name="blende", daemon=True).start()
+    licht = Licht(blende, ursprung, state_pfad())
+    blende.starten()
 
     def ende(*_):
         licht.zuruecksetzen()
