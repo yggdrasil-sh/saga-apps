@@ -146,6 +146,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
         except ValueError:
             stand = -1
         d = await dienst.licht.warten(stand, HELL_WARTEN_S)
+        if d is None:                           # saga-raum endet: Fehler, nicht "ziel": null
+            return web.json_response({"fehler": "saga-raum endet"}, status=503)
         return web.json_response(d)
 
     app = web.Application(middlewares=[schutz], client_max_size=BODY_MAX)

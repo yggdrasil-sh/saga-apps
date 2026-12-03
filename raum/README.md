@@ -247,7 +247,10 @@ Helligkeit vor seinem ersten eigenen Schreiben, mindestens gut lesbar), ebenso b
 Diesen Wert merkt er sich in `~/.local/state/saga-raum/helligkeit-ausgang` des Kiosk-Benutzers (`StateDirectory=` der
 Unit; sonst wäre in der Sandbox nichts beschreibbar) und entfernt die Datei erst, wenn die Rückkehr geschrieben ist. So
 stellt auch ein Neustart oder Absturz im gedimmten Zustand die Helligkeit wieder her. Startet der Dienst vor der
-Kiosk-Sitzung (Linger) oder scheitert das Setzen aus einem anderen Grund, versucht er es alle 5 s erneut.
+Kiosk-Sitzung (Linger) oder scheitert das Setzen aus einem anderen Grund, versucht er es alle 5 s erneut. Ist
+`saga-raum` 2 Minuten am Stück nicht erreichbar (gestoppt, ältere Version ohne `/api/helligkeit`), kehrt er ebenfalls
+einmal zur Ausgangshelligkeit zurück, damit das Display nicht nachts gedimmt bis in den Tag bleibt; ein kurzer Neustart
+von `saga-raum` ändert nichts. Den Port liest er nach jedem Fehler neu aus `raum.toml`.
 
 ```
 systemctl --user -M raum@ enable --now saga-raum-licht.service

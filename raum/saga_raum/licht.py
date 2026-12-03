@@ -41,6 +41,7 @@ LESBAR_PROZENT = 30.0             # "aus" stellt nie weniger als das (wie gesehe
 NOTFALL_ANTEIL = 0.5              # ohne gemerkten Ausgangswert: mindestens die Haelfte des Maximums
 STATE_DATEI = "helligkeit-ausgang"
 SUCHE_PAUSE_S = 3.0               # logind: nach erfolgloser Sitzungssuche so lange nicht erneut suchen
+WEG_S = 120.0                     # saga-raum so lange am Stueck nicht erreichbar: zurueck zur Ausgangshelligkeit
 STAND_MAX = 1 << 62               # "stand" aus /api/helligkeit: saga-raum zaehlt bis 2^31
 LOGIND = "org.freedesktop.login1"
 _TYP_RANG = {"firmware": 0, "platform": 1, "raw": 2}
@@ -401,6 +402,10 @@ class Licht:
         if self.zurueck is not None and b.ruhig.is_set() and not b.fehler and b.roh == self.zurueck:
             self._vergessen()
 
+    def aufraeumen(self):
+        """Ohne Antwort von saga-raum (Hauptschleife im Fehlerfall): fertige Rueckkehr erkennen, Datei entfernen."""
+        self._rueckkehr_pruefen()
+
     def folgen(self, d):
         self._rueckkehr_pruefen()
         z = d.get("ziel", "fehlt")
@@ -461,25 +466,50 @@ def main(argv=None):
         sys.exit(0)
     signal.signal(signal.SIGTERM, ende)
     signal.signal(signal.SIGINT, ende)
-    port = port_lesen(a.konfig, log=log)
-    schleife(licht, port)
+    gemeldet = []
+
+    def einmal(m):                                    # kaputte raum.toml nicht alle 5 s ins Journal
+        if m not in gemeldet:
+            gemeldet[:] = [m]
+            log(m)
+    schleife(licht, port_lesen(a.konfig, log=einmal), port_neu=lambda: port_lesen(a.konfig, log=einmal))
 
 
-def schleife(licht, port, holen=holen, schlafen=time.sleep, runden=None):
+def schleife(licht, port, holen=holen, schlafen=time.sleep, runden=None, port_neu=None, mono=time.monotonic):
     """Hauptschleife: lange Anfrage, Antwort an Licht. Kein Fehler beendet sie (sonst Neustart ohne Zuruecksetzen);
-    runden nur fuer Tests. Schreibfehler wiederholt die Blende selbst."""
-    stand, fehler = None, None
+    runden nur fuer Tests. Schreibfehler wiederholt die Blende selbst.
+
+    Ist saga-raum WEG_S am Stueck nicht erreichbar (gestoppt, Neustart-Schleife, aeltere Version ohne /api/helligkeit
+    = 404, Port geaendert), geht es einmal zurueck zur Ausgangshelligkeit - sonst bliebe das Display z. B. auf dem
+    Nachtwert bis in den Tag. Kommt saga-raum zurueck, wird normal weitergesteuert. Bei jedem Fehler wird der Port neu
+    gelesen (port_neu), damit eine Aenderung in raum.toml ohne Neustart wirkt."""
+    stand, fehler, seit = None, None, None
     while runden is None or runden > 0:
         if runden is not None:
             runden -= 1
         try:
             d = holen(port, stand)
         except (OSError, ValueError, RecursionError, urllib.error.URLError, http.client.HTTPException) as ex:
+            jetzt = mono()                            # 404/503 (HTTPError) zaehlen mit
+            seit = jetzt if seit is None else seit
             if fehler != type(ex).__name__:           # saga-raum neu gestartet o. ae.
                 fehler = type(ex).__name__
                 log(f"saga-raum nicht erreichbar ({fehler}) - neuer Versuch alle {FEHLER_PAUSE_S:.0f} s")
+            try:
+                if licht.steuert and jetzt - seit >= WEG_S:
+                    log(f"saga-raum seit {jetzt - seit:.0f} s nicht erreichbar - zurueck zur Ausgangshelligkeit")
+                    licht.folgen({"ziel": None})      # vorhandener Rueckweg (Datei bleibt bis zur Bestaetigung)
+                licht.aufraeumen()
+            except Exception as ex2:                  # darf nie vorkommen
+                log(f"Rueckweg nicht moeglich ({type(ex2).__name__}: {ex2})")
+            if port_neu is not None:
+                p = port_neu()
+                if p != port:
+                    log(f"Port {port} -> {p} (raum.toml)")
+                    port, stand = p, None
             schlafen(FEHLER_PAUSE_S)
             continue
+        seit = None
         if fehler is not None:
             log("saga-raum wieder erreichbar")
             fehler = None

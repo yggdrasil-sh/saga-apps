@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.error
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -347,6 +348,42 @@ def test_lange_anfrage():
         r.einstellen({"an": True, "max": 50}, False, "Europe/Berlin")
         d = await asyncio.wait_for(fut, 1)
         assert d["stand"] == s + 1 and d["ziel"] == 50
+    run(t())
+
+
+def test_beenden_bricht_lange_anfrage_ab():
+    """3054-Pruefung: runner.cleanup() wartete bis zu 25 s auf offene lange Anfragen (jedes Update)."""
+    u = Uhr(um(12))
+    r = regler(u)
+
+    async def t():
+        r.starten()
+        s = r.stand["stand"]
+        futs = [asyncio.ensure_future(r.warten(s, 25)) for _ in range(2)]
+        await asyncio.sleep(0.05)
+        t0 = time.monotonic()
+        await r.beenden()
+        assert await asyncio.wait_for(asyncio.gather(*futs), 1) == [None, None]   # None = Ende, nicht "ziel": null
+        assert time.monotonic() - t0 < 1.0
+        assert await r.warten(s + 5, 25) is None                             # nach dem Ende: sofort
+        r.starten()                                                           # wieder gestartet: normal
+        assert (await r.warten(s + 5, 1))["stand"] == s
+        await r.beenden()
+    run(t())
+
+
+def test_beenden_dienst_antwortet_503_schnell():
+    async def t():
+        async with umgebung(ui=True) as (att, d, sp, tmp, logs):
+            a = await asyncio.to_thread(L.holen, P_UI, None, 5)
+            b = asyncio.ensure_future(asyncio.to_thread(L.holen, P_UI, a["stand"], 30))
+            await asyncio.sleep(0.2)
+            assert not b.done()
+            t0 = time.monotonic()
+            await d.licht.beenden()
+            with pytest.raises(urllib.error.HTTPError) as fehler:            # Fehler, nicht "Automatik aus"
+                await asyncio.wait_for(b, 2)
+            assert fehler.value.code == 503 and time.monotonic() - t0 < 1.0
     run(t())
 
 
@@ -709,6 +746,10 @@ def test_hauptschleife_faengt_alles(tmp, monkeypatch):
 
     class Kaputt:
         n = 0
+        steuert = False
+
+        def aufraeumen(self):
+            pass
 
         def folgen(self, d):
             self.n += 1
@@ -844,6 +885,90 @@ def test_logind_sucht_nicht_je_schritt():
     lg.setzen(15)                                                             # Sitzung da: gefunden und gemerkt
     lg.setzen(16)
     assert sum("ListSessions" in c for c in lauf.aufrufe) == 2 and lauf.aufrufe[-1][-1] == "16"
+
+
+class Weg:
+    """holen-Fake: liefert Antworten oder wirft (404, Verbindungsfehler); Uhr laeuft je schlafen() um die Pause weiter."""
+
+    def __init__(self, antworten, beobachten=None):
+        self.antworten = list(antworten)
+        self.t = 1000.0
+        self.gefragt = []
+        self.beobachten = beobachten
+
+    def holen(self, port, stand):
+        if self.beobachten:
+            self.beobachten(len(self.gefragt))
+        self.gefragt.append((port, stand))
+        a = self.antworten.pop(0) if len(self.antworten) > 1 else self.antworten[0]
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    def schlafen(self, s):
+        self.t += s
+        time.sleep(0.01)                                                      # Blende (echter Thread) laufen lassen
+
+    def mono(self):
+        return self.t
+
+
+def nf404():
+    return urllib.error.HTTPError("http://127.0.0.1/api/helligkeit", 404, "Not Found", {}, None)
+
+
+def test_saga_raum_dauerhaft_weg_zurueck_zur_ausgangshelligkeit(tmp, monkeypatch):
+    """3054-Pruefung: saga-raum dauerhaft weg (Downgrade ohne /api/helligkeit = 404, gestoppt): nicht nachts gedimmt bis in
+    den Tag. Nach WEG_S einmal der Rueckweg; die Datei verschwindet erst nach geschriebener Rueckkehr."""
+    monkeypatch.setattr(L, "log", lambda m: None)
+    monkeypatch.setattr(L, "ZURUECK_S", 0.05)
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    lage = []
+    w = Weg([{"stand": 1, "ziel": 5, "dauer": 0}, nf404()],
+            beobachten=lambda i: lage.append((li.steuert, lesen(d), os.path.exists(st))))
+    n = int(L.WEG_S // L.FEHLER_PAUSE_S) + 1                                  # Fehler Nr. n kommt WEG_S nach dem ersten
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=n + 2)
+    assert lage[n] == (True, L.roh(5, 1500), True)                            # bis kurz vor WEG_S: nichts
+    assert lage[n + 1][0] is False and li.zurueck == 1200                     # dann einmal der Rueckweg
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == 1200)
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=1)
+    assert not os.path.exists(st)                                             # Rueckkehr bestaetigt, ohne Antwort
+    # saga-raum wieder da: normal weiter
+    w.antworten = [{"stand": 9, "ziel": 20, "dauer": 0}]
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=1)
+    assert li.steuert and langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(20, 1500))
+    assert open(st).read() == "1200"
+    b.beenden(2)
+
+
+def test_kurzer_ausfall_aendert_nichts(tmp, monkeypatch):
+    monkeypatch.setattr(L, "log", lambda m: None)
+    d, st, b, li = licht_mit_state(tmp, 1200)
+    fehler = [ConnectionRefusedError("weg"), nf404(), urllib.error.URLError("weg")]
+    kurz = [fehler[i % 3] for i in range(int(L.WEG_S // L.FEHLER_PAUSE_S) - 1)]   # knapp unter WEG_S
+    w = Weg([{"stand": 1, "ziel": 5, "dauer": 0}] + kurz + [{"stand": 2, "ziel": 5, "dauer": 0}] + kurz
+            + [{"stand": 3, "ziel": 5, "dauer": 0}])
+    L.schleife(li, 1, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=2 * len(kurz) + 3)
+    assert li.steuert and li.zurueck is None and os.path.exists(st)          # Zaehler nach jeder Antwort neu
+    assert langsam_bis(lambda: b.ruhig.is_set() and lesen(d) == L.roh(5, 1500))
+    b.beenden(2)
+
+
+def test_port_bei_fehler_neu_gelesen(monkeypatch):
+    monkeypatch.setattr(L, "log", lambda m: None)
+
+    class Still:
+        steuert = False
+
+        def aufraeumen(self):
+            pass
+
+        def folgen(self, d):
+            pass
+    w = Weg([{"stand": 4, "ziel": None}, ConnectionRefusedError("weg"), {"stand": 5, "ziel": None}])
+    ports = iter([9031])
+    L.schleife(Still(), 9025, holen=w.holen, schlafen=w.schlafen, mono=w.mono, runden=4, port_neu=lambda: next(ports))
+    assert w.gefragt == [(9025, None), (9025, 4), (9031, None), (9031, 5)]  # neuer Port: Stand vergessen
 
 
 class Lauf:

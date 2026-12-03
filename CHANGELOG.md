@@ -31,7 +31,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   `StateDirectory=` der Unit, nie ein selbst geschriebener Wert, ohne Symlinks); Automatik aus und Ende des Dienstes stellen
   sie wieder her (mindestens gut lesbar, ohne Datei mindestens 50 %), auch nach Neustart oder Absturz im gedimmten Zustand
   und bei einem Ende mitten in der Rückkehr (die Datei verschwindet erst, wenn der Wert geschrieben ist). Scheitert das
-  Setzen (z. B. Dienst vor der Kiosk-Sitzung gestartet), versucht er es alle 5 s erneut.
+  Setzen (z. B. Dienst vor der Kiosk-Sitzung gestartet), versucht er es alle 5 s erneut. Ist `saga-raum` 2 Minuten am
+  Stück nicht erreichbar (gestoppt, ältere Version ohne `/api/helligkeit`), geht es einmal zur Ausgangshelligkeit zurück;
+  ein geänderter Port in `raum.toml` wirkt ohne Neustart. Beim Beenden bricht `saga-raum` offene lange Anfragen sofort ab
+  (Update ohne 25 s Wartezeit, kein Zurückblenden beim normalen Neustart).
 
 - **Raumdisplay: Themes ohne Dauerlast (3039):** Im Ruhezustand läuft keine Endlos-Animation mehr (Saga-Schimmer der Uhr,
   Sayuri-Leuchten, Funkeln, Nebel, Blütenblätter): Die Oberfläche startet jeden Effekt nur alle paar Sekunden für einen

@@ -188,6 +188,7 @@ class Regler:
         self._quelle = None
         self._ev = None
         self._task = None
+        self._ende = False                  # beenden(): wartende lange Anfragen sofort mit None zurueck (kein 25-s-Haenger)
         # zufaelliger Start: ein neu gestarteter Dienst hat nie denselben Stand wie der alte (lange Anfrage kehrt sofort zurueck)
         self.stand = {"stand": secrets.randbelow(1 << 30), "ziel": None, "dauer": 0.0, "quelle": "aus", "lux": None,
                       "boost": False}
@@ -283,7 +284,11 @@ class Regler:
         return True
 
     async def warten(self, stand, timeout):
-        """Lange Anfrage von saga-raum-licht: kehrt zurueck, sobald sich der Stand von `stand` unterscheidet (oder nach timeout)."""
+        """Lange Anfrage von saga-raum-licht: kehrt zurueck, sobald sich der Stand von `stand` unterscheidet (oder nach timeout).
+        None, wenn der Dienst endet (beenden): die Oberflaeche antwortet dann mit 503, saga-raum-licht wertet das als
+        Fehler und nicht als "Automatik aus" - ein normaler Neustart von saga-raum blendet nicht zurueck."""
+        if self._ende:
+            return None
         if self.stand["stand"] != stand:
             return self.stand
         if self._ev is None:
@@ -293,15 +298,20 @@ class Regler:
             await asyncio.wait_for(ev.wait(), timeout=timeout)
         except asyncio.TimeoutError:
             pass
-        return self.stand
+        return None if self._ende else self.stand
 
     # --- Lauf ----------------------------------------------------------------------------------------------------------
     def starten(self):
+        self._ende = False
         if self._task is None or self._task.done():
             self._task = asyncio.ensure_future(self._lauf())
         return self._task
 
     async def beenden(self):
+        self._ende = True
+        if self._ev is not None:                # wartende lange Anfragen sofort beenden (runner.cleanup wartet sonst 25 s)
+            self._ev.set()
+            self._ev = None
         if self._task is not None:
             self._task.cancel()
             try:
