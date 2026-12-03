@@ -113,6 +113,11 @@ mit Sprache läuft die normale Kette, höchstens 5 Äußerungen hintereinander. 
 Standard an, fehlt es: an; aus = nie ohne Wake Word). **Nicht verstanden (3047):** Nach dem Wake Word ohne erkannte Sprache sagt das
 Display „Ich hab dich nicht verstanden“ in der Sprache des Displays (ohne Stimme dafür nur Anzeige), nicht im Folgemodus.
 
+**Karte zum Nachlesen (3053):** Jede Sprachanfrage sagt `"kann": ["nachlesen"]`. Rezepte und Anleitungen kommen dann als Karte
+(`art: "nachlesen"`), gesprochen wird nur ein kurzer Satz. Die Karte steht über dem Ruhezustand, bis jemand „Schließen“ tippt,
+spätestens bis zum Beginn der Nachtzeit (`/zustand` „helligkeit“ `nacht_von`, sonst 22:00; nachts bis zum Morgen) und höchstens
+16 Stunden; eine neue Karte ersetzt die alte. Sie liegt nur im Arbeitsspeicher (Neustart, Sperre, Entkoppeln: weg).
+
 **Selbsthören:** Während der eigenen Ausgabe und 0,3 s danach verwirft der Rechner das Mikrofon und setzt das Wake Word
 danach zurück. Echo-Unterdrückung (PipeWire echo-cancel) ist nicht eingerichtet; Reden während der Ausgabe
 unterbricht sie deshalb nicht.

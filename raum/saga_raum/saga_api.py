@@ -22,6 +22,7 @@ TIMEOUT_S = 15
 SPRACHE_TIMEOUT_S = 50          # Server: hoechstens 45 s je Anfrage
 HOEREN_TIMEOUT_S = 40
 BASIS = "/api/raum/v1/"
+KANN = ("nachlesen",)           # 3053: was diese Oberflaeche zeigen kann (aeltere Server ignorieren das Feld)
 CODE_ENTKOPPELT = "raum_entkoppelt"
 CODE_ANMELDUNG_FEHLT = "raum_anmeldung_fehlt"
 CODES_GESPERRT = ("raum_gesperrt", "raum_konto_gesperrt", "raum_nicht_erlaubt")
@@ -184,9 +185,9 @@ class SagaClient:
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
     async def sprache(self, token, text, sprache=None, gespraech=None):
-        """POST /sprache {text, sprache?, gespraech?} -> {sagen, sprache, karten, client_actions, weiter_zuhoeren,
+        """POST /sprache {text, kann, sprache?, gespraech?} -> {sagen, sprache, karten, client_actions, weiter_zuhoeren,
         gespraech}. Der Server rechnet bis 45 s (Modell mit Werkzeugen) - eigene, laengere Frist."""
-        body = {"text": text}
+        body = {"text": text, "kann": list(KANN)}
         if sprache:
             body["sprache"] = sprache
         if gespraech:

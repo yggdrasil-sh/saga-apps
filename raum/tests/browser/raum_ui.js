@@ -583,6 +583,100 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await shot('raum-nicht-verstanden.png');
     await page.click('#sprache-zu');
     await until(() => page.isHidden('#sprache'));
+    // 3053: Karte zum Nachlesen - kommt mit der Antwort (ohne Schleier), bleibt nach der Antwort und hinter neuen Fragen,
+    // gross und per Touch scrollbar, Beschriftungen vom Server, Schliessen; Themes und "Bewegung reduzieren"
+    const REZEPT = { art: 'nachlesen', rezept: true, titel: 'Pfannkuchen', hinweis: 'Für 4 Personen, etwa 30 Minuten',
+      zutaten: ['250 g Mehl', '3 Eier', '500 ml Milch', '1 Prise Salz', '2 EL Zucker', 'Butter zum Ausbacken'],
+      schritte: ['Mehl, Salz und Zucker in einer Schüssel mischen.', 'Eier und die Hälfte der Milch dazugeben und glatt rühren.',
+        'Restliche Milch unterrühren, den Teig 20 Minuten ruhen lassen.', 'Etwas Butter in einer Pfanne erhitzen.',
+        'Eine kleine Kelle Teig hineingeben und die Pfanne schwenken, bis der Boden bedeckt ist.',
+        'Nach etwa 2 Minuten wenden, wenn die Unterseite goldbraun ist.', 'Fertige Pfannkuchen im Ofen bei 80 Grad warm halten.',
+        'Mit Apfelmus, Zimt und Zucker oder Marmelade servieren.'],
+      texte: { zutaten: 'Zutaten', schritte: 'Zubereitung', schliessen: 'Schließen' } };
+    await ctl('/sprache_antwort', { sagen: 'Hier ist das Rezept für Pfannkuchen, ich zeige es dir an.', karten: [REZEPT], ki: false });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await ctl('/rechner_ev', { ev: 'text', text: 'wie mache ich pfannkuchen', t_satzende: 0 });
+    ok('Karte zum Nachlesen sichtbar, Ruhezustand verdeckt', await until(async () => (await page.isVisible('#v-nachlesen')) && (await page.isHidden('#v-ruhe'))));
+    ok('Antwort mit Karte: kein Schleier darueber', await page.isHidden('#sprache'));
+    const nlInfo = () => page.evaluate(() => {
+      const $ = (q) => document.querySelector(q);
+      const li = $('#nl-schritte li'), z = $('#nl-zutaten li'), b = $('#nl-zu'), t = $('#nl-titel'), inh = $('#nl-inhalt');
+      return { titel: t.textContent, hinweis: $('#nl-hinweis').textContent, zutaten: document.querySelectorAll('#nl-zutaten li').length,
+        schritte: document.querySelectorAll('#nl-schritte li').length, knopf: b.textContent, knopfH: b.getBoundingClientRect().height,
+        knopfB: b.getBoundingClientRect().width, schrift: parseFloat(getComputedStyle(li).fontSize), zSchrift: parseFloat(getComputedStyle(z).fontSize),
+        titelSchrift: parseFloat(getComputedStyle(t).fontSize), nummer: getComputedStyle(li, '::before').content,
+        ueberlauf: inh.scrollHeight > inh.clientHeight, scroll: inh.scrollTop, touch: getComputedStyle(inh).touchAction,
+        knopfOben: b.getBoundingClientRect().top, vh: innerHeight, lang: $('#v-nachlesen').lang,
+        anim: document.getAnimations().filter((x) => x.effect && x.effect.getComputedTiming().iterations === Infinity).length };
+    });
+    let ni = await nlInfo();
+    ok('Karte: Titel, Hinweis, 6 Zutaten, 8 nummerierte Schritte, Knopf "Schließen"', ni.titel === 'Pfannkuchen' && ni.hinweis.startsWith('Für 4')
+      && ni.zutaten === 6 && ni.schritte === 8 && ni.knopf === 'Schließen' && ni.nummer === 'counter(schritt)' && ni.lang === 'de', ni);
+    ok('Karte: aus Abstand lesbar (Schritte/Zutaten >= 3,2 vh, Titel >= 5 vh), Knopf gross', ni.schrift >= 0.032 * ni.vh && ni.zSchrift >= 0.032 * ni.vh
+      && ni.titelSchrift >= 0.05 * ni.vh && ni.knopfH >= 72 && ni.knopfB >= 160, ni);
+    ok('Karte: keine Endlos-Animation', ni.anim === 0, ni);
+    await shot('raum-nachlesen-dunkel.png');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await shot('raum-nachlesen-hell.png');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    // Ende der Antwort: Karte bleibt
+    await ctl('/rechner_ev', { ev: 'gesprochen' });
+    await sleep(1800);
+    ok('nach der Antwort bleibt die Karte', (await page.isVisible('#v-nachlesen')) && (await page.isHidden('#sprache')));
+    // per Touch scrollen (nur der Inhalt, Kopf mit Schliessen bleibt stehen)
+    const nctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, colorScheme: 'dark', locale: 'de-DE' });
+    const np = await nctx.newPage();
+    await np.goto(UI + '/');
+    await until(async () => np.isVisible('#v-nachlesen'));
+    const kopf0 = await np.evaluate(() => document.getElementById('nl-zu').getBoundingClientRect().top);
+    const cdp = await nctx.newCDPSession(np);
+    const box = await np.locator('#nl-inhalt').boundingBox();
+    // Finger auf die Schritte, langsam nach oben wischen (echte Touch-Ereignisse, wie am Surface)
+    const tx = Math.round(box.x + box.width * 0.7), ty0 = Math.round(box.y + box.height * 0.8);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty0 }] });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty0 - i * 25 }] });
+      await sleep(16);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(500);
+    const nlNach = await np.evaluate(() => ({ scroll: document.getElementById('nl-inhalt').scrollTop, kopf: document.getElementById('nl-zu').getBoundingClientRect().top,
+      sichtbar: !document.getElementById('v-nachlesen').hidden }));
+    ok('Touch-Wischen scrollt den Inhalt, Kopf und Schliessen bleiben stehen', (ni.ueberlauf ? nlNach.scroll > 0 : true) && nlNach.kopf === kopf0 && nlNach.sichtbar,
+      { nlNach, kopf0, ueberlauf: ni.ueberlauf, touch: ni.touch });
+    await nctx.close();
+    // neue Frage: Schleier darueber, danach ist die Karte wieder da
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    ok('Aktivierung: Schleier ueber der Karte, Karte dahinter', await until(async () => (await page.isVisible('#sprache'))) && (await page.isVisible('#v-nachlesen')));
+    await shot('raum-nachlesen-zuhoeren.png');
+    await ctl('/sprache_antwort', { sagen: 'Es ist zwölf Uhr.', weiter_zuhoeren: false });
+    await ctl('/rechner_ev', { ev: 'text', text: 'wie spät ist es', t_satzende: 0 });
+    ok('kurze Antwort im Schleier ueber der Karte', await until(async () => (await page.textContent('#sprache-sagen')).includes('zwölf')) && (await page.isVisible('#v-nachlesen')));
+    await page.click('#sprache-zu');
+    ok('Antwort zu, Karte wieder da', await until(() => page.isHidden('#sprache')) && (await page.isVisible('#v-nachlesen')));
+    // Themes: lesbar (Kontrast Text/Grund >= 4.5) und ohne Endlos-Animation, auch mit "Bewegung reduzieren"
+    for (const th of ['', 'dunkel', 'saga', 'sayuri', 'pergament']) {
+      await ctl('/zustand_extra', th ? { theme: th, ruhig: th === 'sayuri' } : {});
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
+      await sleep(300);
+      const k = await page.evaluate(() => {
+        let e = document.querySelector('#nl-schritte-karte'), bg = 'rgba(0, 0, 0, 0)';
+        while (e && /rgba\(.*, 0\)$|transparent/.test(bg = getComputedStyle(e).backgroundColor)) e = e.parentElement;
+        if (!e) bg = getComputedStyle(document.documentElement).getPropertyValue('--grund').trim();
+        return { text: getComputedStyle(document.querySelector('#nl-schritte li')).color, bg, sichtbar: !document.getElementById('v-nachlesen').hidden,
+          knopf: !!document.getElementById('nl-zu').offsetParent };
+      });
+      let kon = 0;
+      try { kon = /^rgb/.test(k.bg) ? kontrast(k.text, k.bg) : 99; } catch (e) { kon = 0; }
+      ok('Karte im Theme ' + (th || 'hell') + ': sichtbar, Knopf da, Kontrast ' + kon.toFixed(1), k.sichtbar && k.knopf && kon >= 4.5, k);
+      ok('Karte im Theme ' + (th || 'hell') + ': keine Endlos-Animation', (await nlInfo()).anim === 0);
+      if (th) await shot('raum-nachlesen-' + th + '.png');
+    }
+    await ctl('/zustand_extra', {});
+    await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+    // Schliessen
+    await page.click('#nl-zu');
+    ok('Schliessen: Karte weg, Ruhezustand wieder da', await until(async () => (await page.isHidden('#v-nachlesen')) && (await page.isVisible('#v-ruhe'))));
     // 3027: Theme aus /zustand; ohne Feld oder "hell" kein Attribut und kein Schmuck (Standard unveraendert)
     const thema = () => page.evaluate(() => document.documentElement.dataset.theme || '');
     ok('Ohne theme kein data-theme, Schmuck verborgen', (await thema()) === '' && await page.isHidden('.deko') && await page.isHidden('.uhr-runen'));

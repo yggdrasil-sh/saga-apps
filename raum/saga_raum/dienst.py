@@ -806,6 +806,10 @@ class Dienst:
     async def sprache_schliessen(self):
         return await self.sprachkette.schliessen()
 
+    async def nachlesen_schliessen(self, kid):
+        """3053: Karte zum Nachlesen schliessen (kid = id der gezeigten Karte)."""
+        return await self.sprachkette.nachlesen_schliessen(kid if isinstance(kid, str) and len(kid) <= 20 else None)
+
     async def timer_stoppen(self, tid):
         if not isinstance(tid, str) or not self.sprachkette.timer_stoppen(tid):
             return 404, {"fehler": "Timer nicht gefunden."}

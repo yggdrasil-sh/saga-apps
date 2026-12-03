@@ -197,3 +197,36 @@ html[data-ruhig] .sprache-ueber[data-folge="1"] .folge-lauf { animation-timing-f
 .timer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .ring::before, .ring .kern, .punkt { animation: none !important; } }
 html[data-ruhig] .ring::before, html[data-ruhig] .ring .kern, html[data-ruhig] .punkt { animation: none !important; }
+
+/* Karte zum Nachlesen (3053): Rezept/Anleitung als eigene Ansicht ueber dem Ruhezustand, aus Abstand lesbar, per Touch
+   scrollbar (nur der Inhalt, Kopf mit Titel und "Schließen" bleibt stehen). Keine Animation. */
+.nachlesen { display: flex; flex-direction: column; gap: 2.2vh; overflow: hidden; }
+.nl-kopf { display: flex; align-items: flex-start; gap: 2.4vh; }
+.nl-kopf-text { flex: 1; min-width: 0; }
+.nl-titel { font-size: 5.4vh; line-height: 1.15; margin: 0; overflow-wrap: anywhere; }
+.nl-hinweis { font-size: 2.8vh; margin: 1vh 0 0; }
+.nl-zu { flex: none; min-height: max(72px, 9vh); min-width: max(160px, 18vh); font-size: 3.2vh; padding: 0 4vh; border-radius: 2vh; }
+.nl-timer { flex: none; padding: 1.2vh 2vh; }
+.nl-timer .timer { gap: 1.6vh; }
+.nl-timer .timer .zeit { font-size: 4vh; }
+.nl-inhalt { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y;
+  -webkit-overflow-scrolling: touch; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 2.6vw;
+  align-items: start; padding-bottom: 2vh; }
+.nl-inhalt.eine-spalte { grid-template-columns: minmax(0, 1fr); }
+.nl-inhalt:focus-visible { outline: 3px solid var(--fokus); outline-offset: 3px; }
+.nl-spalte .titel { font-size: 2.4vh; }
+.nl-zutaten, .nl-schritte { margin: 0; padding: 0; list-style: none; font-size: 3.4vh; line-height: 1.4; }
+.nl-zutaten li { padding: 1.1vh 0; border-bottom: 1px solid var(--linie); overflow-wrap: anywhere; }
+.nl-zutaten li:last-child { border-bottom: none; }
+.nl-schritte { counter-reset: schritt; }
+.nl-schritte li { counter-increment: schritt; display: grid; grid-template-columns: 6vh minmax(0, 1fr); gap: 1.6vh; padding: 1.4vh 0;
+  border-bottom: 1px solid var(--linie); overflow-wrap: anywhere; }
+.nl-schritte li:last-child { border-bottom: none; }
+.nl-schritte li::before { content: counter(schritt); width: 5.6vh; height: 5.6vh; border-radius: 50%; background: var(--akzent);
+  color: var(--akzent-text); font-weight: 700; font-size: 2.8vh; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.nachlesen:lang(th) { font-family: "Noto Sans Thai", "Noto Sans", sans-serif; }
+.nachlesen:lang(th) .nl-zutaten, .nachlesen:lang(th) .nl-schritte { line-height: 1.6; }
+@media (max-width: 900px) {
+  .nl-inhalt { grid-template-columns: minmax(0, 1fr); }
+  .nl-kopf { flex-wrap: wrap; }
+}

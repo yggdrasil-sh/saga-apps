@@ -8,6 +8,17 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Karte zum Nachlesen für Rezepte und Anleitungen (3053):** saga-raum schickt bei jeder Sprachanfrage
+  `"kann": ["nachlesen"]`. Bringt die Antwort eine Karte `art: "nachlesen"` (Saga ab 3053), zeigt das Display sie als eigene
+  Ansicht über dem Ruhezustand (auch offline): großer Titel, Hinweis, Zutaten und nummerierte Schritte getrennt, per Touch
+  scrollbar (Kopf mit großem „Schließen“ bleibt stehen), laufende Timer im Kopf. Die Karte bleibt, bis jemand „Schließen“
+  tippt, spätestens bis zum Beginn der Nacht (`nacht_von` aus `/zustand` „helligkeit“, sonst 22:00; kommt sie nachts, bis
+  zum Morgen, 06:30) und höchstens 16 Stunden. Eine neue Karte ersetzt die alte; Aktivierung, neue Fragen und kurze
+  Antworten liegen darüber, danach ist die Karte wieder da. Kommt die Antwort mit Karte, zeigt das Display gleich die Karte
+  (kein Schleier). Gesperrt, entkoppelt oder Sprache aus: Karte weg; nur im Arbeitsspeicher. Beschriftungen kommen übersetzt
+  vom Server (deutscher Rückfall), Themes (Hell, Dunkel, Saga, Sayuri, Pergament) mit eigenen Schriften, keine Animation.
+  Ältere Server ignorieren `kann` und liefern keine Karte: alles wie bisher.
+
 - **Raumdisplay: Themes ohne Dauerlast (3039):** Im Ruhezustand läuft keine Endlos-Animation mehr (Saga-Schimmer der Uhr,
   Sayuri-Leuchten, Funkeln, Nebel, Blütenblätter): Die Oberfläche startet jeden Effekt nur alle paar Sekunden für einen
   einmaligen Durchlauf, dazwischen wird nichts neu gezeichnet. Aussehen und Charakter der Themes bleiben. Die Uhr fasst die

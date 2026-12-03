@@ -171,3 +171,13 @@ html[data-theme="pergament"].pg-bau #listen { animation: pg-schreiben 2s ease-in
 }
 html[data-ruhig][data-theme] *, html[data-ruhig][data-theme] *::before { animation: none !important; transition: none !important; }
 html[data-ruhig][data-theme] .deko-sayuri > .blatt { display: none; }
+
+/* Karte zum Nachlesen (3053): Schriften der Themes; Pergament schreibt Zutaten und Schritte mit der Feder (ohne Aufbau-Animation) */
+html[data-theme="saga"] .nl-titel { font-family: "Fraunces", Georgia, serif; font-weight: 600; }
+html[data-theme="saga"] .nachlesen .karte { border-color: rgba(201, 164, 92, .45); }
+html[data-theme="sayuri"] .nl-titel { font-family: "Cormorant Garamond", Georgia, serif; font-weight: 600; font-size: 6vh; }
+html[data-theme="pergament"] .nl-titel { font-family: "IM Fell English", Georgia, serif; font-weight: 400; }
+html[data-theme="pergament"] .nl-zutaten, html[data-theme="pergament"] .nl-schritte { font-family: "Caveat", cursive; font-size: 4vh; font-weight: 600; }
+html[data-theme="pergament"] .nl-schritte li::before { font-family: "IM Fell English", Georgia, serif; font-weight: 400; background: transparent;
+  color: var(--text); border: 2px solid #3a2a1a; }
+html[data-theme="pergament"] .nl-zu { border-color: transparent; }

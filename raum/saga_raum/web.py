@@ -155,6 +155,7 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/aktion", aktion(lambda b: dienst.aktion(b.get("id"))))
     r.add_post("/api/zuhoeren", aktion(lambda b: dienst.zuhoeren()))
     r.add_post("/api/sprache_zu", aktion(lambda b: dienst.sprache_schliessen()))
+    r.add_post("/api/nachlesen_zu", aktion(lambda b: dienst.nachlesen_schliessen(b.get("id"))))
     r.add_post("/api/timer_stopp", aktion(lambda b: dienst.timer_stoppen(b.get("id"))))
     for pfad in dateien:
         r.add_get(pfad, datei)

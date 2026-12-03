@@ -416,10 +416,44 @@
     l.style.animation = "none"; void l.getBoundingClientRect(); l.style.animation = "";
   }
 
+  // Karte zum Nachlesen (3053): eigene Ansicht ueber Ruhezustand und offline; Beschriftungen kommen vom Server in der Sprache
+  // der Antwort (Rueckfall Deutsch). Neu aufgebaut nur bei einer neuen Karte (id), damit die Scrollposition bleibt.
+  const NL_ANSICHTEN = ["ruhe", "offline"];
+  function nachlesenSichtbar(s) {
+    const k = s.sprache && s.sprache.nachlesen;
+    return !!(k && typeof k === "object" && NL_ANSICHTEN.includes(s.ansicht));
+  }
+  function nachlesenZeichnen(s) {
+    const k = nachlesenSichtbar(s) ? s.sprache.nachlesen : null;
+    const v = $("v-nachlesen");
+    const id = k ? String(k.id || "") : "";
+    if (v.dataset.id === id) return;
+    v.dataset.id = id;
+    if (!k) return;
+    const tx = k.texte || {};
+    v.lang = /^[a-z]{2}$/.test(k.lang || "") ? k.lang : "de";
+    setText("nl-titel", k.titel || "");
+    setText("nl-hinweis", k.hinweis || "");
+    zeigen("nl-hinweis", !!k.hinweis);
+    setText("nl-zu", tx.schliessen || "Schließen");
+    setText("nl-zutaten-titel", tx.zutaten || "Zutaten");
+    setText("nl-schritte-titel", tx.schritte || "Zubereitung");
+    const zu = $("nl-zutaten"), sc = $("nl-schritte");
+    leeren(zu); leeren(sc);
+    for (const z of k.zutaten || []) zu.appendChild(el("li", "", z));
+    for (const x of k.schritte || []) sc.appendChild(el("li", "", x));
+    zeigen("nl-zutaten-karte", !!(k.zutaten || []).length);
+    zeigen("nl-schritte-karte", !!(k.schritte || []).length);
+    $("nl-inhalt").classList.toggle("eine-spalte", !(k.zutaten || []).length || !(k.schritte || []).length);
+    $("nl-inhalt").scrollTop = 0;
+  }
+
   function spracheZeichnen(s) {
     const sp = s.sprache || { mikro: "aus", phase: "ruhe" };
     const o = $("sprache");
-    const aktiv = sp.phase && sp.phase !== "ruhe" && ["ruhe", "offline", "gekoppelt"].includes(s.ansicht);
+    // 3053: bringt die Antwort eine Karte zum Nachlesen, ist die Karte die Anzeige (kein Schleier darueber)
+    const aktiv = sp.phase && sp.phase !== "ruhe" && ["ruhe", "offline", "gekoppelt"].includes(s.ansicht)
+      && !(sp.phase === "antwort" && sp.karte_antwort === true && nachlesenSichtbar(s));
     o.hidden = !aktiv;
     o.dataset.phase = sp.phase || "ruhe";
     $("sprache-ring").style.setProperty("--pegel", String(sp.pegel || 0));
@@ -575,7 +609,9 @@
     if (typeof s.jetzt === "number") versatz = s.jetzt * 1000 - Date.now();
     const a = ANSICHTEN.includes(s.ansicht) ? s.ansicht : "start";
     $("seite").dataset.ansicht = a;
-    for (const v of ANSICHTEN) zeigen("v-" + v, v === a);
+    const nl = nachlesenSichtbar(s);
+    for (const v of ANSICHTEN) zeigen("v-" + v, v === a && !nl);
+    zeigen("v-nachlesen", nl);
     if (vorher && vorher !== a && Tastatur.feld && Tastatur.feld.el.closest(".ansicht")) Tastatur.schliessen();
     kopfZeichnen();
     if (a === "start") setText("start-text", s.start_hinweis || "Raumdisplay startet …");
@@ -591,6 +627,7 @@
     }
     if (a === "ruhe" && s.zustand) { termineZeichnen(s.zustand); listenZeichnen(s.zustand); szenenZeichnen(s.zustand); }
     themaSetzen(s, a);
+    nachlesenZeichnen(s);
     spracheZeichnen(s);
     if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
     zeichnen.hinweis = s.hinweis;
@@ -607,7 +644,7 @@
     };
     ws.onclose = () => {
       setText("start-text", "Verbindung zum Dienst unterbrochen …");
-      if (S) { $("seite").dataset.ansicht = "start"; for (const v of ANSICHTEN) zeigen("v-" + v, v === "start"); }
+      if (S) { $("seite").dataset.ansicht = "start"; for (const v of ANSICHTEN) zeigen("v-" + v, v === "start"); zeigen("v-nachlesen", false); }
       setTimeout(verbinden, wsWarte);
       wsWarte = Math.min(15000, wsWarte * 2);
     };
@@ -646,6 +683,7 @@
       if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
     });
     $("sprache-zu").addEventListener("click", () => post("/api/sprache_zu", {}));
+    $("nl-zu").addEventListener("click", () => post("/api/nachlesen_zu", { id: $("v-nachlesen").dataset.id || "" }));
     $("menue-knopf").addEventListener("click", () => { $("m-trennen-frage").hidden = true; $("menue").hidden = false; });
     $("m-schliessen").addEventListener("click", () => { $("menue").hidden = true; });
     $("m-trennen").addEventListener("click", () => { $("m-trennen-frage").hidden = false; });

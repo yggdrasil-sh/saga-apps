@@ -13,12 +13,23 @@ hintereinander ohne Wake Word. Aelterer Server ohne "ki": wie frueher nur bei we
 Wird nach dem Wake Word nichts verstanden, sagt das Display das (3047); im Folgemodus bleibt Stille still.
 Fehler von Saga werden ausgesprochen (Feld "sagen" der Antwort oder ein eigener kurzer Satz); die Oberflaeche bleibt bedienbar.
 
+Karte zum Nachlesen (3053): Jede Anfrage an /sprache sagt "kann": ["nachlesen"] (saga_api). Ein Server mit diesem Stand
+legt bei Rezepten und Anleitungen eine Karte {art: "nachlesen", ...} in "karten"; sie steht als eigene Ansicht ueber dem
+Ruhezustand (auch offline), bis jemand "Schliessen" tippt, spaetestens bis zum Beginn der Nacht (nacht_von aus /zustand
+"helligkeit", sonst NACHT_STANDARD; kommt sie nachts, bis zum Morgen) und hoechstens NACHLESEN_MAX_S. Eine neue Karte
+ersetzt die alte. Zuhoeren, Denken und andere Antworten liegen darueber, die Karte bleibt dahinter. Gesperrt, entkoppelt
+oder Sprache aus: Karte weg. Aeltere Server kennen "kann" nicht und antworten wie bisher.
+
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
-Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen."""
+Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen. Die Karte zum
+Nachlesen liegt nur im Arbeitsspeicher (nach einem Neustart ist sie weg)."""
 import asyncio
+import re
 import secrets
 import time
 import unicodedata
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from saga_raum import rahmen
 from saga_raum.saga_api import Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaFehler
@@ -37,6 +48,15 @@ ANTWORT_TEXT_S = 30.0             # ... nur als Text (keine Stimme fuer die Spra
 KARTEN_MAX = 6
 FOLGE_MAX = 5                     # so viele Aeusserungen hintereinander ohne Wake Word, dann wieder Wake Word (3045)
 NICHT_ZEIGEN_S = 5.0              # "nicht verstanden" nur anzeigen (keine Stimme)
+ANTWORT_KARTE_S = 1.0             # Antwort mit Karte zum Nachlesen: die Karte ist die Anzeige (3053)
+# Karte zum Nachlesen (3053): Grenzen wie der Server (saga/raum_ki.py NACHLESEN_*), Ablauf spaetestens zur Nacht
+NL_TITEL_MAX, NL_ZEILE_MAX, NL_ZUTATEN_MAX = 120, 300, 40
+NL_SCHRITTE_MAX, NL_SCHRITT_MAX, NL_HINWEIS_MAX = 30, 600, 400
+NL_TEXTE = {"zutaten": "Zutaten", "schritte": "Zubereitung", "schliessen": "Schließen"}
+NL_TEXTE_ANLEITUNG = {"zutaten": "Material", "schritte": "Schritte"}
+NACHT_STANDARD = ("22:00", "06:30")   # wie die Standard-Nachtzeit der Helligkeit (3054)
+NACHLESEN_MAX_S = 16 * 3600
+_UHRZEIT = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
 TEXTE = {
     "offline": "Ich erreiche Saga gerade nicht. Bitte versuch es gleich noch einmal.",
@@ -84,6 +104,64 @@ def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2 ** 63 else None
 
 
+def _minuten(v):
+    m = _UHRZEIT.fullmatch(v) if isinstance(v, str) else None
+    return int(m[1]) * 60 + int(m[2]) if m else None
+
+
+def nachlesen_bis(jetzt, zustand):
+    """3053: Bis wann eine jetzt gezeigte Karte zum Nachlesen hoechstens stehen bleibt: Beginn der naechsten Nacht (Uhrzeit
+    der Zeitzone aus /zustand); kommt sie in der Nacht, deren Ende am Morgen. Nachtzeit aus /zustand "helligkeit" (3054),
+    sonst NACHT_STANDARD; von == bis (keine Nacht): NACHLESEN_MAX_S. Nie laenger als NACHLESEN_MAX_S."""
+    z = zustand if isinstance(zustand, dict) else {}
+    h = z.get("helligkeit") if isinstance(z.get("helligkeit"), dict) else {}
+    von, bis = _minuten(h.get("nacht_von")), _minuten(h.get("nacht_bis"))
+    if von is None or bis is None:
+        von, bis = _minuten(NACHT_STANDARD[0]), _minuten(NACHT_STANDARD[1])
+    grenze = jetzt + NACHLESEN_MAX_S
+    if von == bis:
+        return grenze
+    tz = None
+    if z.get("zeitzone"):
+        try:
+            tz = ZoneInfo(z["zeitzone"])
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            tz = None
+    d = datetime.fromtimestamp(jetzt, tz) if tz else datetime.fromtimestamp(jetzt).astimezone()
+    m = d.hour * 60 + d.minute
+    nacht = von <= m < bis if von < bis else (m >= von or m < bis)
+    ziel_min = bis if nacht else von
+    ziel = d.replace(hour=ziel_min // 60, minute=ziel_min % 60, second=0, microsecond=0)
+    if ziel <= d:
+        ziel += timedelta(days=1)            # Wanduhr-Rechnung in der Zeitzone (Sommerzeit stimmt)
+    return min(ziel.timestamp(), grenze)
+
+
+def _zeilen(v, n, laenge):
+    return [x for x in (_s(e, laenge) for e in (v if isinstance(v, list) else [])[:n * 2]) if x][:n]
+
+
+def nachlesen_karte(roh, sprache, jetzt, zustand):
+    """Letzte gueltige Karte {art: "nachlesen"} aus "karten" -> Karte fuer die Oberflaeche (Laengen begrenzt, Beschriftungen
+    mit deutschem Rueckfall, id, lang, bis) oder None."""
+    k = next((x for x in reversed(roh if isinstance(roh, list) else [])
+              if isinstance(x, dict) and x.get("art") == "nachlesen"), None)
+    if k is None:
+        return None
+    rezept = k.get("rezept") is not False
+    zutaten = _zeilen(k.get("zutaten"), NL_ZUTATEN_MAX, NL_ZEILE_MAX)
+    schritte = _zeilen(k.get("schritte"), NL_SCHRITTE_MAX, NL_SCHRITT_MAX)
+    hinweis = _s(k.get("hinweis"), NL_HINWEIS_MAX)
+    titel = _s(k.get("titel"), NL_TITEL_MAX)
+    if not (zutaten or schritte or hinweis):
+        return None
+    roh_t = k.get("texte") if isinstance(k.get("texte"), dict) else {}
+    std = dict(NL_TEXTE, **({} if rezept else NL_TEXTE_ANLEITUNG))
+    texte = {n: _s(roh_t.get(n), 40) or v for n, v in std.items()}
+    return {"id": secrets.token_urlsafe(6), "titel": titel, "zutaten": zutaten, "schritte": schritte, "hinweis": hinweis,
+            "texte": texte, "lang": sprache if sprache in SPRACHEN else "de", "bis": round(nachlesen_bis(jetzt, zustand), 1)}
+
+
 class Sprachkette:
     def __init__(self, dienst, pfad=STEUER, sprache="de", an=True, log=print):
         self.d = dienst
@@ -107,6 +185,8 @@ class Sprachkette:
         self.sagen_sprache = "de"        # Sprache von sagen (Oberflaeche: lang-Attribut)
         self.nur_text = False            # Antwort nur als Text (keine Stimme fuer ihre Sprache)
         self.karten = []
+        self.nachlesen = None            # Karte zum Nachlesen (3053), bleibt ueber alle Phasen stehen
+        self.karte_antwort = False       # die aktuelle Antwort hat diese Karte gebracht (Oberflaeche zeigt dann die Karte)
         self.bis = 0.0                   # Antwort zeigen bis
         self.gespraech = None
         self.gespraech_bis = 0.0
@@ -142,10 +222,12 @@ class Sprachkette:
         return {"mikro": m, "grund": grund, "grund_text": MIKRO_GRUENDE.get(grund, ""), "wachwort": bool(r.get("wach")),
                 "phase": self.phase, "folge": self.folge, "folge_s": self.folge_s, "folge_seit": self.folge_seit,
                 "stimme": self.stimme, "pegel": self.pegel, "erkannt": self.erkannt, "sagen": self.sagen,
-                "sagen_sprache": self.sagen_sprache, "nur_text": self.nur_text, "karten": self.karten, "bis": self.bis}
+                "sagen_sprache": self.sagen_sprache, "nur_text": self.nur_text, "karten": self.karten, "bis": self.bis,
+                "nachlesen": self.nachlesen, "karte_antwort": self.karte_antwort}
 
     def _phase(self, p, **kw):
         self.phase = p
+        self.karte_antwort = kw.pop("karte_antwort", False)
         if not (p == "hoert" and kw.get("folge")):
             self.folge_s, self.stimme = 0.0, False
         for k, v in kw.items():
@@ -227,6 +309,8 @@ class Sprachkette:
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""
         e = {"cmd": "einstellen", "aktiv": self.aktiv(), "sprache": self.sprache, "rueckfall": self.rueckfall}
+        if not e["aktiv"] and self.nachlesen is not None:
+            self.nachlesen = None            # 3053: gesperrt, entkoppelt, Sprache aus - die Karte verschwindet
         if self._w is not None and e != self._gesendet and self.senden(e):
             self._gesendet = e
             if not e["aktiv"] and self.phase != "ruhe":
@@ -345,8 +429,8 @@ class Sprachkette:
         elif ev == "gesprochen":
             if self.phase == "antwort":
                 undo = any(k.get("undo") for k in self.karten)
-                self.bis = time.time() + max(ANTWORT_TEXT_S if self.nur_text else 0.0,
-                                             ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S)
+                self.bis = time.time() + (ANTWORT_KARTE_S if self.karte_antwort and not undo else
+                                          max(ANTWORT_TEXT_S if self.nur_text else 0.0, ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S))
                 self.d.melden()
 
     def _messen(self, t_start, synth_s=None):
@@ -464,6 +548,9 @@ class Sprachkette:
         self._timer_aus(r.get("client_actions"))
         sagen = _s(r.get("sagen"), SAGEN_MAX)
         antwort_sprache = r.get("sprache") if r.get("sprache") in SPRACHEN else sprache
+        nl = nachlesen_karte(r.get("karten"), antwort_sprache, time.time(), getattr(self.d, "zustand", None))
+        if nl is not None:
+            self.nachlesen = nl          # 3053: eine neue Karte ersetzt die alte
         if not sagen:
             sagen, antwort_sprache = TEXTE["fehler"], "de"
         # 3045: Folgemodus nur nach einer echten KI-Antwort ("ki": true; nicht Schnellweg, nicht Fehler) und mit Grenze;
@@ -475,7 +562,7 @@ class Sprachkette:
         danach = "zuhoeren" if weiter else "ruhe"
         nur_text = not self.stimme_da(antwort_sprache) and antwort_sprache != "de"
         self._phase("antwort", sagen=sagen, karten=karten, folge=False, bis=0.0, nur_text=nur_text,
-                    sagen_sprache=antwort_sprache)
+                    sagen_sprache=antwort_sprache, karte_antwort=nl is not None)
         if karten or r.get("zustand_neu") is True:
             d.jetzt_abfragen()          # Karten (Server-Daten) bzw. Theme per Sprache (3049): /zustand sofort, nicht erst nach 30 s
         if nur_text:
@@ -563,6 +650,9 @@ class Sprachkette:
                 self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
             if self.phase == "antwort" and self.bis and jetzt > self.bis:
                 self._phase("ruhe", erkannt="", sagen="", karten=[], bis=0.0)
+            if self.nachlesen is not None and jetzt >= self.nachlesen["bis"]:
+                self.nachlesen = None            # 3053: spaetestens zur Nacht
+                self.d.melden()
             # Uhr wie bisher: Server ohne Feld - oder /zustand sagt "frei", die Gegenprobe aber nicht (Dienst gesperrt,
             # kein wav, 403): dann alle HOEREN_PRUEFEN_S erneut, sonst bliebe der Rueckfall bis zum Neustart aus
             nachfragen = self._hoeren_gesehen is None or (self._hoeren_gesehen is True and not self.rueckfall)
@@ -602,6 +692,20 @@ class Sprachkette:
             return 409, {"fehler": MIKRO_GRUENDE.get(self.mikro()[1], "Mikrofon aus")}
         self.senden({"cmd": "zuhoeren"})
         return 200, {"ok": True}
+
+    async def nachlesen_schliessen(self, kid=None):
+        """3053: Karte zum Nachlesen schliessen. kid = id der Karte, die die Oberflaeche zeigt: eine inzwischen neue Karte
+        bleibt stehen. Laeuft gerade die Antwort, die diese Karte gebracht hat, endet auch sie (Stimme aus)."""
+        k = self.nachlesen
+        if k is None or (kid is not None and kid != k["id"]):
+            return 200, {"ok": True, "offen": k is not None}
+        self.nachlesen = None
+        if self.phase == "antwort" and self.karte_antwort:
+            self.senden({"cmd": "abbrechen"})
+            self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
+        else:
+            self.d.melden()
+        return 200, {"ok": True, "offen": False}
 
     async def schliessen(self):
         if self._arbeit is not None and not self._arbeit.done():

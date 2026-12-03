@@ -642,7 +642,7 @@ def test_kette_antwort_karten_timer_folgefrage_und_messung():
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             s = ra.letzte("sagen")[-1]
             assert s == {"cmd": "sagen", "text": "Milch steht drauf. Noch etwas?", "sprache": "de", "danach": "zuhoeren"}
-            assert att.sprache_anfragen[-1] == {"text": "setz Milch auf die Einkaufsliste", "sprache": "de"}
+            assert att.sprache_anfragen[-1] == {"text": "setz Milch auf die Einkaufsliste", "sprache": "de", "kann": ["nachlesen"]}
             sp = d.schnappschuss()["sprache"]
             assert sp["phase"] == "antwort" and sp["karten"][0]["art"] == "eintrag" and sp["karten"][0]["undo"]
             assert [x["name"] for x in d.timer] == ["Nudeln"] and 479 < d.timer[0]["ende"] - time.time() <= 480
@@ -923,7 +923,7 @@ def test_kette_sprache_vom_server():
             await hoert(ra, d)
             ra.senden({"ev": "text", "text": "wie spät ist es"})
             await warte_bis(lambda: att.sprache_anfragen, was="sprache")
-            assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th"}
+            assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th", "kann": ["nachlesen"]}
             # offline: die zuletzt gemeldete Sprache bleibt
             att.erzwingen("/zustand", 503, {"error": "weg"}, dauer=True)
             d.jetzt_abfragen()
@@ -1407,4 +1407,135 @@ def test_kette_hoeren_zustand_frei_gegenprobe_nicht_uhr_fragt_weiter():
             d.sprachkette._hoeren_naechste = 0
             await asyncio.sleep(1.2)                                              # an: die Uhr fragt nicht mehr
             assert att.hoeren_status_n == n
+    run(t())
+
+
+# --- Karte zum Nachlesen (3053) ---------------------------------------------------------------------------------------
+from saga_raum import sprache as smod  # noqa: E402
+
+
+def _rezept(titel="Pfannkuchen", **kw):
+    k = {"art": "nachlesen", "rezept": True, "titel": titel, "zutaten": ["250 g Mehl", "3 Eier", "500 ml Milch"],
+         "schritte": ["Alles verrühren.", "Ausbacken."], "hinweis": "Für 4 Personen",
+         "texte": {"zutaten": "Zutaten", "schritte": "Zubereitung", "schliessen": "Schließen"}}
+    k.update(kw)
+    return k
+
+
+def _ts(tz, *dt):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(*dt, tzinfo=ZoneInfo(tz)).timestamp()
+
+
+def test_nachlesen_bis_nacht_und_morgen():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    z = {"zeitzone": "Europe/Berlin"}
+    tz = ZoneInfo("Europe/Berlin")
+    # tagsueber: bis zum Beginn der Standard-Nacht (22:00)
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 12, 3, 17, 45), z)
+    assert datetime.fromtimestamp(b, tz).strftime("%d. %H:%M") == "03. 22:00"
+    # in der Nacht (23:30): bis zum Morgen (06:30), nicht bis zur naechsten Nacht
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 12, 3, 23, 30), z)
+    assert datetime.fromtimestamp(b, tz).strftime("%d. %H:%M") == "04. 06:30"
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 12, 4, 2, 0), z)
+    assert datetime.fromtimestamp(b, tz).strftime("%d. %H:%M") == "04. 06:30"
+    # Nachtzeit aus /zustand "helligkeit" (3054), auch ohne Mitternacht dazwischen
+    zh = dict(z, helligkeit={"an": False, "nacht_von": "20:15", "nacht_bis": "07:00"})
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 12, 3, 9, 0), zh)
+    assert datetime.fromtimestamp(b, tz).strftime("%d. %H:%M") == "03. 20:15"
+    # unbrauchbare Nachtzeit -> Standard; keine Nacht (von == bis) -> Hoechstdauer
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 12, 3, 9, 0), dict(z, helligkeit={"nacht_von": "25:00", "nacht_bis": "x"}))
+    assert datetime.fromtimestamp(b, tz).strftime("%H:%M") == "22:00"
+    t0 = _ts("Europe/Berlin", 2026, 12, 3, 9, 0)
+    assert smod.nachlesen_bis(t0, dict(z, helligkeit={"nacht_von": "22:00", "nacht_bis": "22:00"})) == t0 + smod.NACHLESEN_MAX_S
+    # nie laenger als NACHLESEN_MAX_S (21:59 -> Nacht um 22:00 waere zwar nah; 06:31 -> 22:00 sind 15,5 h)
+    t1 = _ts("Europe/Berlin", 2026, 12, 3, 6, 31)
+    assert smod.nachlesen_bis(t1, z) - t1 <= smod.NACHLESEN_MAX_S
+    # Sommerzeit-Wechsel in der Nacht (29.03.2026 02:00 -> 03:00): Wanduhr 06:30 stimmt
+    b = smod.nachlesen_bis(_ts("Europe/Berlin", 2026, 3, 28, 23, 0), z)
+    assert datetime.fromtimestamp(b, tz).strftime("%d. %H:%M") == "29. 06:30"
+    # ohne Zeitzone (aelterer Server / noch kein /zustand): Ortszeit des Geraets
+    b = smod.nachlesen_bis(time.time(), None)
+    assert time.time() < b <= time.time() + smod.NACHLESEN_MAX_S
+
+
+def test_nachlesen_karte_bereinigen():
+    k = smod.nachlesen_karte([{"art": "liste"}, _rezept("Alt"), _rezept("Neu"), "x"], "de", 1000.0, {"zeitzone": "UTC"})
+    assert k["titel"] == "Neu" and k["lang"] == "de" and k["id"] and k["bis"] > 1000
+    assert k["texte"] == {"zutaten": "Zutaten", "schritte": "Zubereitung", "schliessen": "Schließen"}
+    # Grenzen, leere Zeilen, fehlende/unsinnige Beschriftungen -> deutscher Rueckfall (Anleitung: Material/Schritte)
+    k = smod.nachlesen_karte([_rezept("T" * 500, rezept=False, zutaten=["", "  "] + ["z"] * 100, schritte=["s" * 2000] * 50,
+                                      hinweis=3, texte={"zutaten": 5, "schliessen": "Close"})], "xx", 0.0, None)
+    assert len(k["titel"]) == smod.NL_TITEL_MAX and len(k["zutaten"]) == smod.NL_ZUTATEN_MAX and all(k["zutaten"])
+    assert len(k["schritte"]) == smod.NL_SCHRITTE_MAX and all(len(x) == smod.NL_SCHRITT_MAX for x in k["schritte"])
+    assert k["hinweis"] == "" and k["lang"] == "de"
+    assert k["texte"] == {"zutaten": "Material", "schritte": "Schritte", "schliessen": "Close"}
+    # leer oder keine Karte -> None
+    assert smod.nachlesen_karte([_rezept(zutaten=[], schritte=[], hinweis="")], "de", 0.0, None) is None
+    assert smod.nachlesen_karte([{"art": "eintrag"}], "de", 0.0, None) is None
+    assert smod.nachlesen_karte("kaputt", "de", 0.0, None) is None
+
+
+def test_kette_nachlesen_bleibt_bis_schliessen():
+    """3053: Karte kommt mit der Antwort, bleibt nach dem Ausblenden der Antwort und hinter neuen Fragen stehen, eine neue
+    ersetzt sie, Schliessen (nur mit passender id) entfernt sie; die Anfrage sagt "kann": ["nachlesen"]."""
+    async def t():
+        async with kette(ui=True) as (att, d, ra, logs):
+            sk = d.sprachkette
+            s = await frage(att, d, ra, {"sagen": "Hier ist das Rezept für Pfannkuchen.", "sprache": "de", "ki": False,
+                                         "karten": [_rezept()]}, text="rezept pfannkuchen")
+            assert s["text"] == "Hier ist das Rezept für Pfannkuchen." and att.sprache_anfragen[-1]["kann"] == ["nachlesen"]
+            sp = d.schnappschuss()["sprache"]
+            k = sp["nachlesen"]
+            assert sp["phase"] == "antwort" and sp["karte_antwort"] is True and sp["karten"] == []
+            assert k["titel"] == "Pfannkuchen" and k["zutaten"][0] == "250 g Mehl" and k["bis"] > time.time() + 60
+            # nach dem Sprechen: Antwort weg (kurz), Karte bleibt
+            ra.senden({"ev": "gesprochen"})
+            await warte_bis(lambda: sk.phase == "ruhe", timeout=5, was="Antwort aus")
+            assert d.schnappschuss()["sprache"]["nachlesen"]["id"] == k["id"]
+            # neue kurze Frage: Antwort mit Ablauf, Karte bleibt dahinter
+            await frage(att, d, ra, {"sagen": "Es ist zwölf Uhr.", "sprache": "de"}, text="uhr")
+            sp = d.schnappschuss()["sprache"]
+            assert sp["karte_antwort"] is False and sp["nachlesen"]["id"] == k["id"]
+            ra.senden({"ev": "gesprochen"})
+            await warte_bis(lambda: sk.bis > 0)
+            assert sk.bis - time.time() > smod.ANTWORT_ZEIGEN_S - 1
+            # neue Karte ersetzt die alte (Englisch: Beschriftungen vom Server, lang en)
+            await frage(att, d, ra, {"sagen": "Here are the steps.", "sprache": "en", "karten": [_rezept(
+                "Descale", rezept=False, texte={"zutaten": "You need", "schritte": "Steps", "schliessen": "Close"})]}, text="descale")
+            k2 = d.schnappschuss()["sprache"]["nachlesen"]
+            assert k2["id"] != k["id"] and k2["titel"] == "Descale" and k2["lang"] == "en" and k2["texte"]["schliessen"] == "Close"
+            # Schliessen mit der alten id aendert nichts, mit der richtigen schliesst es - und beendet die laufende Antwort
+            async with aiohttp.ClientSession() as h:
+                async with h.post(UI + "/api/nachlesen_zu", json={"id": k["id"]}, headers={"Origin": UI}) as r:
+                    assert r.status == 200 and (await r.json())["offen"] is True
+                assert sk.nachlesen["id"] == k2["id"] and sk.phase == "antwort"
+                n = len(ra.letzte("abbrechen"))
+                async with h.post(UI + "/api/nachlesen_zu", json={"id": k2["id"]}, headers={"Origin": UI}) as r:
+                    assert r.status == 200 and (await r.json())["offen"] is False
+            assert sk.nachlesen is None and sk.phase == "ruhe" and len(ra.letzte("abbrechen")) == n + 1
+            assert "Pfannkuchen" not in "\n".join(logs) and "Mehl" not in "\n".join(logs)
+    run(t())
+
+
+def test_kette_nachlesen_ablauf_sperre_und_alter_server():
+    """3053: Karte verschwindet zur Nacht (bis) und bei einer Sperre; ein Server ohne Karte (aelter) aendert nichts."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            sk = d.sprachkette
+            await frage(att, d, ra, {"sagen": "Bitte.", "sprache": "de", "karten": [_rezept()]}, text="rezept")
+            assert sk.nachlesen is not None
+            # Server ohne Kartenunterstuetzung: Antwort ohne Karte laesst die vorhandene stehen
+            await frage(att, d, ra, {"sagen": "Pfannkuchen macht man aus Mehl.", "sprache": "de"}, text="rezept alt")
+            assert sk.nachlesen is not None and sk.nachlesen["titel"] == "Pfannkuchen"
+            sk.nachlesen["bis"] = time.time() - 1                         # Nacht erreicht
+            await warte_bis(lambda: sk.nachlesen is None, timeout=3, was="Ablauf zur Nacht")
+            await frage(att, d, ra, {"sagen": "Bitte.", "sprache": "de", "karten": [_rezept()]}, text="rezept")
+            assert sk.nachlesen is not None
+            att.erzwingen("/zustand", 403, {"code": "raum_gesperrt"}, dauer=True)
+            d.jetzt_abfragen()
+            await warte_bis(lambda: sk.nachlesen is None and d.ansicht() == "gesperrt", timeout=5, was="Sperre")
+            att.aufheben()
     run(t())

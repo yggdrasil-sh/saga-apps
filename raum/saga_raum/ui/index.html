@@ -110,6 +110,22 @@
     </div>
   </section>
 
+  <!-- Karte zum Nachlesen (3053): Rezept/Anleitung, bleibt bis "Schließen" (spaetestens zur Nacht) ueber dem Ruhezustand -->
+  <section class="ansicht nachlesen" id="v-nachlesen" hidden aria-labelledby="nl-titel">
+    <div class="nl-kopf">
+      <div class="nl-kopf-text">
+        <h1 class="nl-titel" id="nl-titel"></h1>
+        <p class="nl-hinweis leise" id="nl-hinweis" hidden></p>
+      </div>
+      <div class="karte js-timer nl-timer" hidden><div class="js-timer-liste"></div></div>
+      <button type="button" class="knopf haupt nl-zu" id="nl-zu">Schließen</button>
+    </div>
+    <div class="nl-inhalt" id="nl-inhalt" tabindex="0">
+      <div class="karte nl-spalte" id="nl-zutaten-karte"><div class="titel" id="nl-zutaten-titel">Zutaten</div><ul class="nl-zutaten" id="nl-zutaten"></ul></div>
+      <div class="karte nl-spalte" id="nl-schritte-karte"><div class="titel" id="nl-schritte-titel">Zubereitung</div><ol class="nl-schritte" id="nl-schritte"></ol></div>
+    </div>
+  </section>
+
   <!-- Gesperrt -->
   <section class="ansicht mitte" id="v-gesperrt" hidden>
     <div class="uhr klein js-uhr">--:--</div>
