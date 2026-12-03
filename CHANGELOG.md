@@ -8,6 +8,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: „Jetzt läuft“ und Musik leiser beim Zuhören (3051):** Das Display meldet `kann=ha,medien`; Saga liefert dann
+  `medien` (die für dieses Display freigegebenen Mediaplayer) und lässt die Medien-Knöpfe und Player-Anzeigen in „Zuhause“
+  weg. Jeder aktive Player erscheint als Karte mit Titel, Künstler bzw. Serie/Staffel/Folge, App, Cover (über Saga, nie
+  direkt von Home Assistant), Fortschrittsbalken (läuft am Display weiter) und genau den Knöpfen, die der Player laut Home
+  Assistant kann (Abspielen/Pause, Vor, Zurück, Lauter, Leiser); aus/bereit ruhig, nicht verfügbar ausgegraut. Spielt ein Player,
+  nimmt „Zuhause“ im Standard-Raster der Liste ein Feld ab; in einer zu kleinen Kachel bleibt Titel + Abspielen/Pause.
+  `POST /api/medien_befehl` (nur ids aus dem letzten `/zustand`, nur gemeldete Funktionen), `GET /api/medien/<id>/cover` (ohne
+  Origin-Kopf, nur Kennungen des letzten `/zustand`). `/zustand` alle 10 s, solange ein Player spielt oder pausiert. **Ducking:** Wake
+  Word und Antippen des Mikros melden `POST /ducking` an Saga (nicht blockierend, Erneuerung alle 15 s, Ende verzögert gegen
+  Hin-und-her im Folgemodus, 3 s Frist); Haken `Sprachkette.lokales_ducking` für die lokale Wiedergabe (noch ohne Wiedergabe).
 - **Raumdisplay: Ruhezustand als Raster mit Layout aus Saga (3027), Kachel „Zuhause“ (3089):** Der Ruhezustand ist ein
   Raster aus 4 × 3 Feldern; die Lage der Kacheln (Uhr, Termine, Liste, Zuhause, Timer, „Zuletzt gesagt“) kommt von Saga
   (`layout` in `/zustand`), ältere Server ohne Layout zeigen den Standard: links Uhr über Terminen, rechts Liste über

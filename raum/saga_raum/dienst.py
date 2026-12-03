@@ -55,6 +55,7 @@ TEXT_START_UNLESBAR = ("Das gespeicherte Token ist nicht lesbar. Das Display kop
                        "„Token vorhanden, aber nicht lesbar“).")
 
 TEXT_HA_UNBEKANNT = "Diese Aktion ist hier nicht mehr freigegeben."
+TEXT_MEDIEN_UNBEKANNT = "Dieser Player ist hier nicht mehr freigegeben."
 TEXT_HA_FEHLER = "Home Assistant hat die Aktion nicht ausgeführt."
 
 TEXTE_SPERRE = {
@@ -182,6 +183,44 @@ def _layout(roh):
             "standard": roh.get("standard") is True, "kacheln": out}
 
 
+MEDIEN_MAX = 8                  # 3051: wie Saga (raum_ki.MEDIEN_MAX)
+MEDIEN_FUNKTIONEN = ("abspielen", "pausieren", "naechste", "vorherige", "lauter", "leiser")
+MEDIEN_COVER_RX = re.compile(r"[0-9a-f]{12}")
+MEDIEN_AKTIV = ("playing", "paused", "buffering")      # diese Player zeigt die Kachel gross und fragt /zustand oefter ab
+MEDIEN_TAKT_S = 10.0            # /zustand so oft, solange ein Player spielt oder pausiert (Saga: 30 Abrufe je Minute erlaubt)
+MEDIEN_SPERRE_S = 0.3           # derselbe Befehl an denselben Player nach einer Anfrage so lange nicht erneut (Doppeltipp)
+MEDIEN_NACHFRAGE_S = 1.2        # HA meldet den neuen Zustand oft erst spaeter: nach einem Befehl noch einmal /zustand
+COVER_CACHE_MAX = 6
+
+
+def _zahl(v, lo, hi):
+    return round(float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and lo <= v <= hi else None
+
+
+def _medien(roh):
+    """3051: "medien" aus /zustand - nur bekannte Felder mit Grenzen; die id ist die Kennung der Freigabe in Saga (nie eine Entitaet)."""
+    out, ids = [], set()
+    for m in roh if isinstance(roh, list) else []:
+        if len(out) >= MEDIEN_MAX:
+            break
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or not HA_ID_RX.fullmatch(m["id"]) or m["id"] in ids \
+                or not _s(m.get("name"), HA_NAME_MAX):
+            continue
+        ids.add(m["id"])
+        ganz = lambda v, hi: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi else None  # noqa: E731
+        dauer, pos = _zahl(m.get("dauer"), 1, 1e7), _zahl(m.get("position"), 0, 1e7)
+        out.append({"id": m["id"], "name": _s(m.get("name"), HA_NAME_MAX), "erreichbar": m.get("erreichbar") is True,
+                    "zustand": re.sub(r"[^a-z_]", "", m["zustand"])[:20] if isinstance(m.get("zustand"), str) else "",
+                    "titel": _s(m.get("titel"), 120), "kuenstler": _s(m.get("kuenstler"), 120), "album": _s(m.get("album"), 120),
+                    "serie": _s(m.get("serie"), 120), "staffel": ganz(m.get("staffel"), 999), "folge": ganz(m.get("folge"), 9999),
+                    "app": _s(m.get("app"), 60),
+                    "funktionen": [f for f in MEDIEN_FUNKTIONEN if isinstance(m.get("funktionen"), list) and f in m["funktionen"]],
+                    "lautstaerke": _zahl(m.get("lautstaerke"), 0, 1), "stumm": m.get("stumm") is True,
+                    "position": pos if dauer is not None else None, "dauer": dauer if pos is not None else None,
+                    "cover": m["cover"] if isinstance(m.get("cover"), str) and MEDIEN_COVER_RX.fullmatch(m["cover"]) else ""})
+    return out
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -236,7 +275,12 @@ def zustand_bereinigen(z):
             # 3054: Helligkeit automatisch (aeltere Server: fehlt -> aus)
             "helligkeit": helligkeit.bereinigen(z.get("helligkeit")),
             # 3027: Layout-Raster des Ruhezustands (aeltere Server: fehlt -> None, die Oberflaeche zeigt den Standard)
-            "layout": _layout(z.get("layout"))}
+            "layout": _layout(z.get("layout")),
+            # 3051: Player dieses Displays ("Jetzt laeuft"; aeltere Server: fehlt -> keine Kachel, Knoepfe wie bisher) und
+            # "Musik beim Sprechen leiser" (aeltere Server: fehlt -> an; Saga entscheidet ohnehin selbst)
+            "medien": _medien(z.get("medien")), "ducking": z["ducking"] if isinstance(z.get("ducking"), bool) else True,
+            # 3051: "Player ohne Lautstaerkeregelung pausieren" (aeltere Server: fehlt -> an)
+            "ducking_pause": z["ducking_pause"] if isinstance(z.get("ducking_pause"), bool) else True}
 
 
 async def _thread_ganz(fn, *args):
@@ -295,6 +339,12 @@ class Dienst:
         self.ha_sperre_s = HA_SPERRE_S
         self.ha_nachfrage_s = HA_NACHFRAGE_S
         self._ha_nachfrage = None     # 3086: geplante zweite Abfrage nach einem Knopf (eine fuer alle Tipps in kurzer Folge)
+        self._medien_laeuft = {}      # 3051: (id, befehl) -> gesperrt bis (monotonic; inf solange die Anfrage laeuft)
+        self.medien_takt_s = MEDIEN_TAKT_S
+        self.medien_sperre_s = MEDIEN_SPERRE_S
+        self.medien_nachfrage_s = MEDIEN_NACHFRAGE_S
+        self._medien_nachfrage = None
+        self._cover = {}              # 3051: (id, Kennung) -> (Typ, Bytes), die letzten COVER_CACHE_MAX (Saga hat es auch zwischengespeichert)
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
@@ -745,13 +795,23 @@ class Dienst:
             self.sperre = None
             self.offline_info = None
             self.zustand = zustand_bereinigen(z)
+            jetzt_cover = {(m["id"], m["cover"]) for m in self.zustand["medien"] if m["cover"]}
+            for k in [k for k in self._cover if k not in jetzt_cover]:
+                del self._cover[k]                              # 3051: nur die Bilder der gerade gezeigten Player behalten
             self._darstellung_merken(self.zustand)
             self._licht_merken(self.zustand)
             self.sprachkette.server_sprache(self.zustand["sprache"])
             self.sprachkette.server_folgemodus(self.zustand["folgemodus"])
             self.sprachkette.server_hoeren(self.zustand["hoeren"])
             self.melden()
-            await self._warten(self.zustand_s)
+            await self._warten(self._takt())
+
+    def _takt(self):
+        """Abstand bis zum naechsten /zustand: kuerzer, solange ein Player spielt oder pausiert (Titel, Fortschritt)."""
+        z = self.zustand or {}
+        if any(m["zustand"] in MEDIEN_AKTIV for m in z.get("medien") or []):
+            return min(self.zustand_s, self.medien_takt_s)
+        return self.zustand_s
 
     def jetzt_abfragen(self):
         self._jetzt.set()
@@ -956,6 +1016,58 @@ class Dienst:
         # 3086: zustand_erwartet (neuere Server) zeigt die Oberflaeche, bis HA den neuen Zustand meldet
         return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200), "undo": self._undo_merken(d),
                      "zustand_erwartet": _s(d.get("zustand_erwartet"), 60)}
+
+    async def medien_befehl(self, mid, befehl):
+        """3051: Knopf der Kachel "Jetzt laeuft". Nur eine id aus dem letzten /zustand und nur ein Befehl aus den "funktionen"
+        dieses Players gehen an POST /medien/{id}/befehl (Saga prueft Freigabe und supported_features erneut). Derselbe
+        Befehl laeuft nie zweimal gleichzeitig und ist danach kurz gesperrt (Doppeltipp)."""
+        m = next((x for x in (self.zustand or {}).get("medien") or [] if x["id"] == mid), None) if isinstance(mid, str) else None
+        if m is None or not m["erreichbar"]:
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT}
+        if befehl not in MEDIEN_FUNKTIONEN or befehl not in m["funktionen"]:
+            return 400, {"fehler": "Das kann dieser Player nicht."}
+        key, jetzt = (mid, befehl), time.monotonic()
+        for k in [k for k, bis in self._medien_laeuft.items() if bis <= jetzt]:
+            del self._medien_laeuft[k]
+        if key in self._medien_laeuft:
+            return 409, {"fehler": "Läuft schon."}
+        self._medien_laeuft[key] = float("inf")
+        try:
+            st, d = await self._mit_token(lambda api, t: api.medien_befehl(t, mid, befehl))
+        finally:
+            self._medien_laeuft[key] = time.monotonic() + self.medien_sperre_s
+        if st == 400 and d.get("code") == "raum_nicht_gefunden":
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT}
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()
+        if self._medien_nachfrage is not None:
+            self._medien_nachfrage.cancel()
+        self._medien_nachfrage = asyncio.get_running_loop().call_later(self.medien_nachfrage_s, self.jetzt_abfragen)
+        return 200, {"ok": True}
+
+    async def medien_cover(self, mid, v):
+        """3051: Cover eines Players der letzten /zustand-Antwort (Kennung muss passen) -> (Typ, Bytes) oder None. Saga holt das
+        Bild von Home Assistant; hier landet es nur im Arbeitsspeicher (die letzten COVER_CACHE_MAX)."""
+        m = next((x for x in (self.zustand or {}).get("medien") or [] if x["id"] == mid), None) if isinstance(mid, str) else None
+        if m is None or not m["cover"] or v != m["cover"]:
+            return None
+        key = (mid, v)
+        if key in self._cover:
+            return self._cover[key]
+        try:
+            token = await asyncio.to_thread(self._token)
+            if token is None or self.phase != "betrieb":
+                return None
+            typ, roh = await self._client().medien_cover(token, mid, v)
+        except (SagaFehler, ValueError, geheim.Unlesbar):
+            return None
+        for k in [k for k in self._cover if k[0] == mid]:
+            del self._cover[k]
+        while len(self._cover) >= COVER_CACHE_MAX:
+            del self._cover[next(iter(self._cover))]
+        self._cover[key] = (typ, roh)
+        return typ, roh
 
     async def wlan(self, ssid, passwort):
         """Andockstelle WLAN (Ticket 13): wlan.befehl bekommt die SSID als Argument und das Passwort (UTF-8, ohne

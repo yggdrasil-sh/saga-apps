@@ -36,6 +36,17 @@ oder 10 s vergangen sind; ein anderer Wert dazwischen überschreibt ihn nicht (S
 zeigt den Satz von Saga und den alten Zustand. Liefert Saga ein Rückgängig-Token (Gegen-Aktion freigegeben), bietet der
 Hinweis „Rückgängig“ an, über denselben Weg wie bei Listen. Wie Saga höchstens 20 Aktionen und 12 Anzeigen.
 
+Jetzt läuft (3051): Mit `kann=ha,medien` liefert Saga `medien` - die für dieses Display freigegebenen Mediaplayer (Kennung der Freigabe,
+nie die Entität) mit Titel, Künstler bzw. Serie/Folge, App, Fortschritt, Cover-Kennung und `funktionen` (aus `supported_features`).
+Die Karte steht in der Kachel „Zuhause“: der aktive Player (spielt/pausiert) groß mit Cover, Fortschritt (läuft am Display weiter)
+und Knöpfen (nur gemeldete Funktionen), weitere als kleine Zeilen, aus/bereit ruhig, nicht verfügbar ausgegraut. Spielt ein Player
+und „Zuhause“ ist im Layout ein Feld hoch, nimmt es dem Nachbarn darüber (gleiche Spaltenspanne, ≥ 2 Felder hoch) ein Feld ab;
+sonst oder in zu kleinen Kacheln (Container-Abfrage) bleiben Titel und Abspielen/Pause. Knöpfe gehen an den lokalen Dienst
+(`POST /api/medien_befehl {id, befehl}`, nur ids und Befehle aus dem letzten `/zustand`), das Cover holt der Dienst bei Saga und
+liefert es unter `GET /api/medien/<id>/cover?v=<Kennung>` (ohne Origin-Kopf wie ein `<img>`, Host-Prüfung und CORP bleiben).
+Ducking: Wake Word und Mikro-Tipp melden `POST /ducking` an Saga (`Sprachkette`, nicht blockierend); Saga stellt Player im Raum
+leiser bzw. pausiert sie und setzt sie zurück. Der Haken `Sprachkette.lokales_ducking(an)` ist für die spätere lokale Wiedergabe.
+
 Raster des Ruhezustands (3027): Der Ruhezustand ist ein Raster aus 4 × 3 Feldern. Saga liefert die Lage in `/zustand`
 als `"layout": {"version": 1, "spalten": 4, "zeilen": 3, "standard": …, "kacheln": [{"typ", "x", "y", "w", "h"}]}`
 (x/y ab 0, w/h in Feldern; der Dienst reicht nur Form und Größen durch). Typen: `uhr` (Uhr und Datum), `termine`, `liste`

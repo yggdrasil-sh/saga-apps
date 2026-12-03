@@ -2,6 +2,7 @@
 
 Schutz gegen fremde Webseiten im selben Browser und DNS-Rebinding:
   - Host-Kopf muss genau 127.0.0.1:<port> oder localhost:<port> sein (sonst 421/403)
+  - Ausnahme vom Origin-Zwang: nur GET /api/medien/<id>/cover (Bild fuer <img>, 3051)
   - POST und WebSocket nur mit Origin http://127.0.0.1:<port> bzw. http://localhost:<port>, POST nur als JSON
   - keine CORS-Koepfe, CSP ohne fremde Quellen, Rahmen verboten
 Der Browser bekommt nie ein Token; Eingaben (z. B. das WLAN-Passwort) werden nicht geloggt."""
@@ -70,7 +71,10 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
             return web.Response(status=421, text="falscher Host")
         schreibend = request.method not in ("GET", "HEAD")
         ws = request.headers.get("Upgrade", "").lower() == "websocket"
-        if schreibend or ws or request.path.startswith("/api/"):
+        # 3051: Bilder (<img>) schickt der Browser bei gleichem Ursprung ohne Origin-Kopf; das Cover ist nur lesbar fuer die eigene
+        # Seite (Cross-Origin-Resource-Policy same-origin, Host-Pruefung gegen DNS-Rebinding) und kennt nur Kennungen des letzten /zustand
+        bild = request.method == "GET" and request.path.startswith("/api/medien/") and request.path.endswith("/cover")
+        if schreibend or ws or (request.path.startswith("/api/") and not bild):
             if request.headers.get("Origin", "") not in origins:
                 return web.Response(status=403, text="falscher Ursprung")
         if schreibend:
@@ -146,6 +150,16 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
             return web.json_response(d, status=st)
         return h
 
+    async def medien_cover(request):
+        """3051: Cover eines Players - Saga hat es von Home Assistant geholt; hier kommt es nur aus dem Arbeitsspeicher. Die Seite
+        fragt nur Kennungen aus dem letzten /zustand (der Dienst prueft sie); alles andere 404."""
+        r = await dienst.medien_cover(request.match_info.get("mid", ""), request.query.get("v", ""))
+        if r is None:
+            return web.Response(status=404, text="kein Bild")
+        typ, roh = r
+        return web.Response(body=roh, content_type=typ, headers={"Cache-Control": "private, max-age=3600",
+                                                                  "X-Content-Type-Options": "nosniff"})
+
     async def helligkeit(request):
         """3054: Zielwert fuer saga-raum-licht (lokaler Prozess, schickt Origin mit). ?stand=<n>: lange Anfrage, kehrt
         zurueck, sobald sich der Stand aendert (hoechstens HELL_WARTEN_S)."""
@@ -179,6 +193,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/nachlesen_zu", aktion(lambda b: dienst.nachlesen_schliessen(b.get("id"))))
     r.add_post("/api/timer_stopp", aktion(lambda b: dienst.timer_stoppen(b.get("id"))))
     r.add_post("/api/beruehrt", aktion(lambda b: dienst.beruehrt()))
+    r.add_post("/api/medien_befehl", aktion(lambda b: dienst.medien_befehl(b.get("id"), b.get("befehl"))))
+    r.add_get("/api/medien/{mid}/cover", medien_cover)
     r.add_get("/api/helligkeit", helligkeit)
     for pfad in dateien:
         r.add_get(pfad, datei)

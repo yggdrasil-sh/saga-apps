@@ -14,7 +14,9 @@ Fehler (Entscheidung zu Bugs-DB 2957 / Ticket 2965):
   Abgelehnt       sonstige 4xx (z. B. raum_koppeln_abgelehnt bei status, raum_entzogen beim Abhaken)"""
 import asyncio
 import json
+import re
 import ssl
+import urllib.parse
 
 import aiohttp
 
@@ -26,12 +28,27 @@ BASIS = "/api/raum/v1/"
 KANN = ("nachlesen",)           # 3053: was diese Oberflaeche zeigen kann (aeltere Server ignorieren das Feld)
 # 3082: /zustand?kann=ha - Saga (ab 2962) liefert dann "aktionen" und "ha_anzeigen"; aeltere Server ignorieren unbekannte
 # Query-Parameter (FastAPI) und liefern die Listen leer wie bisher
-KANN_ZUSTAND = ("ha",)
+# 3051: "medien" - die Kachel "Jetzt laeuft": Saga liefert dann "medien" (Player dieses Displays) und laesst die Medien-Knoepfe und
+# Player-Anzeigen aus "aktionen"/"ha_anzeigen" weg; aeltere Server kennen es nicht und liefern wie bisher
+KANN_ZUSTAND = ("ha", "medien")
+COVER_MAX = 1024 * 1024 + 64 * 1024     # Saga liefert hoechstens 1 MiB
+COVER_TYPEN = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+DUCKING_TIMEOUT_S = 3
 CODE_HA_FEHLER = "raum_ha_fehler"
 CODE_ENTKOPPELT = "raum_entkoppelt"
 CODE_ANMELDUNG_FEHLT = "raum_anmeldung_fehlt"
 CODES_GESPERRT = ("raum_gesperrt", "raum_konto_gesperrt", "raum_nicht_erlaubt")
 CODE_KOPPELN_ABGELEHNT = "raum_koppeln_abgelehnt"
+
+
+_MID_RX = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _mid(mid):
+    """Kennung eines Players (aus /zustand): nur harmlose Zeichen, nie ein Pfad."""
+    if not isinstance(mid, str) or not _MID_RX.fullmatch(mid):
+        raise ValueError("ungueltige Kennung")
+    return mid
 
 
 class SagaFehler(Exception):
@@ -197,6 +214,41 @@ class SagaClient:
     async def ha_aktion(self, token, aid):
         """3082: Knopf einer freigegebenen HA-Aktion -> {ok, aktion, sagen, rueckgaengig, gueltig}."""
         return await self.anfrage("POST", BASIS + "ha/aktion", {"id": aid}, token)
+
+    # --- Medien (3051) -----------------------------------------------------------------------------------------------
+    async def medien_befehl(self, token, mid, befehl):
+        """POST /medien/{id}/befehl {befehl} -> {ok}; Saga prueft Freigabe und supported_features erneut."""
+        return await self.anfrage("POST", BASIS + f"medien/{_mid(mid)}/befehl", {"befehl": befehl}, token)
+
+    async def medien_cover(self, token, mid, v):
+        """GET /medien/{id}/cover?v= -> (typ, bytes) oder SagaFehler. Nur Bildtypen aus COVER_TYPEN, hoechstens COVER_MAX Byte,
+        keine Weiterleitung (wie alle Aufrufe hier)."""
+        url = self.url(BASIS + f"medien/{_mid(mid)}/cover") + "?v=" + urllib.parse.quote(str(v)[:20], safe="")
+        s = await self._sitzung()
+        try:
+            async with s.get(url, headers={"Authorization": "Bearer " + token, "Accept": "image/*"}, allow_redirects=False) as r:
+                roh = bytearray()
+                while len(roh) <= COVER_MAX:
+                    teil = await r.content.read(COVER_MAX + 1 - len(roh))
+                    if not teil:
+                        break
+                    roh += teil
+                status, typ, retry = r.status, (r.headers.get("Content-Type") or "").split(";")[0].strip().lower(), r.headers.get("Retry-After")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ssl.SSLError, OSError) as ex:
+            raise Offline(0, type(ex).__name__) from None
+        if 200 <= status < 300:
+            if len(roh) > COVER_MAX or typ not in COVER_TYPEN or not roh:
+                raise Offline(status, "kein_bild")
+            return typ, bytes(roh)
+        try:
+            d = json.loads(bytes(roh).decode("utf-8")) if roh else {}
+        except (UnicodeDecodeError, ValueError):
+            d = {}
+        raise einordnen(status, d if isinstance(d, dict) else {}, retry) or Offline(status, "unbekannt")
+
+    async def ducking(self, token, an):
+        """POST /ducking {an} - Wake Word bzw. Ende der Antwort; Saga antwortet sofort, die Frist ist kurz."""
+        return await self.anfrage("POST", BASIS + "ducking", {"an": bool(an)}, token, timeout_s=DUCKING_TIMEOUT_S)
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
     async def sprache(self, token, text, sprache=None, gespraech=None):

@@ -68,7 +68,7 @@ def test_zustand_meldet_kann_ha_und_uebernimmt_listen():
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
             await _betrieb(att, d, sp)
-            assert att.zustand_kann and all(k == "ha" for k in att.zustand_kann)
+            assert att.zustand_kann and all(k == "ha,medien" for k in att.zustand_kann)
             assert d.zustand["aktionen"] == AKTIONEN and d.zustand["ha_anzeigen"] == ANZEIGEN
             assert "light." not in str(d.schnappschuss())
     run(t())

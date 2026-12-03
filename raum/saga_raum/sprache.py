@@ -20,6 +20,13 @@ Ruhezustand (auch offline), bis jemand "Schliessen" tippt, spaetestens bis zum B
 ersetzt die alte. Zuhoeren, Denken und andere Antworten liegen darueber, die Karte bleibt dahinter. Gesperrt, entkoppelt
 oder Sprache aus: Karte weg. Aeltere Server kennen "kann" nicht und antworten wie bisher.
 
+Ducking (3051): Beim Wake Word und beim Antippen des Mikros (Ereignis "wach"/"zuhoeren") meldet saga-raum POST /ducking {an: true}
+an Saga, waehrend Zuhoeren, Denken und Antwort alle DUCK_ERNEUERN_S erneut, und nach dem Ende der Antwort bzw. beim Wechsel in den
+Ruhezustand {an: false} (DUCK_AUS_S verzoegert, damit das Folge-Zuhoeren nicht hin und her schaltet). Saga stellt den spielenden
+Player im Raum leiser und danach zurueck (nur, wenn niemand selbst gedreht hat) und bricht nach 45 s ohne Erneuerung von selbst
+ab. Gemeldet wird nur, wenn /zustand Player fuer dieses Display liefert und "ducking" nicht aus ist; die Meldung blockiert den
+Wake-Word-Weg nie (eigene Aufgabe, 3 s Frist, Fehler nur als Typ ins Journal).
+
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
 Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen. Die Karte zum
 Nachlesen liegt nur im Arbeitsspeicher (nach einem Neustart ist sie weg)."""
@@ -48,6 +55,9 @@ ANTWORT_TEXT_S = 30.0             # ... nur als Text (keine Stimme fuer die Spra
 KARTEN_MAX = 6
 FOLGE_MAX = 5                     # so viele Aeusserungen hintereinander ohne Wake Word, dann wieder Wake Word (3045)
 NICHT_ZEIGEN_S = 5.0              # "nicht verstanden" nur anzeigen (keine Stimme)
+DUCK_ERNEUERN_S = 15.0            # Ducking (3051): Saga stellt nach 45 s ohne Meldung selbst zurueck - waehrend es laeuft erneuern wir alle 15 s
+DUCKING_ENDE_S = 4.0              # beim Beenden des Dienstes: so lange auf die Ende-Meldung warten
+DUCK_AUS_S = 1.5                  # ... und melden das Ende leicht verzoegert: im Folgemodus kommt gleich das naechste Zuhoeren
 ANTWORT_KARTE_S = 1.0             # Antwort mit Karte zum Nachlesen: die Karte ist die Anzeige (3053)
 # Karte zum Nachlesen (3053): Grenzen wie der Server (saga/raum_ki.py NACHLESEN_*), Ablauf spaetestens zur Nacht
 NL_TITEL_MAX, NL_ZEILE_MAX, NL_ZUTATEN_MAX = 120, 300, 40
@@ -198,6 +208,14 @@ class Sprachkette:
         self._task = None
         self._arbeit = None              # laufende Anfrage an Saga
         self._mess = {}
+        self._duck_wunsch = False        # Ducking (3051): soll Saga den Player gerade leiser halten?
+        self._duck_task = None
+        self._duck_ev = None
+        self._duck_aus = None            # geplantes Ende (call_later)
+        self.duck_erneuern_s = DUCK_ERNEUERN_S
+        self.duck_aus_s = DUCK_AUS_S
+        self.duck_meldungen = []         # Tests: gesendete an/aus-Werte
+        self.lokales_ducking = None      # Schritt 3 (Wiedergabe auf dem Display selbst): fn(an: bool), gerufen wenn das Ducking beginnt/endet
         self.messungen = []              # letzte Zeiten Satzende -> erster Ton (Zahlen, fuer Tests und Journal)
         self.synth_messungen = []        # davon die Synthese des ersten Satzes (3050)
 
@@ -227,6 +245,8 @@ class Sprachkette:
 
     def _phase(self, p, **kw):
         self.phase = p
+        if p == "ruhe":
+            self._duck_soll(False)
         self.karte_antwort = kw.pop("karte_antwort", False)
         if not (p == "hoert" and kw.get("folge")):
             self.folge_s, self.stimme = 0.0, False
@@ -241,6 +261,18 @@ class Sprachkette:
         return self._task
 
     async def beenden(self):
+        if self._duck_wunsch:
+            self._lokal_duck(False)
+        self._duck_wunsch = False
+        if self._duck_aus is not None:
+            self._duck_aus.cancel()
+        if self._duck_task is not None and not self._duck_task.done():     # Ende melden, damit der Player nicht leise bleibt
+            if self._duck_ev is not None:
+                self._duck_ev.set()
+            try:
+                await asyncio.wait_for(self._duck_task, DUCKING_ENDE_S)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001 - Saga stellt nach 45 s ohnehin selbst zurueck
+                pass
         for t in (self._task, self._arbeit):
             if t is not None:
                 t.cancel()
@@ -315,6 +347,7 @@ class Sprachkette:
             self._gesendet = e
             if not e["aktiv"] and self.phase != "ruhe":
                 self.phase, self.folge, self.folge_s = "ruhe", False, 0.0
+                self._duck_soll(False)
 
     async def _lauf(self):
         pause = 1.0
@@ -383,6 +416,7 @@ class Sprachkette:
                 self.rechner["stimmen"] = []
             self.d.melden()
         elif ev in ("wach", "zuhoeren"):
+            self._duck_soll(True)
             folge = ev == "zuhoeren" and d.get("folge") is True
             self._aufn_folge = folge
             if not folge:
@@ -428,6 +462,7 @@ class Sprachkette:
             self._messen(d.get("t_start"), d.get("synth_s"))
         elif ev == "gesprochen":
             if self.phase == "antwort":
+                self._duck_soll(False)
                 undo = any(k.get("undo") for k in self.karten)
                 self.bis = time.time() + (ANTWORT_KARTE_S if self.karte_antwort and not undo else
                                           max(ANTWORT_TEXT_S if self.nur_text else 0.0, ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S))
@@ -685,6 +720,80 @@ class Sprachkette:
             self.rueckfall = an
             self.log(f"saga-raum: Spracherkennung ueber Saga {'freigegeben' if an else 'aus'}")
             self.lage()
+
+    # --- Ducking (3051) ---------------------------------------------------------------------------------------------------
+    def _duck_moeglich(self):
+        """Nur, wenn Saga Player fuer dieses Display liefert und "Musik beim Sprechen leiser" nicht aus ist."""
+        z = getattr(self.d, "zustand", None) or {}
+        an = z.get("ducking") is not False or z.get("ducking_pause") is not False       # Saga entscheidet je Schalter selbst
+        return bool(z.get("medien")) and an and self.aktiv()
+
+    def _duck_soll(self, an):
+        """an: sofort melden (und erneuern); aus: verzoegert (DUCK_AUS_S) - ein Zuhoeren dazwischen holt es zurueck."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if an:
+            if self._duck_aus is not None:
+                self._duck_aus.cancel()
+                self._duck_aus = None
+            if not self._duck_moeglich():
+                return
+            if not self._duck_wunsch:
+                self._lokal_duck(True)
+            self._duck_wunsch = True
+            if self._duck_task is None or self._duck_task.done():
+                self._duck_ev = asyncio.Event()
+                self._duck_task = loop.create_task(self._duck_lauf())
+            else:
+                self._duck_ev.set()
+        elif self._duck_wunsch and self._duck_aus is None:
+            self._duck_aus = loop.call_later(self.duck_aus_s, self._duck_ende)
+
+    def _lokal_duck(self, an):
+        """Haken fuer die lokale Wiedergabe (Schritt 3): ohne Haken nichts. Fehler stoeren den Sprachweg nie."""
+        if self.lokales_ducking is not None:
+            try:
+                self.lokales_ducking(an)
+            except Exception as ex:  # noqa: BLE001
+                self.log(f"saga-raum: lokales Ducking ({type(ex).__name__})")
+
+    def _duck_ende(self):
+        self._duck_aus = None
+        if self._duck_wunsch:
+            self._lokal_duck(False)
+        self._duck_wunsch = False
+        if self._duck_ev is not None:
+            self._duck_ev.set()
+
+    async def _duck_lauf(self):
+        while True:
+            gesendet = False
+            while self._duck_wunsch:
+                await self._duck_senden(True)
+                gesendet = True
+                try:
+                    await asyncio.wait_for(self._duck_ev.wait(), self.duck_erneuern_s)
+                except asyncio.TimeoutError:
+                    pass
+                self._duck_ev.clear()
+            if gesendet:
+                await self._duck_senden(False)
+            if not self._duck_wunsch:              # kam waehrend des Endes wieder ein Zuhoeren, geht es von vorn los
+                return
+
+    async def _duck_senden(self, an):
+        self.duck_meldungen.append(an)
+        del self.duck_meldungen[:-50]
+        try:
+            token = await asyncio.to_thread(self.d._token)
+            if token is not None:
+                await self.d._client().ducking(token, an)
+        except SagaFehler as ex:
+            self.log(f"saga-raum: Ducking nicht gemeldet ({type(ex).__name__} {ex.status})")
+        except Exception as ex:  # noqa: BLE001 - nie den Sprachweg stoeren; nur der Typ ins Journal
+            self.log(f"saga-raum: Ducking nicht gemeldet ({type(ex).__name__})")
 
     # --- Aktionen der Oberflaeche -------------------------------------------------------------------------------------
     async def zuhoeren(self):

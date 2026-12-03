@@ -41,6 +41,23 @@ def termine():
             {"titel": "Geburtstag Oma", "start": t(3, 15), "ende": t(3, 18), "ganztag": False}]
 
 
+def cover_png(n=240, farbe=(180, 60, 100)):
+    """Kleines Test-Cover (Verlauf mit Ring) als PNG - ohne Bibliothek (zlib), nur fuer die Bilder der Tests."""
+    import struct
+    import zlib
+    zeilen = bytearray()
+    for y in range(n):
+        zeilen.append(0)
+        for x in range(n):
+            d = ((x - n / 2) ** 2 + (y - n / 2) ** 2) ** .5
+            ring = 1.0 if abs(d - n * .28) < n * .05 else 0.0
+            zeilen += bytes(min(255, int(c * (.5 + .5 * y / n) + 90 * ring)) for c in farbe)
+
+    def chunk(t, b):
+        return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(zeilen))) + chunk(b"IEND", b"")
+
+
 async def main():
     att = await Attrappe(ATT, poll_s=0.5).starten()
     att.termine = termine()
@@ -82,7 +99,7 @@ async def main():
                                   "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
                                   "ha_ausgeloest": att.ha_ausgeloest, "zustand_kann": att.zustand_kann[-1:],
                                   "ha_zustaende": {a["id"]: a.get("zustand") for a in att.ha_aktionen},
-                                  "listen": att.listen})
+                                  "listen": att.listen, "medien_befehle": att.medien_befehle, "ducking": att.ducking})
 
     async def einloesen(request):
         b = await request.json() if request.can_read_body else {}
@@ -166,6 +183,17 @@ async def main():
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
+    async def medien(request):
+        # 3051: Player wie Saga ab 3051 (nur mit ?kann=...medien): "medien" je Player, "covers" {id: [r, g, b]} (PNG), "ducking"
+        b = await request.json()
+        att.medien = b.get("medien", att.medien)
+        for i, f in (b.get("covers") or {}).items():
+            att.medien_covers[i] = ("image/png", cover_png(farbe=tuple(f)))
+        if "ducking" in b:
+            att.zustand_extra["ducking"] = b["ducking"]
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
     ws_version = [None]
     schnappschuss = d.schnappschuss
 
@@ -207,6 +235,7 @@ async def main():
     app.router.add_post("/seite", seite)
     app.router.add_post("/erledigt", erledigt_setzen)
     app.router.add_post("/ha", ha)
+    app.router.add_post("/medien", medien)
     app.router.add_post("/version", version)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()

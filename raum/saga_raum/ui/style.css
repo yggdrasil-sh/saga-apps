@@ -329,3 +329,70 @@ html[data-ruhig] .ring::before, html[data-ruhig] .ring .kern, html[data-ruhig] .
   .nl-inhalt { grid-template-columns: minmax(0, 1fr); }
   .nl-kopf { flex-wrap: wrap; }
 }
+
+/* --- Jetzt laeuft (3051) ------------------------------------------------------------------------------------------------
+   Player in der Kachel "Zuhause": der aktive gross (Cover, Titel, Fortschritt, Knoepfe), weitere als kleine Zeilen, aus/bereit
+   ruhig, nicht verfuegbar ausgegraut. Die Kachel ist ein Container (.kachel): ist sie zu niedrig, faellt die grosse Karte auf
+   Titel + Abspielen/Pause in einer Zeile zurueck, ist sie schmal, entfallen Cover bzw. Lautstaerke. Farben nur aus den Variablen. */
+.medien { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1vh; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; padding: 4px; margin: -4px -4px 0; }
+.medien.mit-ha { margin-bottom: 1vh; max-height: 68%; }
+.medien:not(.mit-ha) { flex: 1 1 auto; }
+.medium { flex: none; position: relative; display: flex; align-items: center; gap: max(10px, 1.6vh); min-width: 0;
+  padding: max(8px, 1.1vh) max(12px, 1.6vh); background: var(--flaeche2); border: 1px solid var(--linie); border-radius: 2vh; }
+.medium.gross { align-items: stretch; gap: max(14px, 2.2vh); padding: max(10px, 1.6vh); }
+.medium.spielt { border-color: var(--akzent); }
+.medium.ruhig { color: var(--leise); }
+.medium.weg { opacity: .5; filter: grayscale(1); }
+.medium > .m-symbol { flex: none; width: max(24px, 3vh); height: max(24px, 3vh); color: var(--leise); }
+.m-text, .m-info, .m-texte { min-width: 0; display: flex; flex-direction: column; gap: .3vh; justify-content: center; }
+.m-text, .m-info { flex: 1 1 0; }
+/* ruhig/ausgegraut: eine Zeile, Name links, Zustand rechts */
+.medium.ruhig .m-text, .medium.weg .m-text { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 1.6vh; }
+.medium.ruhig, .medium.weg { padding-top: max(6px, .9vh); padding-bottom: max(6px, .9vh); min-height: max(48px, 5.6vh); }
+.medien.ueberlauf { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 5vh), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 5vh), transparent); }
+.m-name { font-size: max(16px, 2.1vh); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-unter { font-size: max(15px, 1.9vh); color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-titel { font-size: max(20px, 2.7vh); font-weight: 600; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1; overflow-wrap: anywhere; }
+.medium.gross .m-titel { -webkit-line-clamp: 2; font-size: max(22px, 3vh); }
+.m-kopf { display: flex; align-items: baseline; justify-content: space-between; gap: 1vh; color: var(--leise); }
+.m-kopf .m-name { font-size: max(15px, 1.9vh); text-transform: uppercase; letter-spacing: .15vh; }
+.m-app { flex: none; font-size: max(14px, 1.8vh); color: var(--akzent); max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.medium.gross .m-info { justify-content: space-between; gap: 1vh; }
+.m-cover { flex: none; align-self: center; width: min(19vh, 36%); aspect-ratio: 1; position: relative; display: grid; place-items: center;
+  border-radius: 1.6vh; overflow: hidden; background: var(--flaeche); color: var(--leise); }
+.m-cover .m-symbol { width: 40%; height: 40%; }
+.m-bild { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.m-fortschritt { display: flex; align-items: center; gap: 1.2vh; }
+.m-balken { flex: 1 1 auto; height: max(6px, .8vh); border-radius: 99px; background: var(--linie); overflow: hidden; }
+.m-balken > span { display: block; width: 0; height: 100%; background: var(--akzent); border-radius: inherit; }
+.m-zeit { flex: none; font-size: max(14px, 1.7vh); color: var(--leise); font-variant-numeric: tabular-nums; }
+.m-knoepfe { flex: none; display: flex; align-items: center; gap: max(6px, 1vh); flex-wrap: wrap; }
+.m-knopf { flex: none; width: max(48px, 6vh); height: max(48px, 6vh); border-radius: 50%; border: 1px solid var(--rand); background: var(--taste); color: var(--text);
+  display: grid; place-items: center; padding: 0; cursor: pointer; }
+.m-knopf .m-symbol { width: 52%; height: 52%; }
+.m-knopf.m-pp { background: var(--akzent); color: var(--akzent-text); border-color: transparent; }
+.m-knopf:disabled { opacity: .4; cursor: default; }
+.m-knopf:active:not(:disabled) { border-color: var(--akzent); transform: scale(.96); }
+.m-laut { display: flex; align-items: center; gap: max(6px, .8vh); margin-left: auto; }
+.m-lautwert { min-width: 3.2em; text-align: center; font-size: max(14px, 1.8vh); color: var(--leise); font-variant-numeric: tabular-nums; }
+.m-lautknopf { width: max(44px, 5vh); height: max(44px, 5vh); background: var(--flaeche); }
+/* Kachel zu niedrig fuer die grosse Karte: kleine Form - Titel und Abspielen/Pause in einer Zeile */
+@container (max-height: 380px) {
+  .medium.gross { align-items: center; }
+  .medium.gross .m-cover, .medium.gross .m-kopf, .medium.gross .m-fortschritt, .medium.gross .m-laut,
+  .medium.gross .m-knopf[data-befehl="vorherige"], .medium.gross .m-knopf[data-befehl="naechste"] { display: none; }
+  .medium.gross .m-info { flex-direction: row; align-items: center; justify-content: flex-start; }
+  .medium.gross .m-texte { flex: 1 1 0; }
+  .medium.gross .m-titel { -webkit-line-clamp: 1; font-size: max(20px, 2.7vh); }
+}
+/* schmale Kachel: ohne Cover, ohne Lautstaerke */
+@container (max-width: 540px) {
+  .medium.gross .m-cover { display: none; }
+}
+@container (max-width: 400px) {
+  .medium.gross .m-laut { display: none; }
+}
+html[data-theme="sayuri"] .medium.spielt, html[data-theme="saga"] .medium.spielt { box-shadow: 0 0 0 1px var(--akzent) inset; }

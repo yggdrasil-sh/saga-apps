@@ -87,6 +87,13 @@ class Attrappe:
         self.ha_erwartet = {}             # 3086: id -> "zustand_erwartet" der Antwort (fehlt = aelterer Server)
         self.ha_schaltet = {}             # 3086: id -> neuer Zustand, den "HA" nach dem Knopf meldet (fehlt = unveraendert)
         self.ha_schaltet_s = 0.0          # 3086: ... erst nach so vielen Sekunden (bis dahin meldet /zustand den alten)
+        # Jetzt laeuft (3051): wie Saga ab 3051 - "medien" nur mit "medien" in ?kann=...; Befehle und Cover je id
+        self.medien = []                  # [{id, name, erreichbar, zustand, titel, ..., funktionen, cover}] (leer = nichts freigegeben)
+        self.medien_befehle = []          # (id, befehl) von POST /medien/{id}/befehl
+        self.medien_covers = {}           # id -> (content-type, bytes) fuer GET /medien/{id}/cover
+        self.medien_cover_abrufe = []     # (id, v)
+        self.ducking = []                 # an/aus je POST /ducking (Reihenfolge)
+        self.ducking_warten = 0.0         # so lange haengt "Saga" bei /ducking (der Wake-Word-Weg darf nicht warten)
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
         self.sprache_antworten = []
         self.sprache_anfragen = []        # Bodies von /sprache (Tests pruefen gespraech und sprache)
@@ -141,6 +148,9 @@ class Attrappe:
         r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
         r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
         r.add_post("/api/raum/v1/ha/aktion", self.h_ha_aktion)
+        r.add_post("/api/raum/v1/medien/{mid}/befehl", self.h_medien_befehl)
+        r.add_get("/api/raum/v1/medien/{mid}/cover", self.h_medien_cover)
+        r.add_post("/api/raum/v1/ducking", self.h_ducking)
         r.add_post("/api/raum/v1/sprache", self.h_sprache)
         r.add_get("/api/raum/v1/hoeren", self.h_hoeren_status)
         r.add_post("/api/raum/v1/hoeren", self.h_hoeren)
@@ -270,10 +280,45 @@ class Attrappe:
         heute = datetime.date.today().isoformat()
         self.zustand_kann.append(request.query.get("kann"))
         ha = self.kennt_kann and "ha" in (request.query.get("kann") or "").split(",")
+        medien = {"medien": self.medien} if self.kennt_kann and "medien" in (request.query.get("kann") or "").split(",") else {}
         return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
                                   "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(),
                                   "ha_anzeigen": self.ha_anzeigen if ha else [], "aktionen": self.ha_aktionen if ha else [],
-                                  **self.zustand_extra})
+                                  **medien, **self.zustand_extra})
+
+    async def h_medien_befehl(self, request):
+        """Wie saga/raum_medien.befehl: nur ein Player dieses Displays, nur ein Befehl aus "funktionen", sonst 404/409."""
+        g, err = self._geraet(request)
+        if err:
+            return err
+        m = next((x for x in self.medien if x["id"] == request.match_info["mid"]), None)
+        b = request[BODY].get("befehl")
+        if m is None:
+            return web.json_response({"error": "not found", "code": "raum_nicht_gefunden"}, status=404)
+        if b not in m["funktionen"]:
+            return web.json_response({"error": "Das kann dieser Player nicht.", "code": "raum_medien_nicht_unterstuetzt"}, status=409)
+        self.medien_befehle.append((m["id"], b))
+        return web.json_response({"ok": True})
+
+    async def h_medien_cover(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        mid = request.match_info["mid"]
+        self.medien_cover_abrufe.append((mid, request.query.get("v")))
+        if mid not in self.medien_covers:
+            return web.json_response({"error": "Kein Bild.", "code": "raum_kein_cover"}, status=404)
+        typ, roh = self.medien_covers[mid]
+        return web.Response(body=roh, content_type=typ)
+
+    async def h_ducking(self, request):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        if self.ducking_warten:
+            await asyncio.sleep(self.ducking_warten)
+        self.ducking.append(request[BODY].get("an"))
+        return web.json_response({"ok": True, "aktiv": True})
 
     async def h_ha_aktion(self, request):
         """Wie saga/raum_ha_display.knopf: nur eine freigegebene id dieses Displays, sonst 404 raum_nicht_gefunden."""

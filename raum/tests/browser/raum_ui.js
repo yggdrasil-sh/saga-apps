@@ -858,7 +858,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
         && (await page.locator('#ha-raster .ha-anzeige').count()) === 3));
       ok('3086: alte Karte "Zuhause" oben rechts entfaellt', (await page.locator('#ha-karte, #listen .ha-kachel').count()) === 0);
       ok('3086: Leiste ist nav "Zuhause"', await page.evaluate(() => { const n = document.getElementById('ha-leiste'); return n.tagName === 'NAV' && n.getAttribute('aria-label') === 'Zuhause'; }));
-      ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha"]');
+      ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha,medien"]');
       // Lage (3089, Raster 3027): Kachel "Zuhause" im Standard rechts unten, halbe Breite, buendig mit dem Raster; so viele
       // HA-Kacheln je Reihe wie die Kachel Felder breit ist (2), mind. 72 px; darunter scrollt nur das Kachel-Raster
       const lage = () => page.evaluate(() => {
