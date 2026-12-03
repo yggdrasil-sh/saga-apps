@@ -224,6 +224,10 @@
       this.sprache = this.sprachen[0] || "";
       document.querySelectorAll(".feld").forEach((f) => this.registrieren(f));
       document.addEventListener("keydown", (ev) => this.physisch(ev));
+      // 3064: Fenster verliert den Fokus oder wird verdeckt, waehrend die Ruecktaste gehalten wird: pointerup kommt dann
+      // evtl. nie an, die Wiederholung wuerde das Feld bis zum Anfang leeren. Deshalb hier ebenfalls stoppen.
+      window.addEventListener("blur", () => this.wdhStopp());
+      document.addEventListener("visibilitychange", () => { if (document.hidden) this.wdhStopp(); });
     },
 
     registrieren(el) {
@@ -253,12 +257,28 @@
       const r = this.feld.el.getBoundingClientRect();
       const frei = window.innerHeight - this.el.offsetHeight;
       if (r.bottom > frei - 8 || r.top < 0) this.feld.el.scrollIntoView({ block: "center", inline: "nearest" });
+      this.knopfreiheZeigen(frei);
       // Ansichten mit overflow:hidden (Ruhezustand): notfalls den Inhalt anheben
       const r2 = this.feld.el.getBoundingClientRect();
       if (r2.bottom > frei - 8) {
         const box = this.feld.el.closest(".dialog") || this.feld.el.closest(".ansicht");
         if (box) box.style.transform = "translateY(" + Math.round(frei - 16 - r2.bottom) + "px)";
       }
+    },
+
+    // 3064: die Knopfreihe unter dem Feld ("Weiter", "Verbinden") mit ins Bild scrollen, soweit das Feld dabei ganz
+    // sichtbar bleibt. Nur in scrollbaren Ansichten und Dialogen; "Fertig" bleibt "Tastatur schliessen" (kein Absenden).
+    knopfreiheZeigen(frei) {
+      const fe = this.feld.el;
+      const box = fe.closest(".dialog, .assistent, .karte");
+      const sc = fe.closest(".ueber, .ansicht");
+      if (!box || !sc || sc.scrollHeight <= sc.clientHeight) return;
+      const reihe = Array.from(box.querySelectorAll(".knopfreihe"))
+        .find((k) => !k.hidden && (fe.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING));
+      if (!reihe) return;
+      const fehlt = reihe.getBoundingClientRect().bottom + 8 - frei;
+      const luft = fe.getBoundingClientRect().top - Math.max(0, sc.getBoundingClientRect().top) - 8;
+      if (fehlt > 0 && luft > 0) sc.scrollTop += Math.min(fehlt, luft);
     },
 
     feldWeg() {

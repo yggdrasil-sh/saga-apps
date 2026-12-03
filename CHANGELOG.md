@@ -445,6 +445,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Bildschirmtastatur verdeckt „Weiter“ nicht mehr, Rücktaste stoppt beim Fokusverlust, Uhr folgt der
+  Systemzone (3064, aus der Prüfung von 3028/3039):** Öffnet sich die Tastatur, scrollt das Display die Knopfreihe unter dem
+  Feld („Weiter“ beim Einrichten, „Verbinden“ im WLAN-Dialog) mit ins Bild, soweit das Feld dabei sichtbar bleibt (gemeldet
+  bei 1280×800 mit einem Streifen von etwa 15 px; auf der Testbühne bei 1024×600 vorher 20 px sichtbar, jetzt ganz). „Fertig“ schließt weiter nur die Tastatur und sendet nichts ab, wie in
+  allen Dialogen. Verliert das Fenster beim Halten der Rücktaste den Fokus (`blur`) oder wird es verdeckt
+  (`visibilitychange`), endet die Wiederholung sofort; vorher konnte sie das Feld bis zum Anfang leeren. Schickt der Server
+  keine `zeitzone`, liest die Uhr die Systemzone jede Sekunde neu (etwa 30 µs) und baut ihren Formatierer bei einem Wechsel
+  neu, statt die Zone vom Start zu behalten.
 - **Raumdisplay: Kiosk-Menü › Konto zeigt wieder den Raum (3077):** Ohne eigenen Namen schickt Saga (ab 3056) den Namen
   leer; im Menü stand dann nur „Person“. Jetzt „Person · Küche“ (Name, sonst Raum). Browser-Test koppelt wie Saga ab 3056
   ohne Namen und prüft Menü und Kopfzeile.

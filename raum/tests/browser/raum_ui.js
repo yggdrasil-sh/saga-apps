@@ -220,6 +220,70 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
     }
 
+    // --- 3064: "Weiter" bei offener Tastatur sichtbar, Ruecktaste stoppt bei blur/visibilitychange ---
+    {
+      const lage = (feld, knopf) => page.evaluate(({ feld, knopf }) => {
+        const r = (id) => document.getElementById(id).getBoundingClientRect();
+        const k = r(knopf), f = r(feld), sc = document.getElementById(feld).closest('.ueber, .ansicht').getBoundingClientRect();
+        const oben = document.elementFromPoint(k.left + k.width / 2, k.top + k.height / 2);
+        return { knopfUnten: Math.round(k.bottom), feldOben: Math.round(f.top), feldUnten: Math.round(f.bottom), bereichOben: Math.round(sc.top),
+          tastatur: Math.round(document.getElementById('tastatur').getBoundingClientRect().top), getroffen: !!oben && (oben.id === knopf || !!oben.closest('#' + knopf)) };
+      }, { feld, knopf });
+      const sichtbar = (g) => g.knopfUnten <= g.tastatur && g.getroffen && g.feldOben >= g.bereichOben && g.feldUnten <= g.tastatur;
+      // 1280x800 auf der Buehne schon vorher frei; 1024x600 (niedrigeres Fenster) war vorher bis auf 20 px verdeckt
+      let g;
+      for (const [w, h] of [[1024, 600], [1280, 800]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(200);
+        await page.locator('#feld-adresse').click();
+        await page.waitForSelector('#tastatur:not([hidden])');
+        await sleep(300);
+        g = await lage('feld-adresse', 'einrichten-weiter');
+        ok('3064: Einrichten bei offener Tastatur: "Weiter" ganz sichtbar und antippbar, Feld bleibt sichtbar (' + w + 'x' + h + ')', sichtbar(g), g);
+        if (w === 1024) { await shot('raum-tastatur-weiter-sichtbar-1024.png'); await steuer('fertig'); }
+      }
+      // Ruecktaste halten, dann verliert das Fenster den Fokus bzw. wird verdeckt: Wiederholung stoppt sofort
+      for (const art of ['blur', 'visibilitychange']) {
+        const r = await page.evaluate(async (art) => {
+          const f = Tastatur.registrieren(document.getElementById('feld-adresse'));
+          f.setzen('abcdefghijklmnopqrstuvwxyz');
+          const b = document.querySelector('#tastatur [data-aktion="ruecktaste"]');
+          const warte = (ms) => new Promise((res) => setTimeout(res, ms));
+          b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button: 0, pointerType: 'touch' }));
+          await warte(600);
+          const vor = f.wert.length;
+          if (art === 'blur') window.dispatchEvent(new Event('blur'));
+          else { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); }
+          const beim = f.wert.length;
+          await warte(800);
+          const nach = f.wert.length;
+          if (art !== 'blur') delete document.hidden;
+          const laeuft = !!(Tastatur.wdhTimer || Tastatur.wdhIntervall);
+          Tastatur.wdhStopp();
+          return { vor, beim, nach, laeuft };
+        }, art);
+        ok('3064: Ruecktaste gehalten, dann ' + art + ': Wiederholung stoppt sofort, Feld wird nicht weiter geleert', r.vor < 26 && r.nach === r.beim && r.nach > 0 && !r.laeuft, r);
+      }
+      // kurzer Tipp nach dem Stopp loescht wieder genau ein Zeichen (das Merkzeichen ist verfallen)
+      await sleep(500);
+      const vorTipp = (await feldWert('feld-adresse')).length;
+      await steuer('ruecktaste');
+      ok('3064: nach dem Stopp loescht ein Tipp wieder genau ein Zeichen', (await feldWert('feld-adresse')).length === vorTipp - 1, { vorTipp });
+      await steuer('fertig');
+      await page.evaluate(() => Tastatur.registrieren(document.getElementById('feld-adresse')).leeren());
+      // dieselbe Regel in den Dialogen: WLAN (Passwortfeld unten) und "+ Eintrag"
+      for (const [dlg, feld, knopf] of [['wlan', 'feld-ssid', 'wlan-verbinden'], ['wlan', 'feld-passwort', 'wlan-verbinden']]) {
+        await page.evaluate((d) => { document.getElementById(d).hidden = false; }, dlg);
+        await page.locator('#' + feld).click();
+        await page.waitForSelector('#tastatur:not([hidden])');
+        await sleep(300);
+        g = await lage(feld, knopf);
+        ok('3064: Dialog ' + dlg + '/' + feld + ': "' + knopf + '" bei offener Tastatur sichtbar, Feld sichtbar', sichtbar(g), g);
+        await steuer('fertig');
+        await page.evaluate((d) => { document.getElementById(d).hidden = true; }, dlg);
+      }
+    }
+
     // Bedienung per Touch darf sich nicht verschlechtern: ein Tipp = ein Zeichen, Fokus bleibt im Feld, kein Fokusring
     {
       const tctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, colorScheme: 'dark', locale: 'de-DE' });
@@ -473,6 +537,28 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await page.emulateMedia({ colorScheme: 'dark' });
     await ctl('/zustand_extra', {});
     await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === '');
+    // --- 3064: ohne Zeitzone vom Server folgt die Uhr einem spaeteren Wechsel der Systemzone ---
+    {
+      const hhmm = (tz) => new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date());
+      const zeigt = async (p, tz) => until(async () => (await p.textContent('#v-ruhe .js-uhr')).trim() === hhmm(tz), 20000);
+      await ctl('/zustand_extra', { zeitzone: 'Asia/Kolkata' });
+      ok('3064: Uhr folgt der Zeitzone vom Server (Asia/Kolkata)', await zeigt(page, 'Asia/Kolkata'), await page.textContent('#v-ruhe .js-uhr'));
+      await ctl('/zustand_extra', { zeitzone: null });
+      ok('3064: ohne Zeitzone vom Server gilt die Systemzone (Europe/Berlin)', await zeigt(page, 'Europe/Berlin'), await page.textContent('#v-ruhe .js-uhr'));
+      // eigener Kontext ohne feste Zeitzone, damit die Systemzone per CDP zur Laufzeit wechseln kann
+      const zctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'de-DE' });
+      const zp = await zctx.newPage();
+      const cdp = await zctx.newCDPSession(zp);
+      await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+      await zp.goto(UI + '/');
+      await zp.waitForSelector('#v-ruhe:not([hidden])');
+      ok('3064: Systemzone beim Start (Asia/Tokyo)', await zeigt(zp, 'Asia/Tokyo'), await zp.textContent('#v-ruhe .js-uhr'));
+      await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+      ok('3064: Wechsel der Systemzone zur Laufzeit (America/New_York) ohne Neuladen', await zeigt(zp, 'America/New_York'), await zp.textContent('#v-ruhe .js-uhr'));
+      await zctx.close();
+      await ctl('/zustand_extra', {});
+      ok('3064: Zeitzone vom Server wieder da (Europe/Berlin)', await zeigt(page, 'Europe/Berlin'));
+    }
     await erl.filter({ hasText: 'Mehl' }).locator('.haken').click();
     ok('Tipp auf erledigten Punkt: wieder offen (nicht mehr erledigt)', await until(async () => (await page.locator('#listen .eintrag:not(.erledigt)', { hasText: 'Mehl' }).count()) === 1
       && (await erl.filter({ hasText: 'Mehl' }).count()) === 0));

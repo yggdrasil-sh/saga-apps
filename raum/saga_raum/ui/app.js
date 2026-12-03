@@ -21,15 +21,22 @@
 
   // Uhr (3039): angezeigt wird nur hh:mm; Formatierer je Zeitzone einmal bauen und die Elemente nur anfassen, wenn sich
   // die Minute (oder die Zeitzone) aendert. Der Sekundentakt bleibt fuer Timer, Restzeiten und erledigte Punkte.
+  // Fehlt die Zeitzone vom Server, gilt die des Systems (3064): deren Namen je Sekunde neu lesen (ca. 30 us), damit ein
+  // spaeterer Wechsel der Systemzone den gemerkten Formatierer ersetzt; der Formatierer selbst bleibt einer je Zone.
+  function systemzone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
+  }
   let uhrFormat = null;
   let uhrMinute = "";
   function uhr() {
     nachlaufPruefen();
-    const tz = zeitzone();
+    const tz = zeitzone() || systemzone() || undefined;
     const d = jetzt();
     if (!uhrFormat || uhrFormat.tz !== tz) {
-      uhrFormat = { tz, zeit: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz }),
-        datum: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: tz }) };
+      let zf = tz;                              // unbrauchbarer Systemname (z. B. "Etc/Unknown"): Standard des Browsers
+      try { new Intl.DateTimeFormat("de-DE", { timeZone: zf }); } catch (e) { zf = undefined; }
+      uhrFormat = { tz, zeit: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: zf }),
+        datum: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: zf }) };
       uhrMinute = "";
     }
     const u = uhrFormat.zeit.format(d);
