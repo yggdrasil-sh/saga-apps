@@ -1,0 +1,14 @@
+{
+ "assets": {
+  "android": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.291/Saga-2.5.1-rc.291.apk",
+  "macos": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.291/Saga-2.5.1-rc.291-macOS.dmg",
+  "rpm": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.291/saga-2.5.1-0.rc291.noarch.rpm"
+ },
+ "channel": "testing",
+ "commit": "01e2aea",
+ "format": 1,
+ "page": "https://github.com/yggdrasil-sh/saga-apps/releases/tag/v2.5.1-rc.291",
+ "published": "2026-12-04T17:54:14Z",
+ "tag": "v2.5.1-rc.291",
+ "version": "2.5.1-rc.291"
+}
