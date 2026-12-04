@@ -1238,19 +1238,74 @@
     location.reload();
   }
 
+  // --- Wiedergabe (3128) ------------------------------------------------------------------------------------
+  // Der Dienst gibt den Sollzustand vor (Schnappschuss "wiedergabe": gen, src, soll, lautstaerke, stumm); die Oberflaeche setzt ihn auf
+  // dem <audio>-Element um und meldet Ereignisse ueber den WebSocket zurueck. Die Quelle ist ein lokaler, kurzlebiger Pfad
+  // (/strom/<zufall>) - Token und Adressen von Saga kennt diese Seite nie. "gen" zaehlt jede neue Quelle.
+  const audio = $("wiedergabe");
+  let audioGen = -1;
+  let wsAktuell = null;
+  let audioZeit = 0;
+  const AUDIO_ZEIT_MS = 5000;
+  function audioSenden(e) {
+    if (!wsAktuell || wsAktuell.readyState !== 1) return;
+    const d = audio.duration;
+    wsAktuell.send(JSON.stringify({
+      t: "audio", gen: audioGen, e,
+      pos: Number.isFinite(audio.currentTime) ? audio.currentTime : null, dauer: Number.isFinite(d) ? d : null,
+      code: e === "error" && audio.error ? audio.error.code : undefined      // MediaError.code (1-4), nur fuers Journal
+    }));
+  }
+  function audioStart() {
+    const p = audio.play();
+    if (p && p.catch) p.catch((err) => { if (err && err.name === "NotAllowedError") audioSenden("blockiert"); });
+  }
+  function audioAbgleich(w) {
+    if (!w || typeof w !== "object" || !audio) return;
+    const lv = typeof w.lautstaerke === "number" ? Math.min(1, Math.max(0, w.lautstaerke)) : 0;
+    if (audio.volume !== lv) audio.volume = lv;
+    audio.muted = w.stumm === true;
+    if (w.gen !== audioGen) {
+      audioGen = w.gen;
+      audio.pause();
+      if (typeof w.src !== "string" || !w.src.startsWith("/strom/")) { audio.removeAttribute("src"); audio.load(); return; }
+      audio.src = w.src;
+      if (w.soll === "play") audioStart();
+      return;
+    }
+    if (!audio.getAttribute("src")) return;
+    if (w.soll === "play" && audio.paused) audioStart();
+    else if (w.soll === "pause" && !audio.paused) audio.pause();
+  }
+  if (audio) {
+    audio.addEventListener("playing", () => audioSenden("playing"));
+    audio.addEventListener("pause", () => audioSenden("pause"));
+    audio.addEventListener("waiting", () => audioSenden("waiting"));
+    audio.addEventListener("ended", () => audioSenden("ended"));
+    audio.addEventListener("error", () => { if (audio.getAttribute("src")) audioSenden("error"); });
+    audio.addEventListener("timeupdate", () => {
+      const jetzt = Date.now();
+      if (jetzt - audioZeit < AUDIO_ZEIT_MS) return;     // gedrosselt: Position nur alle paar Sekunden
+      audioZeit = jetzt;
+      audioSenden("time");
+    });
+  }
+
   // --- Verbindung zum Dienst ---------------------------------------------------------------------------------
   let wsWarte = 1000;
   function verbinden() {
     const ws = new WebSocket("ws://" + location.host + "/ws");
+    wsAktuell = ws;
     ws.onopen = () => { wsOffen = true; };
     ws.onmessage = (ev) => {
       wsWarte = 1000;
       let s = null;
       try { s = JSON.parse(ev.data); zeichnen(s); } catch (e) { /* unlesbar: ignorieren */ }
-      if (s && typeof s === "object") versionMerken(s);
+      if (s && typeof s === "object") { versionMerken(s); try { audioAbgleich(s.wiedergabe); } catch (e) { /* kein Ton: nicht die Anzeige stoeren */ } }
     };
     ws.onclose = () => {
       wsOffen = false;
+      if (wsAktuell === ws) wsAktuell = null;
       setText("start-text", "Verbindung zum Dienst unterbrochen …");
       if (S) { $("seite").dataset.ansicht = "start"; for (const v of ANSICHTEN) zeigen("v-" + v, v === "start"); zeigen("v-nachlesen", false); }
       setTimeout(verbinden, wsWarte);

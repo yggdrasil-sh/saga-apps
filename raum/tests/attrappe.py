@@ -92,6 +92,19 @@ class Attrappe:
         self.medien_befehle = []          # (id, befehl) von POST /medien/{id}/befehl
         self.medien_covers = {}           # id -> (content-type, bytes) fuer GET /medien/{id}/cover
         self.medien_cover_abrufe = []     # (id, v)
+        # Wiedergabe auf dem Display (3128): Bruecke wie saga/raum_bruecke.py - bruecke=False spielt einen aelteren Server (404)
+        self.bruecke = False
+        self.br_epoche = "ab12cd34"
+        self.br_poll_s = 0.5              # so lange haelt der Long-Poll ohne Befehl (Saga: 25 s)
+        self.br_befehle = []              # [{n, art, ...}] noch nicht quittiert
+        self.br_seq = 0
+        self.br_deckel = None
+        self.br_meldungen = []            # Bodies von POST /medien/meldung
+        self.br_polls = []                # (nach, epoche) je GET /medien/befehle
+        self.br_stroeme = {}              # sid -> {typ, daten, endlos, status, kopf, chunk_s}
+        self.br_strom_aufrufe = []        # (sid, Range, Authorization)
+        self.br_strom_offen = 0           # gerade offene Strom-Verbindungen
+        self.br_ev = asyncio.Event()
         self.ducking = []                 # an/aus je POST /ducking (Reihenfolge)
         self.ducking_warten = 0.0         # so lange haengt "Saga" bei /ducking (der Wake-Word-Weg darf nicht warten)
         # Sprache (Ticket 2966): naechste Antworten von /sprache (Liste; leer -> Standardantwort), Freigabe /hoeren
@@ -148,6 +161,9 @@ class Attrappe:
         r.add_post("/api/raum/v1/liste/{lid}/eintrag", self.h_eintrag)
         r.add_post("/api/raum/v1/rueckgaengig", self.h_rueckgaengig)
         r.add_post("/api/raum/v1/ha/aktion", self.h_ha_aktion)
+        r.add_get("/api/raum/v1/medien/befehle", self.h_br_befehle)
+        r.add_post("/api/raum/v1/medien/meldung", self.h_br_meldung)
+        r.add_get("/api/raum/v1/medien/strom/{sid}", self.h_br_strom)
         r.add_post("/api/raum/v1/medien/{mid}/befehl", self.h_medien_befehl)
         r.add_get("/api/raum/v1/medien/{mid}/cover", self.h_medien_cover)
         r.add_post("/api/raum/v1/ducking", self.h_ducking)
@@ -285,6 +301,90 @@ class Attrappe:
                                   "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(),
                                   "ha_anzeigen": self.ha_anzeigen if ha else [], "aktionen": self.ha_aktionen if ha else [],
                                   **medien, **self.zustand_extra})
+
+    # --- Bruecke (3128) ------------------------------------------------------------------------------------------
+    def br_befehl(self, art, **kw):
+        """Befehl fuer das Display einreihen (wie die HA-Integration ueber Saga) -> Nummer."""
+        self.br_seq += 1
+        self.br_befehle.append(dict({"gueltig_s": 60}, **kw, n=self.br_seq, art=art))
+        self.br_ev.set()
+        return self.br_seq
+
+    def br_strom(self, sid, daten=b"", typ="audio/mpeg", endlos=False, status=200, kopf=None, chunk_s=0.0):
+        self.br_stroeme[sid] = {"typ": typ, "daten": daten, "endlos": endlos, "status": status, "kopf": kopf or {}, "chunk_s": chunk_s}
+
+    def _br_alt(self):
+        return web.json_response({"detail": "Not Found"}, status=404)
+
+    async def h_br_befehle(self, request):
+        if not self.bruecke:
+            return self._br_alt()
+        g, err = self._geraet(request)
+        if err:
+            return err
+        nach = int(request.query.get("nach", "0") or 0)
+        ep = request.query.get("epoche", "")
+        self.br_polls.append((nach, ep))
+        if ep != self.br_epoche:
+            nach = 0
+        ende = time.monotonic() + self.br_poll_s
+        while True:
+            self.br_ev.clear()
+            self.br_befehle = [b for b in self.br_befehle if b["n"] > nach or b["n"] > self.br_seq]
+            neu = [b for b in self.br_befehle if b["n"] > nach]
+            if neu or time.monotonic() >= ende:
+                break
+            try:
+                await asyncio.wait_for(self.br_ev.wait(), max(0.01, ende - time.monotonic()))
+            except asyncio.TimeoutError:
+                pass
+        return web.json_response({"epoche": self.br_epoche, "befehle": neu, "deckel": self.br_deckel, "jetzt": time.time()})
+
+    async def h_br_meldung(self, request):
+        if not self.bruecke:
+            return self._br_alt()
+        g, err = self._geraet(request)
+        if err:
+            return err
+        self.br_meldungen.append(request[BODY])
+        return web.json_response({"ok": True})
+
+    async def h_br_strom(self, request):
+        if not self.bruecke:
+            return self._br_alt()
+        g, err = self._geraet(request)
+        if err:
+            return err
+        sid = request.match_info["sid"]
+        self.br_strom_aufrufe.append((sid, request.headers.get("Range"), request.headers.get("Authorization", "")))
+        s = self.br_stroeme.get(sid)
+        if s is None:
+            return web.json_response({"error": "not found", "code": "raum_strom_unbekannt"}, status=404)
+        if s["status"] != 200:
+            return web.json_response({"error": "x", "code": "raum_strom_typ"}, status=s["status"])
+        resp = web.StreamResponse(status=206 if request.headers.get("Range") and s["kopf"].get("Content-Range") else 200)
+        resp.content_type = s["typ"]
+        for k, v in s["kopf"].items():
+            resp.headers[k] = v
+        if not s["endlos"]:
+            resp.content_length = len(s["daten"])
+        await resp.prepare(request)
+        self.br_strom_offen += 1
+        try:
+            if s["endlos"]:
+                while True:
+                    await resp.write(s["daten"])
+                    await asyncio.sleep(s["chunk_s"] or 0.02)
+            for i in range(0, len(s["daten"]), 4096):
+                await resp.write(s["daten"][i:i + 4096])
+                if s["chunk_s"]:
+                    await asyncio.sleep(s["chunk_s"])
+            await resp.write_eof()
+        except (ConnectionError, asyncio.CancelledError):
+            raise
+        finally:
+            self.br_strom_offen -= 1
+        return resp
 
     async def h_medien_befehl(self, request):
         """Wie saga/raum_medien.befehl: nur ein Player dieses Displays, nur ein Befehl aus "funktionen", sonst 404/409."""

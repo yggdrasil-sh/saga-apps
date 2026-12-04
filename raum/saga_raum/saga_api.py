@@ -42,6 +42,13 @@ CODE_KOPPELN_ABGELEHNT = "raum_koppeln_abgelehnt"
 
 
 _MID_RX = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+# 3128: Wiedergabe auf dem Display selbst (Saga-Bruecke): Befehle per Long-Poll, Zustandsmeldung, Strom ueber Saga
+BEFEHLE_TIMEOUT_S = 40          # Server haelt den Long-Poll hoechstens 25 s
+MELDUNG_TIMEOUT_S = 6
+STROM_LESE_S = 35               # Leerlauf im Strom: Saga beendet nach 30 s ohne Daten selbst
+STROM_RX = re.compile(r"[A-Za-z0-9_-]{16,64}")
+EPOCHE_RX = re.compile(r"[0-9a-f]{1,16}")
+RANGE_RX = re.compile(r"bytes=\d{1,15}-\d{0,15}")
 
 
 def _mid(mid):
@@ -127,7 +134,7 @@ class SagaClient:
     async def _sitzung(self):
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(ssl=self._ssl, limit=4),
+                connector=aiohttp.TCPConnector(ssl=self._ssl, limit=8),
                 timeout=self._timeout, trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
                 headers={"User-Agent": f"saga-raum/{self.version}", "Accept": "application/json"})
         return self._session
@@ -249,6 +256,30 @@ class SagaClient:
     async def ducking(self, token, an):
         """POST /ducking {an} - Wake Word bzw. Ende der Antwort; Saga antwortet sofort, die Frist ist kurz."""
         return await self.anfrage("POST", BASIS + "ducking", {"an": bool(an)}, token, timeout_s=DUCKING_TIMEOUT_S)
+
+    # --- Wiedergabe auf dem Display (3128) ----------------------------------------------------------------------------
+    async def medien_befehle(self, token, nach, epoche):
+        """GET /medien/befehle?nach=&epoche= (Long-Poll, bis 25 s) -> {epoche, befehle, deckel, jetzt}. Aeltere Server kennen
+        den Pfad nicht: 404 -> Abgelehnt."""
+        e = epoche if isinstance(epoche, str) and EPOCHE_RX.fullmatch(epoche) else ""
+        q = f"nach={max(0, int(nach))}" + (f"&epoche={e}" if e else "")
+        return await self.anfrage("GET", BASIS + "medien/befehle?" + q, None, token, timeout_s=BEFEHLE_TIMEOUT_S)
+
+    async def medien_meldung(self, token, d):
+        """POST /medien/meldung {state, position, duration, volume, muted, fehler, strom} -> {ok}."""
+        return await self.anfrage("POST", BASIS + "medien/meldung", d, token, timeout_s=MELDUNG_TIMEOUT_S)
+
+    async def strom_oeffnen(self, token, sid, rng=None):
+        """GET /medien/strom/<id> -> offene aiohttp-Antwort (Aufrufer: "async with"; Status, Kopf und Koerper prueft er selbst).
+        Das Token geht nur in diesen Kopf zu Saga - nie in eine Adresse, die jemand anderes sieht. Keine Weiterleitung."""
+        if not isinstance(sid, str) or not STROM_RX.fullmatch(sid):
+            raise ValueError("ungueltige Strom-ID")
+        h = {"Authorization": "Bearer " + token, "Accept": "audio/*"}
+        if rng and RANGE_RX.fullmatch(rng):
+            h["Range"] = rng
+        s = await self._sitzung()
+        return s.get(self.url(BASIS + "medien/strom/" + sid), headers=h, allow_redirects=False,
+                     timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=STROM_LESE_S))
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
     async def sprache(self, token, text, sprache=None, gespraech=None):

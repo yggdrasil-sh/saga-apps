@@ -41,6 +41,17 @@ def termine():
             {"titel": "Geburtstag Oma", "start": t(3, 15), "ende": t(3, 18), "ganztag": False}]
 
 
+def wav(sekunden=4.0, hz=440, rate=44100):
+    """Kleiner Ton (WAV, 16 Bit mono) fuer die Wiedergabe-Tests - ohne Bibliothek."""
+    import math
+    import struct
+    n = int(sekunden * rate)
+    daten = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * hz * i / rate))) for i in range(n))
+    kopf = b"RIFF" + struct.pack("<I", 36 + len(daten)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) \
+        + b"data" + struct.pack("<I", len(daten))
+    return kopf + daten
+
+
 def cover_png(n=240, farbe=(180, 60, 100)):
     """Kleines Test-Cover (Verlauf mit Ring) als PNG - ohne Bibliothek (zlib), nur fuer die Bilder der Tests."""
     import struct
@@ -60,6 +71,7 @@ def cover_png(n=240, farbe=(180, 60, 100)):
 
 async def main():
     att = await Attrappe(ATT, poll_s=0.5).starten()
+    att.bruecke = os.environ.get("RAUM_BRUECKE") == "1"          # 3128: Saga-Bruecke an (sonst wie ein aelterer Server: 404)
     att.termine = termine()
     tmp = tempfile.mkdtemp(prefix="raum-buehne-")
     skript = os.path.join(tmp, "wlan")
@@ -85,7 +97,7 @@ async def main():
                sprache_socket=steuer)
     os.makedirs(k.zustand_dir, mode=0o700)
     d = Dienst(k, Speicher(k.zustand_dir, "datei"), Einstellungen(k.zustand_dir), "raum/9.9.9-test",
-               ssl_kontext=att.client_ssl(), rng=random.Random(3))
+               ssl_kontext=att.client_ssl(), rng=random.Random(3), log=lambda m: print(m, flush=True))
     d.min_poll_s = 0.2
     d.offline = (1, 3)
     d.sperre_zeiten = (1, 3)
@@ -194,6 +206,32 @@ async def main():
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
+    async def bruecke(request):
+        # 3128: Saga-Bruecke: "an" (False = aelterer Server), "deckel", "strom" {sid, sekunden} (WAV mit bekannter Laenge) und
+        # "befehl" {art, ...} wie ihn die HA-Integration ueber Saga schickt
+        b = await request.json()
+        if "an" in b:
+            att.bruecke = bool(b["an"])
+        if "deckel" in b:
+            att.br_deckel = b["deckel"]
+        if "strom" in b:
+            att.br_strom(b["strom"]["sid"], wav(float(b["strom"].get("sekunden", 4))), typ="audio/wav")
+        if "befehl" in b:
+            bf = dict(b["befehl"])
+            att.br_befehl(bf.pop("art"), **bf)
+        return web.json_response({"ok": True})
+
+    async def bruecke_stand(request):
+        w = d.wiedergabe
+        return web.json_response({"meldungen": att.br_meldungen[-30:], "gen": w.gen, "soll": w.soll, "basis": w.basis, "deckel": w.deckel,
+                                  "faktor": w.faktor, "fehler": w.fehler, "sid_da": bool(w.sid), "ui": w.ui, "polls": len(att.br_polls),
+                                  "strom_aufrufe": len(att.br_strom_aufrufe),
+                                  "strom_ranges": [a[1] for a in att.br_strom_aufrufe], "ereignisse": w.ereignisse})
+
+    async def duck(request):
+        d.sprachkette._lokal_duck((await request.json()).get("an") is True)
+        return web.json_response({"ok": True})
+
     ws_version = [None]
     schnappschuss = d.schnappschuss
 
@@ -237,6 +275,9 @@ async def main():
     app.router.add_post("/ha", ha)
     app.router.add_post("/medien", medien)
     app.router.add_post("/version", version)
+    app.router.add_post("/bruecke", bruecke)
+    app.router.add_get("/bruecke_stand", bruecke_stand)
+    app.router.add_post("/duck", duck)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

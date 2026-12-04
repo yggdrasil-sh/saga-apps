@@ -35,6 +35,7 @@ from saga_raum.konfig import KonfigFehler, adresse_pruefen
 from saga_raum.saga_api import (Abgelehnt, Entkoppelt, Gesperrt, HaFehler, NichtAngemeldet, Offline, SagaClient,
                                 SagaFehler, ZuViele)
 from saga_raum.sprache import SPRACHEN, Sprachkette
+from saga_raum.wiedergabe import Wiedergabe
 
 SIG_PREFIX = "saga-raum-koppeln|v1|"
 TOKEN_RX = re.compile(r"sgr_[A-Za-z0-9_-]{16,96}")
@@ -352,6 +353,9 @@ class Dienst:
         self.bei_abbruch = None       # wird aufgerufen, wenn der Ablauf unerwartet abbricht (__main__: Dienst beenden)
         self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
                                        an=bool(getattr(konfig, "sprache_an", False)), log=log)
+        # 3128: Wiedergabe auf dem Display selbst (Saga-Bruecke); das Ducking der Sprachkette senkt dort die Lautstaerke lokal
+        self.wiedergabe = Wiedergabe(self, log=log, rng=rng)
+        self.sprachkette.lokales_ducking = self.wiedergabe.ducking
         # 3054: Helligkeit - gemerkte Einstellung gilt schon vor dem ersten /zustand (auch offline)
         self.licht = helligkeit.Regler(log=log, vertrauen_bis=self.einst.get("helligkeit_sensor_bis"),
                                        merken=lambda bis: self.einst.setzen(helligkeit_sensor_bis=bis))
@@ -408,7 +412,7 @@ class Dienst:
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
                 "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis,
                 "start_hinweis": self.start_hinweis, "darstellung": self.darstellung(),
-                "sprache": self.sprachkette.schnappschuss()}
+                "sprache": self.sprachkette.schnappschuss(), "wiedergabe": self.wiedergabe.schnappschuss()}
 
     def beobachten(self, fn):
         self._beobachter.add(fn)
@@ -455,6 +459,7 @@ class Dienst:
             self._task = asyncio.ensure_future(self._lauf())
         self.sprachkette.starten()
         self.licht.starten()
+        self.wiedergabe.starten()
         return self._task
 
     async def anhalten(self):
@@ -471,6 +476,7 @@ class Dienst:
             self._ha_nachfrage.cancel()
         await self.anhalten()
         await self.sprachkette.beenden()
+        await self.wiedergabe.beenden()
         await self.licht.beenden()
         if self.client is not None:
             await self.client.schliessen()
@@ -568,6 +574,7 @@ class Dienst:
         return k
 
     async def _token_loeschen(self):
+        self.wiedergabe.stoppen("entkoppelt")                 # 3128: nichts spielt ohne Kopplung weiter
         await self._token_weg()
         self.konto = None
         self.zustand = None
@@ -774,6 +781,7 @@ class Dienst:
                 return
             except (Gesperrt, NichtAngemeldet) as ex:
                 w = sperre.naechste()
+                self.wiedergabe.stoppen("gesperrt")           # 3128
                 code = ex.code if isinstance(ex, Gesperrt) else "anmeldung"
                 self.sperre = {"code": code, "text": TEXTE_SPERRE.get(code, TEXTE_SPERRE["raum_gesperrt"]),
                                "naechste": time.time() + w}

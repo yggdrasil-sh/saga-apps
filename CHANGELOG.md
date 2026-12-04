@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay als eigener Lautsprecher, Display-Teil (3128):** Der Dienst spielt, was Music Assistant über die Home-Assistant-Integration
+  „saga“ und Saga schickt (Befehle per Long-Poll, Zustandsmeldung, Strom über Saga): `<audio>` in der Kiosk-Oberfläche, der Strom
+  kommt über einen zufälligen, kurzlebigen lokalen Pfad - Token und Strom-ID von Saga erreichen Firefox nie. Autoplay nur im eigenen
+  Kiosk-Profil (`saga-raum-kiosk` legt es bei jedem Start unter `$XDG_RUNTIME_DIR` an). Lokales Ducking über
+  `Sprachkette.lokales_ducking`, Lautstärke-Deckel der Ruhezeit von Saga, Neuverbinden nach einem Abriss (höchstens zweimal),
+  Schluss bei gesperrt, entkoppelt und ohne Kontakt zu Saga. Ein Server ohne die Endpunkte stört nichts.
 - **Raumdisplay: „Jetzt läuft“ und Musik leiser beim Zuhören (3051):** Das Display meldet `kann=ha,medien`; Saga liefert dann
   `medien` (die für dieses Display freigegebenen Mediaplayer) und lässt die Medien-Knöpfe und Player-Anzeigen in „Zuhause“
   weg. Jeder aktive Player erscheint als Karte mit Titel, Künstler bzw. Serie/Staffel/Folge, App, Cover (über Saga, nie

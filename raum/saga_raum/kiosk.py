@@ -6,14 +6,35 @@ Kennt kein Token und spricht nur mit 127.0.0.1. Waehrend des Wartens steht auf t
 schwarzer Bildschirm erklaert ist."""
 import argparse
 import os
+import shutil
 import socket
 import sys
+import tempfile
 import time
 
 from saga_raum.konfig import STANDARD_KONFIG, STANDARD_PORT, KonfigFehler, laden
 
 HOST = "127.0.0.1"
 HINWEIS_S = 30          # Abstand der Hinweise beim Warten
+PROFIL_NAME = "saga-raum-firefox"
+# 3128: Wiedergabe auf dem Display (<audio>): ohne Tipp abspielen duerfen - nur in diesem Kiosk-Profil, nicht fuer andere Firefox-Nutzer.
+# Dazu das Uebliche fuer ein frisches Kiosk-Profil (keine Willkommensseite, keine Standardbrowser-Frage, keine Telemetrie).
+PROFIL_PREFS = (
+    ("media.autoplay.default", 0),
+    ("media.autoplay.blocking_policy", 0),
+    ("media.autoplay.enabled.user-gestures-needed", False),
+    ("browser.shell.checkDefaultBrowser", False),
+    ("browser.aboutwelcome.enabled", False),
+    ("browser.startup.homepage_override.mstone", "ignore"),
+    ("startup.homepage_welcome_url", ""),
+    ("startup.homepage_welcome_url.additional", ""),
+    ("datareporting.policy.dataSubmissionEnabled", False),
+    ("datareporting.healthreport.uploadEnabled", False),
+    ("toolkit.telemetry.reportingpolicy.firstRun", False),
+    ("browser.tabs.warnOnClose", False),
+    ("browser.sessionstore.resume_from_crash", False),
+    ("browser.cache.disk.enable", False),
+)
 
 
 def log(msg):
@@ -40,9 +61,31 @@ def adresse(port):
     return f"http://{HOST}:{port}/"
 
 
-def befehl(port):
-    """cage -d: keine Fensterdekoration; Firefox ohne Leisten, privates Fenster (keine Verlaufsdaten im Profil)."""
-    return ["cage", "-d", "--", "firefox", "--kiosk", "--private-window", adresse(port)]
+def _pref(name, wert):
+    v = ("true" if wert else "false") if isinstance(wert, bool) else (str(wert) if isinstance(wert, int) else '"' + str(wert) + '"')
+    return f'user_pref("{name}", {v});\n'
+
+
+def profil_vorbereiten(umgebung=None, log=log):
+    """Eigenes, frisches Firefox-Profil fuer den Kiosk (unter $XDG_RUNTIME_DIR, sonst ein Temp-Ordner) mit user.js (PROFIL_PREFS)
+    -> Pfad. Es liegt nichts Wertvolles darin (privates Fenster); ein altes wird verworfen, damit nichts Altes (auch kein Sperrzeiger
+    eines abgestuerzten Firefox) stehen bleibt."""
+    env = os.environ if umgebung is None else umgebung
+    basis = env.get("XDG_RUNTIME_DIR") or ""
+    pfad = os.path.join(basis, PROFIL_NAME) if basis and os.path.isdir(basis) else tempfile.mkdtemp(prefix=PROFIL_NAME + "-")
+    shutil.rmtree(pfad, ignore_errors=True)
+    os.makedirs(pfad, mode=0o700, exist_ok=True)
+    with open(os.path.join(pfad, "user.js"), "w", encoding="utf-8") as f:
+        f.write("// saga-raum-kiosk: wird bei jedem Start neu geschrieben\n")
+        f.writelines(_pref(n, w) for n, w in PROFIL_PREFS)
+    return pfad
+
+
+def befehl(port, profil=None):
+    """cage -d: keine Fensterdekoration; Firefox ohne Leisten, privates Fenster (keine Verlaufsdaten im Profil). Mit profil
+    (3128): eigenes Kiosk-Profil (Autoplay fuer die Wiedergabe), ohne Anschluss an eine laufende Firefox-Instanz."""
+    pr = ["--no-remote", "--profile", profil] if profil else []
+    return ["cage", "-d", "--", "firefox", "--kiosk", "--private-window", *pr, adresse(port)]
 
 
 def bereit(port, timeout=1.0):
@@ -79,10 +122,10 @@ def main(argv=None):
     ap.add_argument("--nur-befehl", action="store_true", help="nur den Befehl ausgeben (Test)")
     a = ap.parse_args(argv)
     port = port_lesen(a.konfig)
-    cmd = befehl(port)
     if a.nur_befehl:
-        print(" ".join(cmd))
+        print(" ".join(befehl(port, os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/<uid>", PROFIL_NAME))))
         return 0
+    cmd = befehl(port, profil_vorbereiten())
     if not os.environ.get("XDG_RUNTIME_DIR"):
         # ohne logind-Sitzung kein PipeWire und kein Zugriff auf Bildschirm/Eingabe: Unit ohne PAMName gestartet?
         log("XDG_RUNTIME_DIR fehlt - keine Anmeldesitzung (PAMName=login in der Unit?)")

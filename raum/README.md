@@ -236,6 +236,34 @@ Einstellungen in `[sprache]` von `/etc/saga-raum/raum.toml` (Vorlage `data/raum.
 Punkt = Mikrofon bereit, pulsierend = hört zu, leerer Ring = Mikrofon aus (Grund im Tooltip: kein Rechner, kein
 Helfer, Modelle laden, nicht aktiv).
 
+## Wiedergabe auf dem Display (3128)
+
+Das Display kann selbst Lautsprecher sein: Music Assistant → HA-Integration „saga“ (ein `media_player` je Display) → Saga →
+`saga-raum` → Firefox (`<audio>`). Das Display (Gastnetz) spricht nur mit Saga; es braucht weder Firewall-Regeln noch Zugang zu
+Music Assistant oder Home Assistant. Saga-Seite: `saga/raum_bruecke.py` (Server ab dem Stand mit Migration 52).
+
+- **Befehle:** `saga_raum/wiedergabe.py` fragt `GET /api/raum/v1/medien/befehle?nach=&epoche=` (Long-Poll bis 25 s, Nummern
+  fortlaufend, `nach` quittiert) und wendet `play_media`, `play`, `pause`, `stop`, `volume_set`, `volume_mute` der Reihe nach an.
+  Fehler: Backoff (2-60 s offline, 30-600 s gesperrt); ein Server ohne die Endpunkte (404) pausiert die Schleife lange (1 h
+  Obergrenze), alles andere läuft wie bisher. Gesperrt, entkoppelt oder getrennt beendet die Wiedergabe sofort.
+- **Meldungen:** `POST /api/raum/v1/medien/meldung` bei Änderungen (höchstens eine je Sekunde) und alle 10 s, solange etwas spielt:
+  state, position, duration, volume, muted, fehler, strom. Gemeldet wird immer die eigentliche Lautstärke (ohne lokales Ducking).
+- **Strom:** Firefox bekommt nur `/strom/<zufall>` auf `127.0.0.1`; der Dienst holt den Strom mit seinem Token von
+  `GET /api/raum/v1/medien/strom/<id>` und reicht ihn durch. Token und Strom-ID von Saga erreichen Firefox, die Oberfläche und das
+  Log nie. Jedes neue `play_media`, `stop` und jedes Neuverbinden macht den alten lokalen Pfad sofort ungültig; es gibt nur eine
+  Verbindung zur Zeit. Die Seite spielt per `<audio>` (`media-src 'self'`) und meldet `playing`, `pause`, `waiting`, `ended`,
+  `error` und (gedrosselt) die Position über den lokalen WebSocket.
+- **Ruhezeit:** Jede Antwort des Long-Polls bringt `deckel` (Saga: 22-7 Uhr 0,25). Ein steigender Deckel kappt die laufende
+  Lautstärke sofort; `volume_set` und der Start liegen nie darüber.
+- **Ducking:** `Sprachkette.lokales_ducking` senkt die Lautstärke des `<audio>`-Elements auf 30 % (Wake Word bis Ende der
+  Antwort). Saga ducked den eigenen Lautsprecher nie über Home Assistant.
+- **Abriss:** Bei Fehler oder Ende eines Dauerstroms (unbekannte Länge) verbindet der Dienst höchstens zweimal mit 1 s/3 s
+  Wartezeit neu, solange Saga den Strom noch kennt (404: nein), sonst idle mit Fehler (`stream_abgerissen`, `strom_ungueltig`,
+  `autoplay_blockiert`). Ein Strom mit bekannter Länge, der zu Ende ist, ist einfach zu Ende. Ohne Kontakt zu Saga länger
+  als 60 s beendet das Display die Wiedergabe selbst (`kontakt_verloren`).
+- Die Kachel „Jetzt läuft“ zeigt den eigenen Lautsprecher (und den Music-Assistant-Zwilling) wie jeden Player: Saga liefert ihn
+  in `/zustand` (`medien`, Kennung `saga-eigen`), Titel und Cover kommen aus Home Assistant.
+
 ## Kiosk-Start und Pegel
 
 ### Kiosk (`saga-raum-kiosk.service`)
@@ -244,7 +272,10 @@ Die Unit startet auf tty1 eine echte Anmeldesitzung des Kiosk-Benutzers (Standar
 `pam_systemd` eine logind-Sitzung an (Sitz `seat0`, VT 1, Typ `wayland`) und startet `user@<uid>.service` mit PipeWire,
 `saga-raum-audio` und `saga-raum-pegel`. Darin wartet `saga-raum-kiosk` auf `127.0.0.1:<port>` (Port aus `raum.toml`,
 alle 30 s ein Hinweis auf tty1) und ersetzt sich dann durch
-`cage -d -- firefox --kiosk --private-window http://127.0.0.1:<port>/`.
+`cage -d -- firefox --kiosk --private-window --no-remote --profile <Laufzeitordner>/saga-raum-firefox http://127.0.0.1:<port>/`.
+Das Profil liegt unter `$XDG_RUNTIME_DIR` (tmpfs) und wird bei jedem Start neu angelegt; sein `user.js` erlaubt Autoplay
+(`media.autoplay.default = 0`, `media.autoplay.blocking_policy = 0`) für die Wiedergabe auf dem Display - nur in diesem Profil, nicht
+für andere Firefox-Nutzer - und schaltet Willkommensseite, Standardbrowser-Frage und Telemetrie ab.
 
 - **tty1 gehört dem Kiosk.** Die Unit steht in `Conflicts=` mit `getty@tty1`, `autovt@tty1` und `kmsconvt@tty1`. Stehen
   beim Booten beide im Auftrag, verwirft systemd den Start des getty, egal ob `autovt@` auf `getty@` oder `kmsconvt@`
@@ -384,7 +415,10 @@ cd raum
 python3 -m pytest tests/                          # gegen die Server-Attrappe tests/attrappe.py (Sprache: numpy)
 RAUM_MODELLE=/var/lib/saga-raum-modelle RAUM_WAKE_WAV=<16-kHz-wav> python3 -m pytest tests/test_sprache.py -k openwakeword
 sh tests/browser/lauf.sh                           # Playwright (Tastatur, Ansichten); SHOTS=<ordner> für Screenshots
+RAUM_BRUECKE=1 SKRIPT=wiedergabe.js sh tests/browser/lauf.sh    # <audio> in einem echten Browser (3128); ohne Audiogerät: SKIP
 ```
+
+`tests/probelauf_kette.py` ist die Probe der ganzen Kette (echter Saga-Server, dieser Dienst, MP3-Attrappe); Aufruf im Kopf der Datei.
 
 Die Tests brauchen `aiohttp`, `cryptography` und `qrcode` (bzw. `segno`), die Browser-Tests zusätzlich Node mit
 `playwright-core` und Chromium. Sie benutzen nur 127.0.0.1 und die Ports 9021–9028 (`RAUM_TEST_PORT` verschiebt die drei

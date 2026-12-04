@@ -2,7 +2,8 @@
 
 Schutz gegen fremde Webseiten im selben Browser und DNS-Rebinding:
   - Host-Kopf muss genau 127.0.0.1:<port> oder localhost:<port> sein (sonst 421/403)
-  - Ausnahme vom Origin-Zwang: nur GET /api/medien/<id>/cover (Bild fuer <img>, 3051)
+  - Ausnahme vom Origin-Zwang: nur GET /api/medien/<id>/cover (Bild fuer <img>, 3051) und GET /strom/<kennung> (<audio>, 3128: nur die
+    aktuelle, zufaellige Kennung; der Dienst holt den Strom mit seinem Token von Saga, Firefox sieht weder Token noch Saga-Adresse)
   - POST und WebSocket nur mit Origin http://127.0.0.1:<port> bzw. http://localhost:<port>, POST nur als JSON
   - keine CORS-Koepfe, CSP ohne fremde Quellen, Rahmen verboten
 Der Browser bekommt nie ein Token; Eingaben (z. B. das WLAN-Passwort) werden nicht geloggt."""
@@ -55,7 +56,7 @@ def _sicherheit(resp, port):
     h["Cross-Origin-Resource-Policy"] = "same-origin"
     h["Cross-Origin-Opener-Policy"] = "same-origin"
     h["Content-Security-Policy"] = (f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
-                                    f"connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; base-uri 'none'; "
+                                    f"media-src 'self'; connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; base-uri 'none'; "
                                     f"form-action 'none'; frame-ancestors 'none'")
     h.setdefault("Cache-Control", "no-store")         # auch HTML/JS/CSS: ein Neuladen nach einem Update holt die neuen Dateien
 
@@ -127,6 +128,11 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
             async for msg in w:                       # die Oberflaeche sendet nichts ausser "ping"
                 if msg.type == WSMsgType.TEXT and msg.data == "ping":
                     melden(dienst.schnappschuss())
+                elif msg.type == WSMsgType.TEXT and msg.data.startswith("{"):      # 3128: Ereignisse des <audio>-Elements
+                    try:
+                        dienst.wiedergabe.ui_ereignis(json.loads(msg.data))
+                    except ValueError:
+                        pass
                 elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                     break
         finally:
@@ -196,6 +202,7 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/medien_befehl", aktion(lambda b: dienst.medien_befehl(b.get("id"), b.get("befehl"))))
     r.add_get("/api/medien/{mid}/cover", medien_cover)
     r.add_get("/api/helligkeit", helligkeit)
+    r.add_get("/strom/{kennung}", dienst.wiedergabe.strom)      # 3128: der Strom von Saga (zufaelliger, kurzlebiger Pfad)
     for pfad in dateien:
         r.add_get(pfad, datei)
     return app

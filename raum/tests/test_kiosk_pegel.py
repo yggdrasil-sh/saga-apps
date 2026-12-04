@@ -35,9 +35,11 @@ def test_kiosk_port_aus_konfig_und_standard(tmp_path):
     assert meldungen and "nehme Port" in meldungen[0]
 
 
-def test_kiosk_nur_befehl(tmp_path, capsys):
+def test_kiosk_nur_befehl(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     assert kiosk.main(["--konfig", _toml(tmp_path, "[oberflaeche]\nport = 8802\n"), "--nur-befehl"]) == 0
-    assert capsys.readouterr().out.strip().endswith("--private-window http://127.0.0.1:8802/")
+    aus = capsys.readouterr().out.strip()
+    assert aus.endswith("--no-remote --profile /run/user/<uid>/saga-raum-firefox http://127.0.0.1:8802/") and "--private-window" in aus
 
 
 def test_kiosk_warten_bis_bereit_mit_hinweis():
