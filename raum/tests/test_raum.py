@@ -785,6 +785,22 @@ def test_zustand_bereinigen_erledigte_punkte():
     assert len(zustand_bereinigen({"listen": [viele]})["listen"][0]["erledigt"]) == 30
 
 
+def test_erledigt_bis_bleibt_stabil():
+    """bis eines abgehakten Punkts wackelt nicht mit jeder Abfrage (jetzt + rest_s schwankt um Bruchteile einer Sekunde; die
+    Oberflaeche baut sonst bei jeder Abfrage neu auf, im Pergament-Theme mit Einblend-Animation). Neu abgehakt (deutlich
+    andere Restzeit) -> neues bis; andere Liste mit gleicher Punkt-id -> eigenes bis."""
+    def bis(rest, lid=7, pid=2):
+        z = zustand_bereinigen({"listen": [{"id": lid, "art": "seite", "titel": "E", "eintraege": [],
+                                            "erledigt": [{"id": pid, "text": "Eier", "rest_s": rest}]}]})
+        return z["listen"][0]["erledigt"][0]["bis"]
+    b1 = bis(3600.0)
+    time.sleep(0.3)
+    assert bis(3599.4) == b1 and bis(3600.9) == b1                 # Ruckeln je Abfrage: gleich
+    assert bis(1800.0) != b1                                       # wieder auf- und neu abgehakt: neues Ende
+    assert abs(bis(3600.0, lid=8) - (time.time() + 3600)) < 2       # andere Liste, gleiche Punkt-id: eigener Eintrag
+    assert bis(1800.2) == bis(1800.0)
+
+
 def test_checklisten_seite_erledigt_und_wieder_aufhaken():
     """3044 (Nachtrag): abgehakter Punkt steht danach unter erledigt (nicht in eintraege/gruppen); oeffnen macht ihn wieder offen."""
     async def t():

@@ -108,13 +108,19 @@ def _gruppen(roh, eintraege):
 
 
 ERLEDIGT_MAX = 30
+ERLEDIGT_RUCKEL_S = 5.0     # bis eines Punkts nur neu setzen, wenn es um mehr als das abweicht (Laufzeit/Rundung je Abfrage)
+_erledigt_bis = {}          # (Liste, Punkt) -> zuletzt gemeldetes bis: haelt bis ueber die Abfragen stabil
 
 
-def _erledigt(roh):
+def _erledigt(roh, lid=None):
     """3044 (Nachtrag): abgehakte Punkte einer Checklisten-Seite, die noch gezeigt werden: [{id, text, rubrik, bis}] mit
     bis = Ende der Anzeige in der Uhr dieses Geraets (der Server liefert die Restzeit rest_s; die Oberflaeche und dieser
-    Dienst laufen auf demselben Geraet, so gibt es keinen Versatz). Aeltere Server liefern das Feld nicht -> leer."""
+    Dienst laufen auf demselben Geraet, so gibt es keinen Versatz). Aeltere Server liefern das Feld nicht -> leer.
+    bis bleibt je Punkt stabil, solange es um hoechstens ERLEDIGT_RUCKEL_S abweicht: jetzt + rest_s schwankt je Abfrage um
+    Bruchteile einer Sekunde, und die Oberflaeche baut bei jeder Aenderung der Listen neu auf (Pergament: mit Animation)."""
     jetzt = time.time()
+    for k in [k for k, b in _erledigt_bis.items() if b < jetzt]:
+        del _erledigt_bis[k]
     out = []
     for e in roh if isinstance(roh, list) else []:
         if not isinstance(e, dict) or _int(e.get("id")) is None or len(out) >= ERLEDIGT_MAX:
@@ -122,7 +128,11 @@ def _erledigt(roh):
         r = e.get("rest_s")
         if isinstance(r, bool) or not isinstance(r, (int, float)) or not 0 < r <= 86400:
             continue
-        out.append({"id": e["id"], "text": _s(e.get("text"), TEXT_MAX), "rubrik": _s(e.get("rubrik"), 120), "bis": round(jetzt + r, 1)})
+        bis, k = round(jetzt + r, 1), (lid, e["id"])
+        if k in _erledigt_bis and abs(_erledigt_bis[k] - bis) <= ERLEDIGT_RUCKEL_S:
+            bis = _erledigt_bis[k]
+        _erledigt_bis[k] = bis
+        out.append({"id": e["id"], "text": _s(e.get("text"), TEXT_MAX), "rubrik": _s(e.get("rubrik"), 120), "bis": bis})
     return out
 
 
@@ -244,7 +254,7 @@ def zustand_bereinigen(z):
         if li.get("art") == "seite":
             x["art"] = "seite"
             x["gruppen"] = _gruppen(li.get("gruppen"), eintraege)
-            x["erledigt"] = _erledigt(li.get("erledigt"))
+            x["erledigt"] = _erledigt(li.get("erledigt"), li.get("id"))
             x["rubriken_folge"] = [_s(r, 120) for r in (li.get("rubriken_folge") if isinstance(li.get("rubriken_folge"), list) else [])
                                    if isinstance(r, str)][:GRUPPEN_MAX + ERLEDIGT_MAX]
         listen.append(x)
