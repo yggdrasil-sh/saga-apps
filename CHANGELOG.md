@@ -24,7 +24,7 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Cover, Zufall · Zurück · Play/Pause · Weiter · Wiederholen (Aus/Alle/Titel), Lautstärke und „Als Nächstes“ (nur lesen). Schließen per
   Knopf oder Wischen nach unten, Auto-Zurück nach 60 s (spielt) bzw. 20 s (nichts läuft) ohne Berührung, nicht beim Scrollen oder
   Ziehen; Wake Word, Timer-Ansage, Rezept und Menüs liegen darüber, danach ist das Vollbild wieder da. „Vollbild lassen“, „Player
-  anlassen“, „Cover anzeigen“ oder langes Drücken auf die Stecknadel halten es fest (bis „Player schließen“, Wegwischen oder Musikende);
+  anlassen“, „Cover anzeigen“ oder langes Drücken auf die Stecknadel halten es fest (bis „Player schließen“, Wegwischen, Musikende oder 10 Minuten Pause);
   festgehalten verschiebt sich das Layout alle 60 s um 2–4 px (höchstens ±8 px, 1 s, bei „ruhig“ ohne Animation) und dunkelt nach
   10 min ohne Berührung auf 50 % ab. Neu im Dienst: `POST /api/medien_befehl` mit `wert` für spulen, zufall, wiederholen, lautstaerke.
 

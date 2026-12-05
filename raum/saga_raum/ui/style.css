@@ -445,9 +445,9 @@ button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min
 .p-kachel .p-transport { margin: 0; justify-content: flex-start; }
 /* Nachtmarke: in der Kachel in der freien unteren Haelfte der Trefferflaeche (kein eigener Zeilenplatz) */
 .p-kachel .p-laut { position: relative; }
-.p-kachel .p-marketext { position: absolute; right: max(10px, 1vh); bottom: max(6px, .7vh); margin: 0; line-height: 1; }
+.p-kachel .p-marketext { position: absolute; right: max(10px, 1vh); bottom: 0; margin: 0; line-height: 1; }
 .p-kachel .p-laut-zeile { padding-bottom: max(6px, .8vh); }
-.p-kachel .p-laut-zeile .p-lautwert { align-self: flex-start; margin-top: max(10px, 1.2vh); }
+.p-kachel .p-laut-zeile .p-lautwert { align-self: flex-start; margin-top: max(8px, 1vh); }
 /* Kachel zu niedrig fuer alles: erst die Lautstaerke, dann Spulbalken und Kopfzeile weg (Titel + Transport + Tipp aufs Vollbild bleiben) */
 @container (max-height: 760px) {
   .p-kachel .m-kopf { display: none; }

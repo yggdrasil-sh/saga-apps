@@ -1,7 +1,7 @@
 // Vollwertiger Player (3128): Karte in der Kachel "Jetzt laeuft" und Vollbild-Player. Geprueft wird: nur echte Knoepfe (nach "kann"),
 // Masse der Trefferflaechen, Spulen per Tippen und Ziehen (Zeit gross beim Ziehen), Lautstaerke mit Nachtmarke, Zufall/Wiederholen,
 // Vollbild per Tipp, Schliessen per Knopf und Wischen, Auto-Zurueck (Zeiten gekuerzt) mit Neustart bei Beruehrung, Scroll- und
-// Ziehsperre, Vorrang von Wake Word, Timer und Rezept, Festhalten (Stecknadel, Sprache), Ende bei Musikende, Einbrennschutz (Versatz,
+// Ziehsperre, Vorrang von Wake Word, Timer und Rezept, Festhalten (Stecknadel, Sprache), Ende bei Musikende und nach langer Pause, Einbrennschutz (Versatz,
 // Dimmen, ohne Animation bei "ruhig"), Kontrast in allen Themes, nichts als HTML. Bilder: SHOTS=<ordner> (Kachel und Vollbild je Theme,
 // mit wenig und mit vielen Daten).
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/player.js   (ueber lauf.sh: SKRIPT=player.js)
@@ -207,8 +207,11 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     ok('Vollbild: nichts ragt heraus', (await drin('#player-voll')).length === 0, await drin('#player-voll'));
     const mk = await page.evaluate(() => { const b = document.querySelector('#player-voll .p-mikro'); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
     ok('Vollbild: Mikrofon-Knopf in der Kopfzeile, mind. 48 px', !!mk && mk[0] >= 48 && mk[1] >= 48, mk);
+    const zh0 = (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'zuhoeren').length;
     await page.click('#player-voll .p-mikro');
-    ok('Mikrofon im Vollbild loest das Zuhoeren aus (Sprache liegt darueber)', await until(() => page.isVisible('#sprache'), 5000));
+    ok('Mikrofon im Vollbild: der Erkenner bekommt "zuhoeren"', await until(async () => (await ctl('/rechner_cmds')).filter((c) => c.cmd === 'zuhoeren').length > zh0, 5000));
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });      // die Attrappe hoert nicht selbst zu: das Ereignis des Erkenners nachspielen
+    ok('... Sprache liegt darueber, das Vollbild bleibt offen', await until(() => page.isVisible('#sprache'), 5000) && await offen());
     await page.click('#sprache-zu');
     await until(() => page.isHidden('#sprache'), 4000);
     await shot('player-voll-hell.png');
@@ -389,6 +392,20 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     ok('Musik endet (idle laenger als ein paar Sekunden): Festhalten und Vollbild enden', await until(async () => !(await stand()).offen && !(await stand()).fest, 8000), await stand());
     await ctl('/medien', { medien: [VOLL()] });
     await sleep(800);
+    // Lange Pause (im Betrieb 10 min, hier 3 s): Festhalten endet; Weiterspielen dazwischen setzt die Zeit zurueck
+    await zeiten({ pause: 3000 });
+    await sprich('festhalten', 'vollbild lassen');
+    await ctl('/medien', { medien: [VOLL({ zustand: 'paused' })] });
+    await sleep(2000);
+    await ctl('/medien', { medien: [VOLL()] });
+    await sleep(1500);
+    await ctl('/medien', { medien: [VOLL({ zustand: 'paused' })] });
+    await sleep(2000);
+    ok('Pause, kurz weiter, wieder Pause (je unter der Frist): bleibt festgehalten', (await stand()).fest && await offen(), await stand());
+    ok('Pause laenger als die Frist: Festhalten und Vollbild enden', await until(async () => !(await stand()).offen && !(await stand()).fest, 6000), await stand());
+    await ctl('/medien', { medien: [VOLL()] });
+    await sleep(800);
+    await zeiten({ pause: 600000 });
 
     // --- I: Einbrennschutz -------------------------------------------------------------------------------------------------------
     await zeiten({ versatz: 700, dimm: 3500, spielt: 60000, ende: 8000 });

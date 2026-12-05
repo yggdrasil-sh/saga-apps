@@ -15,6 +15,7 @@
     dimm: 600000,       // festgehalten: nach so langer Ruhe auf 50 % abdunkeln
     versatz: 60000,     // festgehalten: so oft ein Schritt gegen das Einbrennen
     ende: 8000,         // festgehalten: so lange darf nichts spielen (Wechsel zwischen Titeln), dann endet das Festhalten
+    pause: 600000,      // festgehalten: so lange darf die Musik pausiert sein, dann endet das Festhalten
     lang: 700,          // langes Druecken auf die Stecknadel
     erwartet: 8000,     // Zufall/Wiederholen: erwarteter Wert, bis Saga ihn meldet
     eingabe: 4000,      // Lautstaerke: nach einer Eingabe so lange keinen Wert von Saga uebernehmen
@@ -404,7 +405,7 @@
   // --- Vollbild --------------------------------------------------------------------------------------------------------------
   const P = {
     offen: false, fest: false, id: "", beruehrt: Date.now(), gedimmt: false, versatz: [0, 0], richtung: [1, 1], naechster: 0,
-    befehlN: null, inaktivSeit: 0, wischen: null, listeBewegt: 0, nadelLang: false, nadelTimer: 0, liste: "",
+    befehlN: null, inaktivSeit: 0, pauseSeit: 0, wischen: null, listeBewegt: 0, nadelLang: false, nadelTimer: 0, liste: "",
   };
   let V = null;     // DOM des Vollbilds
 
@@ -514,6 +515,7 @@
     if (P.fest === an) return;
     P.fest = an;
     P.beruehrt = Date.now();
+    P.pauseSeit = 0;
     P.gedimmt = false;
     if (!an) { P.versatz = [0, 0]; P.richtung = [1, 1]; }
     P.naechster = Date.now() + Z.versatz;
@@ -523,7 +525,7 @@
 
   function oeffnen() {
     if (!aktuell() || !ansichtOk()) return false;          // nichts zu zeigen: nicht oeffnen (und nichts festhalten)
-    if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; }
+    if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; P.pauseSeit = 0; }
     anwenden();
     return true;
   }
@@ -644,6 +646,10 @@
     if (spielt) P.inaktivSeit = 0;
     else if (!P.inaktivSeit) P.inaktivSeit = jetzt;
     else if (jetzt - P.inaktivSeit > Z.ende) { schliessen("ende"); return; }
+    // ... und nach langer Pause (Z.pause am Stueck; jedes Weiterspielen setzt die Zeit zurueck)
+    if (R().zustandVon(m) !== "paused") P.pauseSeit = 0;
+    else if (!P.pauseSeit) P.pauseSeit = jetzt;
+    else if (jetzt - P.pauseSeit > Z.pause) { schliessen("pause"); return; }
     let neu = false;
     if (jetzt >= P.naechster) {                                   // Einbrennschutz: kleiner Schritt, hoechstens +-VERSATZ_MAX
       P.naechster = jetzt + Z.versatz;
