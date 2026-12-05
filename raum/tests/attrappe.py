@@ -115,6 +115,12 @@ class Attrappe:
         self.hoeren_status_n = 0          # 3046: Zahl der GET /hoeren
         self.hoeren_text = "wie spät ist es"
         self.hoeren_bodies = []           # (content_type, laenge, lang)
+        # Cloud-Stimme (3172): "stimme" in /zustand nur mit ?kann=stimme; POST /stimme wie saga (None = aelterer Server, 404)
+        self.stimme_zustand = None        # z. B. {"anbieter": "elevenlabs", "raten": [16000, 22050, 24000, 44100]}
+        self.stimme = None                # {"pcm": bytes, "stueck": 4096, "stueck_s": 0.0, "erst_s": 0.0, "status": 200,
+                                          #  "fehler": "kontingent", "typ": "audio/L16; rate={rate}; channels=1"}
+        self.stimme_anfragen = []         # (body, Authorization)
+        self.stimme_abgebrochen = 0       # Client hat waehrend des Stroms getrennt
         self._tmp = tempfile.mkdtemp(prefix="attrappe-")
         self.cert, self.key = zertifikat(self._tmp)
         self._runner = None
@@ -168,6 +174,7 @@ class Attrappe:
         r.add_get("/api/raum/v1/medien/{mid}/cover", self.h_medien_cover)
         r.add_post("/api/raum/v1/ducking", self.h_ducking)
         r.add_post("/api/raum/v1/sprache", self.h_sprache)
+        r.add_post("/api/raum/v1/stimme", self.h_stimme)
         r.add_get("/api/raum/v1/hoeren", self.h_hoeren_status)
         r.add_post("/api/raum/v1/hoeren", self.h_hoeren)
         ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -297,6 +304,8 @@ class Attrappe:
         self.zustand_kann.append(request.query.get("kann"))
         ha = self.kennt_kann and "ha" in (request.query.get("kann") or "").split(",")
         medien = {"medien": self.medien} if self.kennt_kann and "medien" in (request.query.get("kann") or "").split(",") else {}
+        if self.kennt_kann and self.stimme_zustand is not None and "stimme" in (request.query.get("kann") or "").split(","):
+            medien["stimme"] = self.stimme_zustand
         return web.json_response({"zeit": time.time(), "zeitzone": "Europe/Berlin", "heute": heute, "termine": self.termine,
                                   "termine_mehr": False, "kalender": [], "listen": self._listen_jetzt(),
                                   "ha_anzeigen": self.ha_anzeigen if ha else [], "aktionen": self.ha_aktionen if ha else [],
@@ -531,6 +540,35 @@ class Attrappe:
         return web.json_response({"ok": True, "wirkung": "entfernt"})
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
+    async def h_stimme(self, request):
+        """3172: wie saga POST /api/raum/v1/stimme - PCM (audio/L16) in Stuecken, wahlweise langsam oder mit Fehler."""
+        if self.stimme is None:
+            return web.json_response({"detail": "Not Found"}, status=404)
+        g, err = self._geraet(request)
+        if err:
+            return err
+        self.stimme_anfragen.append((request[BODY], request.headers.get("Authorization", "")))
+        st = self.stimme
+        if st.get("erst_s"):
+            await asyncio.sleep(st["erst_s"])
+        if st.get("status", 200) != 200:
+            return web.json_response({"fehler": st.get("fehler", "anbieter")}, status=st["status"])
+        rate = request[BODY].get("rate")
+        resp = web.StreamResponse(status=200)
+        resp.headers["Content-Type"] = st.get("typ", "audio/L16; rate={rate}; channels=1").format(rate=rate)
+        await resp.prepare(request)
+        try:
+            daten, n = st.get("pcm", b""), st.get("stueck", 4096)
+            for i in range(0, len(daten), n):
+                await resp.write(daten[i:i + n])
+                if st.get("stueck_s"):
+                    await asyncio.sleep(st["stueck_s"])
+            await resp.write_eof()
+        except (ConnectionError, asyncio.CancelledError):
+            self.stimme_abgebrochen += 1
+            raise
+        return resp
+
     async def h_sprache(self, request):
         g, err = self._geraet(request)
         if err:

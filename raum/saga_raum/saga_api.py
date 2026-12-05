@@ -30,7 +30,8 @@ KANN = ("nachlesen",)           # 3053: was diese Oberflaeche zeigen kann (aelte
 # Query-Parameter (FastAPI) und liefern die Listen leer wie bisher
 # 3051: "medien" - die Kachel "Jetzt laeuft": Saga liefert dann "medien" (Player dieses Displays) und laesst die Medien-Knoepfe und
 # Player-Anzeigen aus "aktionen"/"ha_anzeigen" weg; aeltere Server kennen es nicht und liefern wie bisher
-KANN_ZUSTAND = ("ha", "medien")
+# 3172: "stimme" - Saga liefert dann "stimme" {anbieter, raten} (Cloud-Stimme je Display); aeltere Server ignorieren es
+KANN_ZUSTAND = ("ha", "medien", "stimme")
 COVER_MAX = 1024 * 1024 + 64 * 1024     # Saga liefert hoechstens 1 MiB
 COVER_TYPEN = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 DUCKING_TIMEOUT_S = 3
@@ -49,6 +50,13 @@ STROM_LESE_S = 35               # Leerlauf im Strom: Saga beendet nach 30 s ohne
 STROM_RX = re.compile(r"[A-Za-z0-9_-]{16,64}")
 EPOCHE_RX = re.compile(r"[0-9a-f]{1,16}")
 RANGE_RX = re.compile(r"bytes=\d{1,15}-\d{0,15}")
+# 3172: Cloud-Stimme ueber Saga (POST /stimme). Die Frist bis zum ersten Ton (1,5 s) setzt der Sprach-Rechner durch und
+# bricht dann ab; hier nur grosszuegige Grenzen gegen Haenger (Saga: erstes Byte nach 5-10 s, gesamt 30 s)
+STIMME_TIMEOUT_S = 35
+STIMME_LESE_S = 12
+STIMME_MAX = 10 * 1024 * 1024
+STIMME_STUECK = 32 * 1024
+STIMME_GRUENDE = ("aus", "kein_schluessel", "anfrage", "kontingent", "zu_viele", "schluessel", "anbieter", "zeit")
 
 
 def _mid(mid):
@@ -92,6 +100,37 @@ class Abgelehnt(SagaFehler):
 
 class HaFehler(Offline):
     """502 raum_ha_fehler: Home Assistant hat die Aktion nicht ausgefuehrt. Fuer alle anderen Wege bleibt es Offline."""
+
+
+class StimmeFehler(SagaFehler):
+    """3172: Synthese ueber Saga nicht moeglich. grund ist ein kurzer Rueckfall-Grund fuer Rechner und Journal (nie Text)."""
+
+    def __init__(self, status, grund):
+        super().__init__(status, grund)
+        self.grund = grund
+
+
+def stimme_grund(status, d):
+    """Antwort von POST /stimme (kein 200) -> Rueckfall-Grund. Saga: {"fehler": ...}; Fehler der Display-Anmeldung kommen
+    als {error, code} (401/403); ein Server ohne den Endpunkt antwortet 404."""
+    f = d.get("fehler") if isinstance(d, dict) else None
+    if not isinstance(f, str) and isinstance(d, dict) and isinstance(d.get("detail"), dict):
+        f = d["detail"].get("fehler")
+    if f in STIMME_GRUENDE:
+        return f
+    return {404: "alt", 401: "anmeldung", 403: "anmeldung", 429: "zu_viele", 400: "anfrage", 0: "offline"}.get(status, "fehler")
+
+
+def _l16_passt(typ, rate):
+    """Content-Type audio/L16 (ohne WAV-Kopf), mono, in der angefragten Rate (fehlende Parameter: ok)."""
+    teile = [t.strip().lower() for t in (typ or "").split(";")]
+    if teile[0] != "audio/l16":
+        return False
+    for t in teile[1:]:
+        k, _, v = t.partition("=")
+        if (k == "rate" and v != str(rate)) or (k == "channels" and v != "1"):
+            return False
+    return True
 
 
 def einordnen(status, d, retry_after=None):
@@ -280,6 +319,39 @@ class SagaClient:
         s = await self._sitzung()
         return s.get(self.url(BASIS + "medien/strom/" + sid), headers=h, allow_redirects=False,
                      timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=STROM_LESE_S))
+
+    # --- Cloud-Stimme (3172) ------------------------------------------------------------------------------------------
+    async def stimme(self, token, text, rate):
+        """POST /stimme {text, rate} -> asynchroner Iterator ueber PCM-Stuecke (S16LE mono, rate) oder StimmeFehler.
+        Bricht der Aufrufer ab (aclose, Task abgebrochen), schliesst die Verbindung - Saga beendet dann den Abruf beim
+        Anbieter. Ein Fehler nach dem ersten Stueck -> StimmeFehler "abbruch"; ein sauber, aber kuerzer beendeter Strom
+        ist nicht erkennbar und endet normal."""
+        h = {"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "audio/L16"}
+        body = json.dumps({"text": text, "rate": int(rate)}).encode("utf-8")
+        to = aiohttp.ClientTimeout(total=STIMME_TIMEOUT_S, connect=5, sock_read=STIMME_LESE_S)
+        menge = 0
+        s = await self._sitzung()
+        try:
+            async with s.post(self.url(BASIS + "stimme"), data=body, headers=h, allow_redirects=False, timeout=to) as r:
+                if r.status != 200:
+                    roh = await r.content.read(64 * 1024)
+                    try:
+                        d = json.loads(roh.decode("utf-8")) if roh else {}
+                    except (UnicodeDecodeError, ValueError):
+                        d = {}
+                    raise StimmeFehler(r.status, stimme_grund(r.status, d if isinstance(d, dict) else {}))
+                if not _l16_passt(r.headers.get("Content-Type"), rate):
+                    raise StimmeFehler(r.status, "format")
+                while True:
+                    teil = await r.content.read(STIMME_STUECK)
+                    if not teil:
+                        break
+                    menge += len(teil)
+                    if menge > STIMME_MAX:
+                        raise StimmeFehler(200, "zu_gross")
+                    yield teil
+        except (aiohttp.ClientError, asyncio.TimeoutError, ssl.SSLError, OSError):
+            raise StimmeFehler(0, "abbruch" if menge else "offline") from None
 
     # --- Sprache (Ticket 2966) --------------------------------------------------------------------------------------
     async def sprache(self, token, text, sprache=None, gespraech=None):

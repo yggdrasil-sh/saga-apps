@@ -5,6 +5,8 @@ Ein Rahmen = 1 Byte Art + 4 Byte Laenge (big endian) + Nutzlast. Arten:
   A  Mikrofon -> Rechner: PCM S16LE, 16 kHz, mono (80-ms-Bloecke)
   P  Rechner -> Helfer: PCM S16LE, mono, Rate aus dem vorigen J {"cmd": "spielen", "rate": ...}
   W  Rechner -> saga-raum: eine Aufnahme als WAV (nur Rueckfall "Spracherkennung ueber Saga", Standard aus)
+  S  saga-raum -> Rechner: Stimme aus der Cloud (3172), 8 Byte Kopf (id, n: je 4 Byte big endian) + PCM S16LE mono in
+     der Rate der lokalen Stimme; nur als Antwort auf {"ev": "stimme_hol", "id", "n"} des Rechners
 Jede Art hat eine Hoechstlaenge; ein zu grosser oder unbekannter Rahmen beendet die Verbindung (Fehler im Protokoll).
 
 Nur Standardbibliothek: laeuft unter dem System-Python (saga-raum, Helfer) und unter python3.13 (Rechner)."""
@@ -13,7 +15,9 @@ import socket
 import struct
 
 KOPF = struct.Struct(">cI")
-MAX = {b"J": 64 * 1024, b"A": 64 * 1024, b"P": 1024 * 1024, b"W": 4 * 1024 * 1024}
+STIMME_KOPF = struct.Struct(">II")
+STIMME_TEIL = 32 * 1024            # PCM je S-Rahmen hoechstens
+MAX = {b"J": 64 * 1024, b"A": 64 * 1024, b"P": 1024 * 1024, b"W": 4 * 1024 * 1024, b"S": STIMME_TEIL + STIMME_KOPF.size}
 PCM_RATE = 16000
 BLOCK = 1280                       # Samples je Mikrofon-Block (80 ms)
 RATEN = (16000, 22050, 24000, 44100, 48000)
@@ -33,6 +37,19 @@ def packen(art, nutzlast):
 
 def json_packen(d):
     return packen(b"J", json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def stimme_packen(sid, n, pcm):
+    """S-Rahmen (3172): PCM eines Satzes der Cloud-Stimme fuer Auftrag sid, Satz n."""
+    return packen(b"S", STIMME_KOPF.pack(sid, n) + pcm)
+
+
+def stimme_lesen(nutzlast):
+    """S-Rahmen -> (sid, n, pcm)."""
+    if len(nutzlast) < STIMME_KOPF.size:
+        raise ProtokollFehler("S")
+    sid, n = STIMME_KOPF.unpack_from(nutzlast)
+    return sid, n, nutzlast[STIMME_KOPF.size:]
 
 
 def json_lesen(nutzlast):

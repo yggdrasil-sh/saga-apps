@@ -27,6 +27,14 @@ Player im Raum leiser und danach zurueck (nur, wenn niemand selbst gedreht hat) 
 ab. Gemeldet wird nur, wenn /zustand Player fuer dieses Display liefert und "ducking" nicht aus ist; die Meldung blockiert den
 Wake-Word-Weg nie (eigene Aufgabe, 3 s Frist, Fehler nur als Typ ins Journal).
 
+Cloud-Stimme (3172, je Display in Saga, Standard lokal): Meldet /zustand (nur mit ?kann=stimme) anbieter "elevenlabs",
+bekommt "sagen" fuer eine echte Antwort von Saga {"stimme": "cloud", "raten": [...]} - nicht fuer eigene Saetze
+(Fehler, "nicht verstanden", Timer): die kommen ohne Netz und ohne Wartezeit lokal. Der Rechner fordert dann je Satz
+{"ev": "stimme_hol", "id", "n", "text", "rate"} an; die Kette ruft POST /api/raum/v1/stimme und reicht das PCM als
+S-Rahmen weiter, zuletzt {"cmd": "stimme_ende", "id", "n", "ok", "grund"}. {"ev": "stimme_stopp", "id"} (Rueckfall,
+Abbruch) und eine neue Antwort brechen laufende Abrufe ab (Verbindung zu, Saga stoppt den Anbieter). Ob und wann auf
+die lokale Stimme gewechselt wird, entscheidet der Rechner (1,5 s bis zum ersten Ton). Im Journal nur Gruende.
+
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
 Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen. Die Karte zum
 Nachlesen liegt nur im Arbeitsspeicher (nach einem Neustart ist sie weg)."""
@@ -39,12 +47,14 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from saga_raum import rahmen
-from saga_raum.saga_api import Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaFehler
+from saga_raum.saga_api import Entkoppelt, Gesperrt, NichtAngemeldet, Offline, SagaFehler, StimmeFehler
 
 STEUER = "/run/saga-raum-rechner/steuer.sock"
 SPRACHEN = ("de", "en", "es", "ru", "th")
 TEXT_MAX = 500                    # Server: hoechstens 500 Zeichen
 SAGEN_MAX = 600
+STIMME_TEXT_MAX = 600             # 3172: Server nimmt hoechstens 600 Zeichen je Satzstueck
+STIMME_LOG = {"cloud": "ElevenLabs"}   # Quelle des ersten Tons in der Logzeile (3172)
 GESPRAECH_S = 85.0                # Server haelt den Verlauf 90 s ab letzter Nutzung
 HOEREN_PRUEFEN_S = 600.0          # Freigabe des Rueckfalls so oft neu fragen
 TIMER_MAX = 10
@@ -218,6 +228,8 @@ class Sprachkette:
         self.lokales_ducking = None      # Schritt 3 (Wiedergabe auf dem Display selbst): fn(an: bool), gerufen wenn das Ducking beginnt/endet
         self.messungen = []              # letzte Zeiten Satzende -> erster Ton (Zahlen, fuer Tests und Journal)
         self.synth_messungen = []        # davon die Synthese des ersten Satzes (3050)
+        self._stimme_tasks = {}          # 3172: (id, n) -> laufender Abruf der Cloud-Stimme
+        self.stimme_gruende = []         # Tests: Rueckfall-Gruende der Abrufe
 
     # --- Oberflaeche ---------------------------------------------------------------------------------------------------
     def mikro(self):
@@ -273,6 +285,7 @@ class Sprachkette:
                 await asyncio.wait_for(self._duck_task, DUCKING_ENDE_S)
             except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001 - Saga stellt nach 45 s ohnehin selbst zurueck
                 pass
+        self._stimme_abbrechen()
         for t in (self._task, self._arbeit):
             if t is not None:
                 t.cancel()
@@ -377,6 +390,7 @@ class Sprachkette:
                     w, self._w = self._w, None
                     if w is not None:
                         w.close()
+                    self._stimme_abbrechen()
                     self.rechner = None
                     self._phase("ruhe", folge=False)
                 await asyncio.sleep(1.0)
@@ -459,7 +473,11 @@ class Sprachkette:
             else:
                 self._starte(self._antworten(text))
         elif ev == "spricht":
-            self._messen(d.get("t_start"), d.get("synth_s"))
+            self._messen(d.get("t_start"), d.get("synth_s"), d.get("synth_quelle"), d.get("rueckfall"))
+        elif ev == "stimme_hol":
+            self._stimme_hol(d)
+        elif ev == "stimme_stopp":
+            self._stimme_abbrechen(d.get("id"))
         elif ev == "gesprochen":
             if self.phase == "antwort":
                 self._duck_soll(False)
@@ -468,9 +486,10 @@ class Sprachkette:
                                           max(ANTWORT_TEXT_S if self.nur_text else 0.0, ANTWORT_UNDO_S if undo else ANTWORT_ZEIGEN_S))
                 self.d.melden()
 
-    def _messen(self, t_start, synth_s=None):
+    def _messen(self, t_start, synth_s=None, quelle=None, rueckfall=None):
         """Zeit vom Satzende bis zum ersten Ton (3050: Wiedergabe satzweise, der erste Satz kommt sofort); synth_s = davon
-        die Synthese des ersten Satzes im Rechner."""
+        die Synthese des ersten Satzes im Rechner, quelle/rueckfall (3172) woher dieser kam: "(ElevenLabs)",
+        "(lokal, Rueckfall: zeit)" oder - rein lokal - ohne Zusatz."""
         m, self._mess = self._mess, {}
         t0, ts = m.get("t_satzende"), t_start
         if not isinstance(t0, (int, float)) or not isinstance(ts, (int, float)) or ts < t0:
@@ -483,6 +502,10 @@ class Sprachkette:
         if isinstance(synth_s, (int, float)) and not isinstance(synth_s, bool) and 0 <= synth_s < 600:
             self.synth_messungen = (self.synth_messungen + [round(float(synth_s), 3)])[-20:]
             ausgabe = f"Ausgabe {rest:.2f} s, davon Synthese des ersten Satzes {synth_s:.2f} s"
+            if quelle in STIMME_LOG:
+                ausgabe += f" ({STIMME_LOG[quelle]})"
+            elif isinstance(rueckfall, str) and re.fullmatch(r"[a-z_]{1,20}", rueckfall):
+                ausgabe += f" (lokal, Rueckfall: {rueckfall})"
         else:
             ausgabe = f"Ausgabe {rest:.2f} s"
         self.log(f"saga-raum: Sprachantwort {gesamt:.2f} s nach Satzende bis zum ersten Ton ({txt}, {ausgabe})")
@@ -546,11 +569,13 @@ class Sprachkette:
         sprache = self.sprache           # Saga antwortet in der Sprache des Displays, auch ohne Stimme dafuer (3022)
         t0 = time.monotonic()
         ki, alt_frage = None, False
+        echt = False                     # 3172: echte Antwort von Saga (nur die darf die Cloud-Stimme bekommen)
         try:
             if token is None:
                 raise Gesperrt(0, "nicht_gekoppelt")
             r = await d._client().sprache(token, text, sprache, gid)
             ki, alt_frage = r.get("ki"), r.get("weiter_zuhoeren") is True
+            echt = True
         except (Entkoppelt, Gesperrt, NichtAngemeldet) as ex:
             self._fehler_melden(ex)
             d.jetzt_abfragen()
@@ -587,7 +612,7 @@ class Sprachkette:
         if nl is not None:
             self.nachlesen = nl          # 3053: eine neue Karte ersetzt die alte
         if not sagen:
-            sagen, antwort_sprache = TEXTE["fehler"], "de"
+            sagen, antwort_sprache, echt = TEXTE["fehler"], "de", False
         # 3045: Folgemodus nur nach einer echten KI-Antwort ("ki": true; nicht Schnellweg, nicht Fehler) und mit Grenze;
         # aelterer Server ohne "ki": wie bisher nur bei einer Frage ("?"), und nur, wenn der Folgemodus nicht aus ist
         if isinstance(ki, bool):
@@ -606,7 +631,82 @@ class Sprachkette:
             self.senden({"cmd": "sagen", "text": OHNE_STIMME.format(name=SPRACH_NAMEN[antwort_sprache]), "sprache": "de",
                          "danach": danach})
         else:
-            self.senden({"cmd": "sagen", "text": sagen, "sprache": antwort_sprache, "danach": danach})
+            self.senden({"cmd": "sagen", "text": sagen, "sprache": antwort_sprache, "danach": danach,
+                         **(self._stimme_wahl() if echt else {})})
+
+    # --- Cloud-Stimme (3172) ----------------------------------------------------------------------------------------------
+    def _stimme_wahl(self):
+        """Zusatz fuer "sagen": Cloud-Stimme, wenn /zustand sie fuer dieses Display meldet (sonst nichts = lokal)."""
+        st = (getattr(self.d, "zustand", None) or {}).get("stimme") or {}
+        if st.get("anbieter") != "elevenlabs":
+            return {}
+        return {"stimme": "cloud", "raten": [r for r in st.get("raten") or [] if isinstance(r, int)]}
+
+    def _stimme_abbrechen(self, sid=None):
+        """Laufende Abrufe beenden: alle (sid None) oder die einer Antwort (stimme_stopp vom Rechner)."""
+        for (i, _), t in list(self._stimme_tasks.items()):
+            if sid is None or i == sid:
+                t.cancel()
+
+    def _stimme_hol(self, d):
+        sid, n, text, rate = d.get("id"), d.get("n"), d.get("text"), d.get("rate")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 32 for v in (sid, n)):
+            return
+        for (i, _), t in list(self._stimme_tasks.items()):
+            if i != sid:
+                t.cancel()                                 # Reste einer frueheren Antwort
+        if not isinstance(text, str) or not 0 < len(text) <= STIMME_TEXT_MAX or not isinstance(rate, int) \
+                or isinstance(rate, bool) or rate not in rahmen.RATEN:
+            self.senden({"cmd": "stimme_ende", "id": sid, "n": n, "ok": False, "grund": "anfrage"})
+            return
+        key = (sid, n)
+        alt = self._stimme_tasks.pop(key, None)
+        if alt is not None:
+            alt.cancel()
+        t = asyncio.ensure_future(self._stimme_holen(self._w, sid, n, text, rate))
+        self._stimme_tasks[key] = t
+
+        def fertig(f, key=key):
+            if self._stimme_tasks.get(key) is f:
+                del self._stimme_tasks[key]
+            if not f.cancelled():
+                f.exception()                              # nie als "nicht abgeholt" melden
+        t.add_done_callback(fertig)
+
+    async def _stimme_holen(self, w, sid, n, text, rate):
+        """Einen Satz ueber Saga holen und als S-Rahmen an den Rechner geben; zuletzt stimme_ende."""
+        grund, status = "", 0
+        try:
+            st = (getattr(self.d, "zustand", None) or {}).get("stimme") or {}
+            if st.get("anbieter") != "elevenlabs":
+                grund = "aus"                              # inzwischen umgestellt: kein Text an die Cloud
+            else:
+                token = await asyncio.to_thread(self.d._token)
+                if token is None:
+                    grund = "anmeldung"
+                else:
+                    strom = self.d._client().stimme(token, text, rate)
+                    try:
+                        async for teil in strom:
+                            if self._w is not w:
+                                return                     # Rechner neu verbunden: dieser Auftrag gilt nicht mehr
+                            for i in range(0, len(teil), rahmen.STIMME_TEIL):
+                                w.write(rahmen.stimme_packen(sid, n, teil[i:i + rahmen.STIMME_TEIL]))
+                            await w.drain()
+                    finally:
+                        await strom.aclose()
+        except StimmeFehler as ex:
+            grund, status = ex.grund, ex.status
+        except (OSError, RuntimeError):                    # Verbindung zum Rechner weg
+            return
+        if self._w is not w:
+            return
+        if grund:
+            self.stimme_gruende = (self.stimme_gruende + [grund])[-20:]
+            self.log(f"saga-raum: Stimme ueber Saga nicht moeglich ({grund}" + (f", {status}" if status else "") + ") - lokal")
+            if status in (409, 429) and hasattr(self.d, "jetzt_abfragen"):
+                self.d.jetzt_abfragen()                    # Einstellung/Kontingent geaendert: /zustand gleich neu
+        self.senden({"cmd": "stimme_ende", "id": sid, "n": n, "ok": not grund, **({"grund": grund} if grund else {})})
 
     def _fehler_melden(self, ex):
         """Fehler einer Sprachanfrage ins Journal: nur Typ, Status und Code (nie Text oder Antwort)."""

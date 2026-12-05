@@ -4,8 +4,9 @@ und Sprachausgabe (Piper). Eigener Benutzer, KEIN Netz (PrivateNetwork, nur AF_U
 Zwei Sockets (Socket-Aktivierung durch systemd, Namen "audio" und "steuer"):
   audio   Audio-Helfer in der Kiosk-Sitzung (Gruppe saga-raum-audio): A-Rahmen vom Mikrofon, J-Ereignisse der
           Wiedergabe; zurueck J mikro/spielen/ende/stopp und P-Rahmen zum Abspielen.
-  steuer  saga-raum (Gruppe saga-raum): Befehle einstellen, sagen, zuhoeren, abbrechen, stt_lokal, verwerfen;
-          Ereignisse status, wach, pegel, erkenne, text, leer, aufnahme (+W), spricht, gesprochen.
+  steuer  saga-raum (Gruppe saga-raum): Befehle einstellen, sagen, zuhoeren, abbrechen, stt_lokal, verwerfen,
+          stimme_ende (+S-Rahmen davor, 3172); Ereignisse status, wach, pegel, erkenne, text, leer, aufnahme (+W),
+          spricht, gesprochen, stimme_hol, stimme_stopp.
 Rohes Audio verlaesst den Rechner nur in zwei Richtungen: zum Helfer (Wiedergabe) und - nur wenn saga-raum den
 Rueckfall "Spracherkennung ueber Saga" einschaltet (Besitzer, je Display, Standard aus) - als WAV an saga-raum.
 Audio und erkannter Text liegen nur im Arbeitsspeicher; das Journal bekommt Zustaende, Zahlen und Fehlertypen.
@@ -18,6 +19,18 @@ Wiedergabe (ein aplay): keine Luecke und kein Knacken zwischen den Saetzen, "ges
 (damit startet auch der Folgemodus erst dann). Ein Abbruch setzt eine Marke, nach der der Faden nichts mehr sendet.
 Waehrend Piep und Antwort laeuft (und 0,3 s danach) wird das Mikrofon verworfen und das Wake Word danach
 zurueckgesetzt - das Display hoert sich so nicht selbst.
+
+Cloud-Stimme (Ticket 3172, Standard aus): Bringt "sagen" {"stimme": "cloud", "raten": [...]}, holt der Rechner jeden
+Satz ueber saga-raum (er selbst hat kein Netz): Ereignis {"ev": "stimme_hol", "id", "n", "text", "rate"} auf dem
+Steuer-Socket, zurueck S-Rahmen (rahmen.py) mit dem PCM und {"cmd": "stimme_ende", "id", "n", "ok", "grund"}. Der Satz
+wird erst angefordert, wenn der Vorlauf es erlaubt (wie bei Piper hoechstens 1-2 Saetze voraus). Rueckfall auf Piper fuer
+diesen und alle weiteren Saetze der Antwort, nie zurueck zur Cloud: kein Ton innerhalb von cloud_frist_s (1,5 s) ab
+Anforderung bzw. ebenso langes Stocken ("zeit"), stimme_ende mit ok=false (Grund von saga-raum/Saga, sofort), Rate der
+lokalen Stimme nicht unter "raten" ("rate", dann gar keine Anfrage). Bricht ein Satz mit Fehler ab, spricht Piper ihn ganz
+neu (lieber ein Stueck doppelt als fehlende Woerter); ein sauber, aber kuerzer beendeter Strom gilt als fertig. Das PCM
+wird auf ganze Samples gekuerzt, auch ueber Stueckgrenzen. Bei Rueckfall und Abbruch geht {"ev": "stimme_stopp", "id"}
+an saga-raum (laufenden Abruf beenden); spaete Daten werden verworfen. Es bleibt EINE Wiedergabe in der Rate der lokalen
+Stimme. "spricht" meldet synth_quelle ("cloud"|"lokal") des ersten Tons und ggf. rueckfall (Grund).
 
 Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
 hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
@@ -71,6 +84,9 @@ AUFNAHME_BEHALTEN_S = 30.0           # Aufnahme fuer stt_lokal nach einem fehlge
 P_TEIL = 32 * 1024                   # ca. 0,7 s je P-Rahmen: ein Abbruch greift schnell
 VORLAUF_MIN_S = 1.5                  # Satzweise Ausgabe (3050): naechsten Satz erst vorbereiten, wenn hoechstens so viel
                                      # (oder die Laenge des letzten Satzes) noch im Puffer ist = hoechstens 1-2 Saetze voraus
+CLOUD_FRIST_S = 1.5                  # 3172: erster Ton der Cloud-Stimme je Satz spaetestens so lange nach der Anforderung
+CLOUD_SATZ_MAX = 8 * 1024 * 1024     # Bytes je Satz aus der Cloud (Schutz des Speichers; 220 Zeichen sind ca. 1 MB)
+CLOUD_TEXT_MAX = 600                 # Server: hoechstens 600 Zeichen je Anfrage
 
 
 def log(msg):
@@ -182,6 +198,10 @@ class Sprechen:
         self.erster_s = None           # Zeit vom Befehl bis zum ersten Audio an den Helfer
         self.gesamt_s = 0.0            # Dauer des bisher gesendeten Audios
         self.saetze = 0
+        self.cloud = False             # 3172: Saetze (noch) aus der Cloud holen
+        self.cloud_gewollt = False     # ... war fuer diese Antwort eingestellt
+        self.quelle = None             # Quelle des ersten Tons: "cloud" | "lokal"
+        self.rueckfall = None          # Grund, wenn die Cloud gewollt war, der erste Ton aber lokal kam
 
     def puffer_s(self):
         return max(0.0, self.ende_t - time.monotonic())
@@ -191,8 +211,17 @@ class Sprechen:
         self.gesamt_s += sek
 
 
+class CloudSatz:
+    """Ein Satz, den saga-raum fuer den Rechner aus der Cloud holt (3172). Der Lese-Faden des Steuer-Sockets legt
+    ("pcm", bytes) und zuletzt ("ende", ok, grund) ab, der Sprech-Faden nimmt sie heraus."""
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.bytes = 0
+
+
 class Rechner:
-    def __init__(self, k, log=log, uhr=time.monotonic, peer_pruefen=True):
+    def __init__(self, k, log=log, uhr=time.monotonic, peer_pruefen=True, cloud_frist_s=CLOUD_FRIST_S):
         self.k = k
         self.log = log
         self.uhr = uhr
@@ -221,6 +250,9 @@ class Rechner:
         self._rest = b""
         self.halt = threading.Event()
         self.zaehler = {"wach": 0, "aufnahmen": 0, "verworfen": 0}
+        self.cloud_frist_s = cloud_frist_s  # 3172 (Tests: kurz)
+        self._cloud = {}               # (sid, n) -> CloudSatz, nur waehrend der Satz geholt wird
+        self._cloud_lock = threading.Lock()
 
     # --- Verbindungen ----------------------------------------------------------------------------------------------
     def _erlaubt(self, art, uid):
@@ -262,8 +294,14 @@ class Rechner:
                 a, b = rahmen.lesen(c)
                 if art == "helfer" and a == b"A":
                     self._pcm(c, b)
+                elif art == "steuer" and a == b"S":
+                    self._cloud_pcm(c, *rahmen.stimme_lesen(b))
                 elif a == b"J":
-                    self.q.put(("helfer" if art == "helfer" else "cmd", c, rahmen.json_lesen(b)))
+                    d = rahmen.json_lesen(b)
+                    if art == "steuer" and d.get("cmd") == "stimme_ende":
+                        self._cloud_ende(c, d)           # direkt: in Reihenfolge nach den S-Rahmen, ohne Umweg ueber q
+                    else:
+                        self.q.put(("helfer" if art == "helfer" else "cmd", c, d))
                 else:
                     raise rahmen.ProtokollFehler("Art")
         except (EOFError, OSError, rahmen.ProtokollFehler) as ex:
@@ -295,6 +333,34 @@ class Rechner:
         ok = self._senden("steuer", rahmen.json_packen(d))
         if ok and wav_bytes is not None:
             self._senden("steuer", rahmen.packen(b"W", wav_bytes))
+        return ok
+
+    # --- Cloud-Stimme (3172): Daten von saga-raum ----------------------------------------------------------------------
+    def _cloud_pcm(self, c, sid, n, pcm):
+        if c is not self.steuer:
+            return
+        with self._cloud_lock:
+            cs = self._cloud.get((sid, n))
+            if cs is None:
+                return                                   # verspaetet (Rueckfall, Abbruch) oder unbekannt: verwerfen
+            cs.bytes += len(pcm)
+            if cs.bytes > CLOUD_SATZ_MAX:
+                del self._cloud[(sid, n)]
+                cs.q.put(("ende", False, "zu_gross"))
+                return
+            cs.q.put(("pcm", pcm))
+
+    def _cloud_ende(self, c, d):
+        sid, n = d.get("id"), d.get("n")
+        if c is not self.steuer or not all(isinstance(v, int) and not isinstance(v, bool) for v in (sid, n)):
+            return
+        ok = d.get("ok") is True
+        g = d.get("grund")
+        grund = g if isinstance(g, str) and 0 < len(g) <= 20 and g.replace("_", "").isalpha() and g.isascii() else "fehler"
+        with self._cloud_lock:
+            cs = self._cloud.pop((sid, n), None)
+        if cs is not None:
+            cs.q.put(("ende", ok, "" if ok else grund.lower()))
 
     # --- Status ------------------------------------------------------------------------------------------------------
     def status(self):
@@ -533,13 +599,22 @@ class Rechner:
                 self._ruhe()
             return
 
-        self._sprechen(st, saetze_teilen(text, sp), d.get("ton") == "wecker", nach)
+        # 3172: Cloud-Stimme nur fuer Sprachen mit lokaler Stimme (Rueckfall) und nur in deren Rate (eine Wiedergabe)
+        cloud, rueckfall = d.get("stimme") == "cloud", None
+        raten = d.get("raten") if isinstance(d.get("raten"), list) else []
+        if cloud and not any(r == st.rate and isinstance(r, int) and not isinstance(r, bool) for r in raten):
+            cloud, rueckfall = False, "rate"
+            self.log(f"saga-raum-rechner: Cloud-Stimme nicht fuer Rate {st.rate} - lokal")
+        self._sprechen(st, saetze_teilen(text, sp), d.get("ton") == "wecker", nach, cloud=cloud, rueckfall=rueckfall)
 
-    def _sprechen(self, st, saetze, wecker, nach):
+    def _sprechen(self, st, saetze, wecker, nach, cloud=False, rueckfall=None):
         """Satzweise Ausgabe (3050): Der Faden synthetisiert Satz fuer Satz; der Helfer spielt alles als eine Wiedergabe."""
         self._spiel_n += 1
         sid = self._spiel_n
         job = Sprechen()
+        job.cloud = cloud
+        job.cloud_gewollt = cloud or rueckfall is not None
+        job.rueckfall = rueckfall
         self._spiel = {"id": sid, "nach": nach, "bis": self.uhr() + 15.0, "sagen": True, "job": job}
         self._setze("spricht")
         if self.helfer is None:
@@ -555,13 +630,14 @@ class Rechner:
         if f is not None:
             f.join(timeout)
 
-    def _sprech_senden(self, sid, job, pcm, rate):
+    def _sprech_senden(self, sid, job, pcm, rate, quelle="lokal"):
         """PCM an den Helfer; False nach einem Abbruch (dann wurde nichts gesendet)."""
         with self._sende_lock:
             if job.abbruch.is_set():
                 return False
             if job.erster_s is None:
                 job.erster_s = time.monotonic() - job.t0
+                job.quelle = quelle
             for i in range(0, len(pcm), P_TEIL):
                 self._senden("helfer", rahmen.packen(b"P", pcm[i:i + P_TEIL]))
             job.gesendet(len(pcm) // 2 / rate)
@@ -577,13 +653,28 @@ class Rechner:
                     if not self._sprech_senden(sid, job, ton(st.rate, 1200.0, 0.25, 0.35, pause=0.15), st.rate):
                         return
             letzte = 0.0
-            for satz in saetze:
+            for n, satz in enumerate(saetze):
                 # Vorlauf begrenzen: erst weiter, wenn der Puffer auf hoechstens einen Satz geschrumpft ist
                 while not job.abbruch.is_set() and job.puffer_s() > max(letzte, VORLAUF_MIN_S):
                     job.abbruch.wait(0.05)
                 if job.abbruch.is_set():
                     return
                 vor = job.gesamt_s
+                if job.cloud:
+                    was, grund = self._cloud_satz(sid, job, n, satz, st.rate)
+                    if was == "abbruch":
+                        self.melden({"ev": "stimme_stopp", "id": sid})
+                        return
+                    if was == "ok":
+                        job.saetze += 1
+                        letzte = job.gesamt_s - vor
+                        continue
+                    # Rueckfall: dieser Satz (ganz) und alle weiteren lokal, nie zurueck zur Cloud
+                    job.cloud = False
+                    if job.erster_s is None:
+                        job.rueckfall = grund
+                    self.melden({"ev": "stimme_stopp", "id": sid})
+                    self.log(f"saga-raum-rechner: Cloud-Stimme ab Satz {n + 1} lokal (Rueckfall: {grund})")
                 it = iter(st.bloecke(satz))
                 while True:
                     with self._synth_lock:
@@ -600,6 +691,46 @@ class Rechner:
             if not job.abbruch.is_set():
                 self._senden("helfer", rahmen.json_packen({"cmd": "ende", "id": sid}))
 
+    def _cloud_satz(self, sid, job, n, satz, rate):
+        """Einen Satz ueber saga-raum aus der Cloud holen und an den Helfer senden (3172).
+        -> ("ok", "") | ("lokal", grund) | ("abbruch", "")."""
+        if len(satz) > CLOUD_TEXT_MAX:
+            return "lokal", "laenge"
+        cs, key = CloudSatz(), (sid, n)
+        with self._cloud_lock:
+            self._cloud[key] = cs
+        try:
+            if not self.melden({"ev": "stimme_hol", "id": sid, "n": n, "text": satz, "rate": rate}):
+                return "lokal", "getrennt"
+            frist = self.cloud_frist_s
+            bis = time.monotonic() + frist                # erster Ton ab Anforderung, danach je Stueck (Stocken)
+            rest, gesendet = b"", 0
+            while True:
+                if job.abbruch.is_set():
+                    return "abbruch", ""
+                warte = bis - time.monotonic()
+                if warte <= 0:
+                    return "lokal", "zeit"
+                try:
+                    e = cs.q.get(timeout=min(warte, 0.05))
+                except queue.Empty:
+                    continue
+                if e[0] == "ende":
+                    if not e[1]:
+                        return "lokal", e[2] or "fehler"
+                    return ("ok", "") if gesendet else ("lokal", "leer")   # ein ungerades Restbyte faellt weg
+                b = rest + e[1]
+                ganz = len(b) - len(b) % 2                # nur ganze Samples (S16LE) an den Helfer, auch ueber Stueckgrenzen
+                rest = b[ganz:]
+                if ganz:
+                    if not self._sprech_senden(sid, job, b[:ganz], rate, quelle="cloud"):
+                        return "abbruch", ""
+                    gesendet += ganz
+                bis = time.monotonic() + frist
+        finally:
+            with self._cloud_lock:
+                self._cloud.pop(key, None)
+
     # --- Ereignisse vom Helfer ------------------------------------------------------------------------------------------
     def helfer_ereignis(self, d):
         ev = d.get("ev")
@@ -607,8 +738,12 @@ class Rechner:
         if ev == "start" and sp is not None and d.get("id") == sp["id"] and sp["sagen"]:
             t = d.get("t") if isinstance(d.get("t"), (int, float)) else self.uhr()
             job = sp.get("job")
-            self.melden({"ev": "spricht", "t_start": t, **({"synth_s": round(job.erster_s, 3)}
-                                                           if job is not None and job.erster_s is not None else {})})
+            extra = {}
+            if job is not None and job.erster_s is not None:
+                extra = {"synth_s": round(job.erster_s, 3), "synth_quelle": job.quelle or "lokal"}
+                if job.cloud_gewollt and job.quelle != "cloud" and job.rueckfall:
+                    extra["rueckfall"] = job.rueckfall             # 3172: Cloud gewollt, erster Ton lokal
+            self.melden({"ev": "spricht", "t_start": t, **extra})
         elif ev == "fertig" and sp is not None and d.get("id") == sp["id"]:
             self._gespielt(sp["id"], abgebrochen=d.get("abgebrochen") is True)
 

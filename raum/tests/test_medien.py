@@ -72,7 +72,7 @@ def test_zustand_meldet_kann_medien_und_uebernimmt_player():
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
             await _betrieb(att, d, sp)
-            assert att.zustand_kann and all(set(k.split(",")) == {"ha", "medien"} for k in att.zustand_kann)
+            assert att.zustand_kann and all(set(k.split(",")) == {"ha", "medien", "stimme"} for k in att.zustand_kann)
             m = d.zustand["medien"]
             assert [x["name"] for x in m] == ["Musik", "Fernseher", "Aus-Player"] and m[0]["funktionen"] == ALLE
             assert m[1]["serie"] == "Die Serie" and m[1]["staffel"] == 2 and m[1]["folge"] == 5 and m[2]["zustand"] == "off"

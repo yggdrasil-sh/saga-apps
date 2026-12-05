@@ -232,6 +232,22 @@ def _medien(roh):
     return out
 
 
+STIMME_RATEN_MAX = 8
+
+
+def stimme_bereinigen(roh):
+    """3172: "stimme" aus /zustand (nur mit ?kann=stimme) -> {anbieter: "elevenlabs"|"lokal", raten: [int]}. Fehlt das Feld
+    (aelterer Server) oder ist es unbrauchbar: lokal. raten nur ganze Zahlen (keine bool) zwischen 8000 und 48000."""
+    d = roh if isinstance(roh, dict) else {}
+    raten = []
+    for r in d.get("raten") if isinstance(d.get("raten"), list) else []:
+        if isinstance(r, int) and not isinstance(r, bool) and 8000 <= r <= 48000 and r not in raten:
+            raten.append(r)
+        if len(raten) >= STIMME_RATEN_MAX:
+            break
+    return {"anbieter": "elevenlabs" if d.get("anbieter") == "elevenlabs" else "lokal", "raten": raten}
+
+
 def zustand_bereinigen(z):
     """Antwort von /zustand -> nur bekannte Felder, Laengen begrenzt (die Oberflaeche zeigt alles als Text)."""
     tz = _s(z.get("zeitzone"), 64)
@@ -291,7 +307,9 @@ def zustand_bereinigen(z):
             # "Musik beim Sprechen leiser" (aeltere Server: fehlt -> an; Saga entscheidet ohnehin selbst)
             "medien": _medien(z.get("medien")), "ducking": z["ducking"] if isinstance(z.get("ducking"), bool) else True,
             # 3051: "Player ohne Lautstaerkeregelung pausieren" (aeltere Server: fehlt -> an)
-            "ducking_pause": z["ducking_pause"] if isinstance(z.get("ducking_pause"), bool) else True}
+            "ducking_pause": z["ducking_pause"] if isinstance(z.get("ducking_pause"), bool) else True,
+            # 3172: Stimme der Sprachausgabe (aeltere Server: fehlt -> lokal)
+            "stimme": stimme_bereinigen(z.get("stimme"))}
 
 
 async def _thread_ganz(fn, *args):
