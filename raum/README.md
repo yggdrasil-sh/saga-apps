@@ -44,6 +44,10 @@ und „Zuhause“ ist im Layout ein Feld hoch, nimmt es dem Nachbarn darüber (g
 sonst oder in zu kleinen Kacheln (Container-Abfrage) bleiben Titel und Abspielen/Pause. Knöpfe gehen an den lokalen Dienst
 (`POST /api/medien_befehl {id, befehl}`, nur ids und Befehle aus dem letzten `/zustand`), das Cover holt der Dienst bei Saga und
 liefert es unter `GET /api/medien/<id>/cover?v=<Kennung>` (ohne Origin-Kopf wie ein `<img>`, Host-Prüfung und CORP bleiben).
+Vollwertiger Player (3128, `ui/player.js`): `kann` (zurueck, weiter, spulen, zufall, wiederholen, lautstaerke), `zufall`, `wiederholen`, `deckel` und
+`als_naechstes` aus `/zustand`; Befehle mit Wert über `POST /api/medien_befehl {id, befehl, wert}` (spulen: Sekunden, zufall: bool,
+wiederholen: aus|alle|titel, lautstaerke: 0..1; nur, was `kann` nennt). Sprache („Zeig den Player“, „Player schließen“, „Vollbild lassen“)
+kommt als `client_actions` `{art: "player", aktion}` und steht im Schnappschuss als `player_befehl {n, aktion}`.
 Ducking: Wake Word und Mikro-Tipp melden `POST /ducking` an Saga (`Sprachkette`, nicht blockierend); Saga stellt Player im Raum
 leiser bzw. pausiert sie und setzt sie zurück. Der Haken `Sprachkette.lokales_ducking(an)` ist für die spätere lokale Wiedergabe.
 

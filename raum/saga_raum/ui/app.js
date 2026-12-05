@@ -688,6 +688,11 @@
     vor: ["M6 5v14l9-7z", "M18 5v14"], zurueck: ["M18 5v14l-9-7z", "M6 5v14"],
     lauter: ["M4 9v6h4l5 4V5L8 9z", "M16.5 8.5a5 5 0 0 1 0 7", "M19 6a8.5 8.5 0 0 1 0 12"],
     leiser: ["M4 9v6h4l5 4V5L8 9z", "M16.5 8.5a5 5 0 0 1 0 7"],
+    // 3128: vollwertiger Player
+    zufall: ["M16 3h5v5", "M4 20L21 3", "M21 16v5h-5", "M15 15l6 6", "M4 4l5 5"],
+    wiederholen: ["M17 1l4 4-4 4", "M3 11V9a4 4 0 0 1 4-4h14", "M7 23l-4-4 4-4", "M21 13v2a4 4 0 0 1-4 4H3"],
+    zu: ["M6 6l12 12", "M18 6L6 18"],
+    nadel: ["M15 4l5 5-3 1-3 3 .5 4.5-1.5 1.5-4-4-5 5", "M14 4l-3 3-4 1 9 9 1-4 3-3z"],
   };
   const M_ERWARTET_MS = 8000;
   const mErwartet = new Map();   // id -> { z, bis }: nach Abspielen/Pause der erwartete Zustand, bis Home Assistant ihn meldet
@@ -750,6 +755,7 @@
   }
   function mKarte(m, gross) {
     const z = mZ(m), aktiv = M_AKTIV.includes(z) && m.erreichbar;
+    if (gross && aktiv && window.RaumPlayer) return window.RaumPlayer.kachel(m, z);       // 3128: vollwertiger Player (player.js)
     const weg = !m.erreichbar || z === "unavailable" || z === "unknown";       // nicht verfuegbar: ausgegraut
     const k = el("section", "medium " + (aktiv ? (gross ? "gross " : "klein ") + (z === "paused" ? "pausiert" : "spielt") : weg ? "weg" : "ruhig"));
     k.dataset.id = m.id;
@@ -805,8 +811,10 @@
     const hatHa = !!((z.aktionen || []).length || (z.ha_anzeigen || []).length);
     box.classList.toggle("mit-ha", hatHa);
     setText("ha-titel", !hatHa && liste.length ? "Jetzt läuft" : "Zuhause");
+    // Lautstaerke, Zufall, Wiederholen und "Als Naechstes" stehen nicht in der Marke: player.js setzt sie in place (ein Regler, der gerade
+    // gezogen wird, darf nie neu gebaut werden)
     const marke = JSON.stringify(liste.map((m) => [m.id, m.name, mZ(m), m.erreichbar, m.titel, m.kuenstler, m.album, m.serie, m.staffel, m.folge,
-      m.app, m.funktionen, m.cover, m.dauer != null, m.lautstaerke]));
+      m.app, m.funktionen, m.cover, m.dauer != null, m.lautstaerke != null, m.kann, m.deckel]));
     const jetzt = performance.now();
     for (const m of liste) {                                  // Fortschritt: Wert der Antwort, danach am Client weitergezaehlt
       const alt = mStand.get(m.id);
@@ -816,7 +824,7 @@
       } else if (alt) mStand.delete(m.id);
     }
     for (const id of [...mStand.keys()]) if (!liste.some((m) => m.id === id)) mStand.delete(id);
-    if (marke !== mMarke) {
+    if (marke !== mMarke && !(window.RaumPlayer && window.RaumPlayer.haelt())) {
       mMarke = marke;
       leeren(box);
       liste.forEach((m, i) => box.appendChild(mKarte(m, i === 0)));
@@ -824,6 +832,7 @@
     }
     medienTick();
     medienUeberlauf();
+    if (window.RaumPlayer) window.RaumPlayer.patch(liste);
   }
   // Liste der Player laeuft unten ueber: sanft ausblenden statt harter Kante (wie die Listen), am Ende wieder weg
   function medienUeberlauf() {
@@ -841,12 +850,25 @@
       if (bal.style.width !== w) bal.style.width = w;
       if (zt.textContent !== t) zt.textContent = t;
     });
+    if (window.RaumPlayer) window.RaumPlayer.tick();
   }
-  async function medienBefehl(id, befehl) {
+  // 3128: aktuelle Position eines Players (am Client weitergezaehlt) -> { pos, dauer, laeuft } oder null
+  function mPosition(id) {
+    const st = mStand.get(id);
+    if (!st) return null;
+    const m = ((S && S.zustand && S.zustand.medien) || []).find((x) => x.id === id);
+    const laeuft = !!m && mZ(m) === "playing" && st.z === "playing";
+    return { pos: Math.min(st.dauer, st.pos + (laeuft ? (performance.now() - st.seit) / 1000 : 0)), dauer: st.dauer, laeuft };
+  }
+  function mPositionSetzen(id, pos) {      // nach dem Spulen: sofort der neue Wert, bis Saga ihn meldet
+    const st = mStand.get(id);
+    if (st) mStand.set(id, { pos: Math.max(0, Math.min(st.dauer, pos)), dauer: st.dauer, z: st.z, seit: performance.now(), roh: "spulen" });
+  }
+  async function medienBefehl(id, befehl, wert) {
     const key = id + ":" + befehl;
-    if (mLaeuft.has(key)) return;
+    if (mLaeuft.has(key)) return { ok: false, d: {}, laeuft: true };
     mLaeuft.add(key);
-    const r = await post("/api/medien_befehl", { id, befehl });
+    const r = await post("/api/medien_befehl", { id, befehl, wert });
     mLaeuft.delete(key);
     if (r.ok) {
       if (befehl === "abspielen" || befehl === "pausieren") {
@@ -857,6 +879,7 @@
     } else {
       toast(r.d.fehler || "Nicht möglich.");
     }
+    return r;
   }
 
   function timerZeichnen() {
@@ -1188,6 +1211,7 @@
     themaSetzen(s, a);
     nachlesenZeichnen(s);
     spracheZeichnen(s);
+    if (window.RaumPlayer) window.RaumPlayer.zeichnen(s);
     if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
     zeichnen.hinweis = s.hinweis;
     uhr();
@@ -1413,7 +1437,14 @@
     verbinden();
   }
 
-  window.RaumApp = { zustand: () => S };
+  // 3128: Brücke zu player.js (Vollbild-Player, Regler): nur das, was dort gebraucht wird
+  window.RaumApp = {
+    zustand: () => S, el, leeren, post, toast, symbol: mSymbol, zeit: mZeit, zustandVon: mZ, unter: mUnter, befehl: medienBefehl,
+    position: mPosition, positionSetzen: mPositionSetzen, medienNeu: () => { if (S && S.zustand) medienZeichnen(S.zustand); },
+    nachlesen: () => !!S && nachlesenSichtbar(S), sprachePhase: () => (S && S.sprache && S.sprache.phase) || "ruhe",
+    ueberlagert: () => ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden) || !$("tastatur").hidden,
+    jetzt, mikro: () => post("/api/zuhoeren", {}),
+  };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();

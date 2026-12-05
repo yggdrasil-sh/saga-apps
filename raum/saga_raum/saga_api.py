@@ -263,9 +263,10 @@ class SagaClient:
         return await self.anfrage("POST", BASIS + "ha/aktion", {"id": aid}, token)
 
     # --- Medien (3051) -----------------------------------------------------------------------------------------------
-    async def medien_befehl(self, token, mid, befehl):
-        """POST /medien/{id}/befehl {befehl} -> {ok}; Saga prueft Freigabe und supported_features erneut."""
-        return await self.anfrage("POST", BASIS + f"medien/{_mid(mid)}/befehl", {"befehl": befehl}, token)
+    async def medien_befehl(self, token, mid, befehl, daten=None):
+        """POST /medien/{id}/befehl {befehl, ...} -> {ok}; Saga prueft Freigabe und supported_features erneut. daten (3128): sek, an,
+        modus bzw. wert der Befehle spulen, zufall, wiederholen, lautstaerke (der Dienst hat sie schon geprueft)."""
+        return await self.anfrage("POST", BASIS + f"medien/{_mid(mid)}/befehl", dict(daten or {}, befehl=befehl), token)
 
     async def medien_cover(self, token, mid, v):
         """GET /medien/{id}/cover?v= -> (typ, bytes) oder SagaFehler. Nur Bildtypen aus COVER_TYPEN, hoechstens COVER_MAX Byte,

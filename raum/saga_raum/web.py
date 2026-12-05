@@ -199,7 +199,7 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/nachlesen_zu", aktion(lambda b: dienst.nachlesen_schliessen(b.get("id"))))
     r.add_post("/api/timer_stopp", aktion(lambda b: dienst.timer_stoppen(b.get("id"))))
     r.add_post("/api/beruehrt", aktion(lambda b: dienst.beruehrt()))
-    r.add_post("/api/medien_befehl", aktion(lambda b: dienst.medien_befehl(b.get("id"), b.get("befehl"))))
+    r.add_post("/api/medien_befehl", aktion(lambda b: dienst.medien_befehl(b.get("id"), b.get("befehl"), b.get("wert"))))
     r.add_get("/api/medien/{mid}/cover", medien_cover)
     r.add_get("/api/helligkeit", helligkeit)
     r.add_get("/strom/{kennung}", dienst.wiedergabe.strom)      # 3128: der Strom von Saga (zufaelliger, kurzlebiger Pfad)

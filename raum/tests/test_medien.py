@@ -47,7 +47,8 @@ def test_bereinigen_medien_grenzen_und_typen():
     assert len(m) == MEDIEN_MAX == 8 and [x["id"] for x in m] == [f"id{i}" for i in range(8)]       # Ungueltiges und Doppeltes weg
     assert len(m[0]["name"]) == 60 and len(m[0]["titel"]) == 120 and len(m[0]["kuenstler"]) == 120 and len(m[0]["app"]) == 60
     assert set(m[0]) == {"id", "name", "erreichbar", "zustand", "titel", "kuenstler", "album", "serie", "staffel", "folge", "app",
-                         "funktionen", "lautstaerke", "stumm", "geduckt", "position", "dauer", "cover"}
+                         "funktionen", "lautstaerke", "stumm", "geduckt", "position", "dauer", "cover",
+                         "kann", "zufall", "wiederholen", "position_zeit", "deckel", "als_naechstes"}
     assert "entity_id" not in str(m)
     assert m[0]["geduckt"] is False and zustand_bereinigen({"medien": [medium(geduckt=True)]})["medien"][0]["geduckt"] is True
     assert zustand_bereinigen({"medien": [medium(geduckt="ja")]})["medien"][0]["geduckt"] is False
@@ -466,3 +467,87 @@ def test_ducking_haken_fehler_stoert_den_sprachweg_nicht():
             await warte_bis2(lambda: att.ducking == [True] and d.sprachkette.phase == "hoert", timeout=2, was="an trotz Fehler im Haken")
             assert any("lokales Ducking" in str(x) for x in logs)
     run(t())
+
+
+# --- Vollwertiger Player (3128) --------------------------------------------------------------------------------------------
+KANN = ["zurueck", "weiter", "spulen", "zufall", "wiederholen", "lautstaerke"]
+
+
+def spieler(**kw):
+    o = dict(kann=list(KANN), zufall=False, wiederholen="aus", position_zeit=1796000000.5, deckel=None, lautstaerke=0.17,
+             als_naechstes=[{"titel": "Lied Zwei", "kuenstler": "Band Zwei", "cover": ""}])
+    o.update(kw)
+    return medium(**o)
+
+
+def test_bereinigen_player_felder():
+    m = zustand_bereinigen({"medien": [spieler(deckel=0.25)]})["medien"][0]
+    assert m["kann"] == KANN and m["zufall"] is False and m["wiederholen"] == "aus" and m["position_zeit"] == 1796000000.5
+    assert m["deckel"] == 0.25 and m["lautstaerke"] == 0.17                      # nicht auf eine Stelle gerundet (Regler, Nachtmarke)
+    assert m["als_naechstes"] == [{"titel": "Lied Zwei", "kuenstler": "Band Zwei"}]
+    # unbekannte Faehigkeiten fallen weg, die Reihenfolge ist fest; Muell wird zu None/leer
+    x = zustand_bereinigen({"medien": [spieler(kann=["lautstaerke", "ausschalten", "spulen", 5, ["x"]], zufall="ja", wiederholen="immer",
+                                               deckel="0.25", position_zeit="x",
+                                               als_naechstes=["x", {"titel": ""}, {"titel": "A" * 300, "kuenstler": "<b>K</b>"}, {"kuenstler": "ohne"}]
+                                               + [{"titel": f"T{i}"} for i in range(20)])]})["medien"][0]
+    assert x["kann"] == ["spulen", "lautstaerke"] and x["zufall"] is None and x["wiederholen"] is None and x["deckel"] is None
+    assert x["position_zeit"] is None and len(x["als_naechstes"]) == 8 and len(x["als_naechstes"][0]["titel"]) == 120
+    assert x["als_naechstes"][0]["kuenstler"] == "<b>K</b>"                      # bleibt Text (die Oberflaeche nimmt textContent)
+    # aelterer Server: nichts davon da -> kann None (die Kachel nimmt dann "funktionen"), Liste leer
+    y = zustand_bereinigen({"medien": [medium()]})["medien"][0]
+    assert y["kann"] is None and y["zufall"] is None and y["deckel"] is None and y["als_naechstes"] == [] and y["position_zeit"] is None
+
+
+def test_stellbefehle_nur_mit_kann_und_geprueftem_wert():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await _betrieb(att, d, sp, [spieler(), dict(spieler(kann=["zurueck"]), id="m5e6f7a8", name="Ohne", zustand="paused")])
+            n = att.zahl("/befehl")
+            for bef, wert in (("spulen", None), ("spulen", -1), ("spulen", "5"), ("spulen", True), ("spulen", 1e9), ("zufall", "ja"), ("zufall", 1),
+                              ("zufall", None), ("wiederholen", "immer"), ("wiederholen", True), ("lautstaerke", 1.5), ("lautstaerke", -0.1),
+                              ("lautstaerke", "0.5"), ("lautstaerke", None), ("lautstaerke", False), ("springen", 3), (["spulen"], 1)):
+                st, r = await d.medien_befehl("m1a2b3c4", bef, wert)
+                assert st == 400, (bef, wert)
+            for bef, wert in (("spulen", 5), ("zufall", True), ("wiederholen", "alle"), ("lautstaerke", 0.3)):
+                st, r = await d.medien_befehl("m5e6f7a8", bef, wert)                 # dieser Player nennt es nicht in "kann"
+                assert st == 400 and r["fehler"] == "Das kann dieser Player nicht.", bef
+            assert att.zahl("/befehl") == n                                        # bis hierher ging nichts an Saga
+            st, r = await d.medien_befehl("fremd123", "spulen", 5)
+            assert st == 404 and att.zahl("/befehl") == n
+    run(t())
+
+
+def test_stellbefehle_gehen_mit_wert_an_saga_und_sind_nicht_gesperrt():
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await _betrieb(att, d, sp, [spieler(deckel=0.25)])
+            d.medien_nachfrage_s = 0.3
+            for bef, wert, erw in (("spulen", 61.26, {"befehl": "spulen", "sek": 61.3}), ("zufall", True, {"befehl": "zufall", "an": True}),
+                                   ("wiederholen", "titel", {"befehl": "wiederholen", "modus": "titel"}),
+                                   ("lautstaerke", 0.333, {"befehl": "lautstaerke", "wert": 0.33})):
+                st, r = await d.medien_befehl("m1a2b3c4", bef, wert)
+                assert st == 200 and r["ok"] is True, (bef, r)
+                assert [a[3] for a in att.aufrufe if a[1].endswith("/befehl")][-1] == erw
+            # zwei Werte kurz hintereinander (Regler): kein "Laeuft schon" nach der ersten Anfrage
+            assert (await d.medien_befehl("m1a2b3c4", "lautstaerke", 0.2))[0] == 200
+            assert (await d.medien_befehl("m1a2b3c4", "lautstaerke", 0.21))[0] == 200
+            # Nachtdeckel: die Antwort von Saga meldet gedeckelt und den gesetzten Wert, der Dienst reicht sie weiter
+            st, r = await d.medien_befehl("m1a2b3c4", "lautstaerke", 0.9)
+            assert st == 200 and r == {"ok": True, "gedeckelt": True, "lautstaerke": 0.25}
+            st, r = await d.medien_befehl("m1a2b3c4", "lautstaerke", 0.1)
+            assert st == 200 and r == {"ok": True, "gedeckelt": False, "lautstaerke": 0.1}
+    run(t())
+
+
+def test_player_befehl_aus_client_actions():
+    from types import SimpleNamespace
+
+    from saga_raum.sprache import Sprachkette
+    k = object.__new__(Sprachkette)
+    k.d = SimpleNamespace(player_befehl={"n": 0, "aktion": ""}, timer=[], melden=lambda: None)
+    k._timer_aus([{"art": "player", "aktion": "zeigen"}])
+    assert k.d.player_befehl == {"n": 1, "aktion": "zeigen"}
+    k._timer_aus([{"art": "player", "aktion": "festhalten"}, {"art": "player", "aktion": "schliessen"}])
+    assert k.d.player_befehl == {"n": 3, "aktion": "schliessen"}
+    k._timer_aus([{"art": "player", "aktion": "löschen"}, {"art": "player"}, {"art": "player", "aktion": ["zeigen"]}, "x", None])
+    assert k.d.player_befehl["n"] == 3 and k.d.timer == []                    # unbekanntes wird ignoriert

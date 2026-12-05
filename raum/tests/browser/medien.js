@@ -17,7 +17,8 @@ async function ctl(p, body) { const r = await fetch(CTL + p, body === undefined 
 const ALLE = ['abspielen', 'pausieren', 'naechste', 'vorherige', 'lauter', 'leiser'];
 const M = (id, name, zustand, o) => Object.assign({ id, name, erreichbar: true, zustand, titel: '', kuenstler: '', album: '', serie: '', staffel: null, folge: null, app: '',
   funktionen: ALLE.slice(), lautstaerke: null, stumm: false, position: null, dauer: null, cover: '' }, o || {});
-const MUSIK = M('m1a2b3c4', 'Wohnzimmer', 'playing', { titel: 'I Wanna Be A Hippy', kuenstler: 'Technohead', app: 'Navidrome', lautstaerke: 0.4, position: 50, dauer: 213, cover: 'abcdef012345' });
+const MUSIK = M('m1a2b3c4', 'Wohnzimmer', 'playing', { titel: 'I Wanna Be A Hippy', kuenstler: 'Technohead', app: 'Navidrome', lautstaerke: 0.4, position: 50, dauer: 213, cover: 'abcdef012345',
+  kann: ['zurueck', 'weiter', 'spulen', 'zufall', 'wiederholen', 'lautstaerke'], zufall: false, wiederholen: 'aus' });
 const TV = M('m5e6f7a8', 'Fernseher', 'paused', { titel: 'Folge Eins', serie: 'Die Serie', staffel: 2, folge: 5, app: 'Netflix', funktionen: ['abspielen', 'pausieren', 'naechste', 'vorherige'] });
 const AUS = M('m9a8b7c6', 'Schlafzimmer', 'off');
 const WEG = M('mfedcba98', 'Küche', 'unavailable', { funktionen: [] });
@@ -101,12 +102,12 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
       (await text('.medium.gross .m-titel')).join() === 'I Wanna Be A Hippy' && (await text('.medium.gross .m-unter')).join() === 'Technohead' && (await text('.medium.gross .m-app')).join() === 'Navidrome'
       && (await text('.medium.gross .m-kopf .m-name')).join() === 'Wohnzimmer', await text('.medium.gross *'));
     ok('gross: Cover geladen (ueber den lokalen Dienst, nie direkt von HA)', await until(() => page.evaluate(() => { const i = document.querySelector('.medium.gross .m-bild'); return !!i && i.complete && i.naturalWidth > 0 && /^\/api\/medien\/m1a2b3c4\/cover\?v=abcdef012345$/.test(i.getAttribute('src')); }), 5000));
-    ok('gross: alle sechs Knoepfe (zurueck, Pause, vor, leiser, lauter) mit Namen', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.medium.gross .m-knopf')].map((b) => b.getAttribute('aria-label'))))
-      === JSON.stringify(['Vorheriger Titel', 'Pause', 'Nächster Titel', 'Leiser', 'Lauter']));
-    ok('gross: Lautstaerke 40 % und Fortschritt', (await text('.medium.gross .m-lautwert')).join() === '40 %' && /^0:5\d \/ 3:33$/.test((await text('.medium.gross .m-zeit'))[0]), await text('.medium.gross .m-zeit'));
-    const z1 = (await text('.medium.gross .m-zeit'))[0];
+    ok('gross: Zurueck, Pause, Weiter als Knoepfe (3128: Lautstaerke ist ein Regler, Zufall/Wiederholen nur im Vollbild)', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.medium.gross .m-knopf')].map((b) => b.getAttribute('aria-label'))))
+      === JSON.stringify(['Vorheriger Titel', 'Pause', 'Nächster Titel']));
+    ok('gross: Lautstaerke 40 % (Regler) und Fortschritt', (await text('.medium.gross .p-lautwert')).join() === '40 %' && /^0:5\d$/.test((await text('.medium.gross .p-zeit.links'))[0]) && (await text('.medium.gross .p-zeit.rechts'))[0] === '3:33', await text('.medium.gross .p-zeit'));
+    const z1 = (await text('.medium.gross .p-zeit.links'))[0];
     const proben = [z1];                                      // die Attrappe liefert immer 0:50; weiter zaehlt der Client bis zur naechsten Antwort
-    for (let i = 0; i < 6; i++) { await sleep(250); proben.push((await text('.medium.gross .m-zeit'))[0]); }
+    for (let i = 0; i < 6; i++) { await sleep(250); proben.push((await text('.medium.gross .p-zeit.links'))[0]); }
     ok('Fortschritt laeuft am Client weiter, solange es spielt', proben.some((x) => x !== z1), proben);
     ok('klein (pausiert): Titel, Serie/Staffel/Folge, Abspielen - ohne Cover, Fortschritt, Lautstaerke, Vor/Zurueck',
       (await text('.medium.klein .m-titel')).join() === 'Folge Eins' && (await text('.medium.klein .m-unter')).join() === 'Die Serie · Staffel 2, Folge 5'
@@ -127,8 +128,8 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     ok('Pause: Karte zeigt sofort "Abspielen" (erwarteter Zustand), bis Home Assistant ihn meldet', await until(() => page.evaluate(() =>
       !!document.querySelector('.medium.gross.pausiert .m-knopf[aria-label="Abspielen"]')), 3000));
     await shot('jetzt-hell-pausiert.png');
-    await page.click('.medium.gross .m-knopf[data-befehl="lauter"]');
-    ok('Lauter: Befehl an Saga', await until(async () => (await ctl('/status')).medien_befehle.some((b) => b[1] === 'lauter'), 4000));
+    { const sp = await page.locator('.medium.gross .p-lautregler .p-spur').boundingBox(); await page.mouse.click(sp.x + sp.width * 0.7, sp.y + sp.height / 2); }
+    ok('Lautstaerke-Regler: Befehl lautstaerke an Saga', await until(async () => (await ctl('/status')).medien_befehle.some((b) => b[1] === 'lautstaerke'), 4000));
 
     ok('nach Ablauf der erwarteten Zeit zeigt die Karte wieder den Zustand von Saga (spielt, Pause-Symbol)', await until(() => page.evaluate(() =>
       !!document.querySelector('.medium.gross.spielt .m-knopf[aria-label="Pause"]')), 14000));
@@ -140,7 +141,7 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
       await ctl('/medien', { medien: [MUSIK, TV, AUS, WEG] });
       await sleep(900);
       await shot('jetzt-' + th + '-gross.png');
-      for (const sel of ['.medium.gross .m-titel', '.medium.gross .m-unter', '.medium.gross .m-name', '.medium.gross .m-zeit', '.medium.ruhig .m-name', '.medium.ruhig .m-unter']) {
+      for (const sel of ['.medium.gross .m-titel', '.medium.gross .m-unter', '.medium.gross .m-name', '.medium.gross .p-zeit', '.medium.ruhig .m-name', '.medium.ruhig .m-unter']) {
         const k = await kontrast(sel);
         ok('Theme ' + th + ': Kontrast ' + sel + ' >= 4.5 (' + k.toFixed(1) + ')', k >= 4.5);
       }
@@ -189,7 +190,7 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     la = await lage();
     ok('Zuhause 1x1 ohne Nachbarn darueber mit h>=2 (Liste endet vor Zeile 3 aber breiter): bleibt 1x1', la.zuhause === '3,2,1,1', la);
     ok('1x1: Cover, Fortschritt, Lautstaerke, Vor/Zurueck weg - Titel und Abspielen/Pause bleiben',
-      (await sichtbar('.medium.gross .m-cover, .medium.gross .m-fortschritt, .medium.gross .m-laut, .medium.gross .m-knopf[data-befehl="naechste"]')) === 0
+      (await sichtbar('.medium.gross .m-cover, .medium.gross .p-spulen, .medium.gross .p-laut, .medium.gross .m-knopf[data-befehl="naechste"]')) === 0
       && (await sichtbar('.medium.gross .m-titel')) === 1 && (await sichtbar('.medium.gross .m-pp')) === 1);
     ok('1x1: nichts ragt heraus', (await drin()).length === 0, await drin());
     await shot('jetzt-hell-klein-1x1.png');

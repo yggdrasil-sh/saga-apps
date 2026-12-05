@@ -18,6 +18,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   bleiben lokal. Es bleibt eine Wiedergabe mit einer Rate. Die Logzeile „Sprachantwort“ nennt die Quelle des ersten Satzes
   (`ElevenLabs` bzw. `lokal, Rueckfall: <grund>`).
 
+- **Raumdisplay: vollwertiger Player (3128):** Die große Karte „Jetzt läuft“ hat Spulbalken (dünn gezeichnet, Trefferhöhe ≥ 64 px,
+  Tippen springt, Ziehen spult, die Zeit steht beim Ziehen groß da), Zurück/Play/Weiter (72–96 px), einen Lautstärke-Regler mit Marke
+  „nachts max. 25 %“ und nur die Knöpfe, die Saga unter `kann` meldet. Ein Tipp auf Cover oder Titel öffnet den Vollbild-Player: großes
+  Cover, Zufall · Zurück · Play/Pause · Weiter · Wiederholen (Aus/Alle/Titel), Lautstärke und „Als Nächstes“ (nur lesen). Schließen per
+  Knopf oder Wischen nach unten, Auto-Zurück nach 60 s (spielt) bzw. 20 s (nichts läuft) ohne Berührung, nicht beim Scrollen oder
+  Ziehen; Wake Word, Timer-Ansage, Rezept und Menüs liegen darüber, danach ist das Vollbild wieder da. „Vollbild lassen“, „Player
+  anlassen“, „Cover anzeigen“ oder langes Drücken auf die Stecknadel halten es fest (bis „Player schließen“, Wegwischen oder Musikende);
+  festgehalten verschiebt sich das Layout alle 60 s um 2–4 px (höchstens ±8 px, 1 s, bei „ruhig“ ohne Animation) und dunkelt nach
+  10 min ohne Berührung auf 50 % ab. Neu im Dienst: `POST /api/medien_befehl` mit `wert` für spulen, zufall, wiederholen, lautstaerke.
+
 - **Raumdisplay als eigener Lautsprecher, Display-Teil (3128):** Der Dienst spielt, was Music Assistant über die Home-Assistant-Integration
   „saga“ und Saga schickt (Befehle per Long-Poll, Zustandsmeldung, Strom über Saga): `<audio>` in der Kiosk-Oberfläche, der Strom
   kommt über einen zufälligen, kurzlebigen lokalen Pfad - Token und Strom-ID von Saga erreichen Firefox nie. Autoplay nur im eigenen

@@ -111,7 +111,7 @@ async def main():
                                   "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
                                   "ha_ausgeloest": att.ha_ausgeloest, "zustand_kann": att.zustand_kann[-1:],
                                   "ha_zustaende": {a["id"]: a.get("zustand") for a in att.ha_aktionen},
-                                  "listen": att.listen, "medien_befehle": att.medien_befehle, "ducking": att.ducking})
+                                  "listen": att.listen, "medien_befehle": att.medien_befehle, "medien_befehle_daten": att.medien_befehle_daten, "ducking": att.ducking})
 
     async def einloesen(request):
         b = await request.json() if request.can_read_body else {}

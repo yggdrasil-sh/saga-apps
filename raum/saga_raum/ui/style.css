@@ -396,3 +396,120 @@ html[data-ruhig] .ring::before, html[data-ruhig] .ring .kern, html[data-ruhig] .
   .medium.gross .m-laut { display: none; }
 }
 html[data-theme="sayuri"] .medium.spielt, html[data-theme="saga"] .medium.spielt { box-shadow: 0 0 0 1px var(--akzent) inset; }
+
+/* --- Vollwertiger Player (3128) --------------------------------------------------------------------------------------------
+   Karte in der Kachel (.p-kachel) und Vollbild (.player-voll). Trefferflaechen fuer Bedienung aus 0,5 bis 2 m: Transport 72-96 px,
+   Schalter und Regler mindestens 64 px, Abstaende mindestens 16 px. Farben nur aus den Variablen (alle Themes, hell und dunkel). */
+.p-regler { position: relative; flex: 1 1 auto; min-width: 0; height: max(64px, 5.4vh); display: flex; align-items: center; cursor: pointer;
+  touch-action: none; -webkit-user-select: none; user-select: none; border-radius: 1vh; }
+.p-regler:focus-visible, .p-knopf:focus-visible, .p-nadel:focus-visible, .p-zu:focus-visible, .p-oeffnen:focus-visible { outline: 3px solid var(--fokus); outline-offset: 3px; }
+.p-spur { position: relative; width: calc(100% - max(28px, 3vh)); margin: 0 max(14px, 1.5vh); height: max(8px, .9vh); border-radius: 99px;
+  background: var(--linie); box-shadow: 0 0 0 1px var(--rand); }
+.p-fuell { height: 100%; width: 0; border-radius: inherit; background: var(--akzent); }
+.p-griff { position: absolute; top: 50%; left: 0; width: max(28px, 3vh); height: max(28px, 3vh); margin: calc(max(28px, 3vh) / -2) 0 0 calc(max(28px, 3vh) / -2);
+  border-radius: 50%; background: var(--akzent); box-shadow: 0 0 0 3px var(--flaeche2), 0 0 0 4px var(--rand); transition: transform .12s; }
+.p-regler.zieht .p-griff { transform: scale(1.3); }
+.p-regler.nur-lesen { cursor: default; }
+.p-regler.nur-lesen .p-griff { display: none; }
+.p-marke { position: absolute; top: max(-14px, -1.5vh); bottom: max(-14px, -1.5vh); width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--warn); }
+.p-marketext { font-size: max(15px, 1.8vh); color: var(--warn); text-align: right; margin-top: -.4vh; }
+.p-spulen { position: relative; display: flex; align-items: center; gap: max(6px, 1vh); min-width: 0; }
+.p-spulen[hidden], .p-laut[hidden] { display: none; }
+.p-zeit { flex: none; min-width: 3.4em; font-size: max(15px, 1.8vh); color: var(--leise); font-variant-numeric: tabular-nums; }
+.p-zeit.links { text-align: right; }
+.p-ziehzeit { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); z-index: 3; padding: .6vh 2.4vh; border-radius: 1.6vh;
+  background: var(--flaeche); color: var(--text); border: 2px solid var(--akzent); font-size: max(30px, 5vh); font-weight: 700; line-height: 1.2;
+  font-variant-numeric: tabular-nums; box-shadow: 0 1vh 3vh var(--schatten); pointer-events: none; }
+.p-laut { min-width: 0; }
+.p-laut-zeile { display: flex; align-items: center; gap: max(8px, 1.2vh); }
+.p-laut-symbol { flex: none; width: max(26px, 3vh); height: max(26px, 3vh); color: var(--leise); }
+.p-lautwert { flex: none; min-width: 3.4em; text-align: right; font-size: max(16px, 2vh); color: var(--leise); font-variant-numeric: tabular-nums; }
+.p-knopf.p-seite { width: clamp(72px, 6vh, 96px); height: clamp(72px, 6vh, 96px); }
+.p-knopf.p-pp { width: clamp(80px, 7vh, 96px); height: clamp(80px, 7vh, 96px); }
+.p-knopf.p-schalter { width: clamp(64px, 7vh, 80px); height: clamp(64px, 7vh, 80px); position: relative; background: var(--flaeche2); color: var(--leise); }
+.p-knopf.p-schalter.an { background: var(--akzent); color: var(--akzent-text); border-color: transparent; }
+.p-eins { position: absolute; right: 18%; bottom: 14%; min-width: 1.5em; height: 1.5em; line-height: 1.5em; border-radius: 99px; text-align: center;
+  font-size: max(14px, 1.8vh); font-weight: 700; background: var(--akzent-text); color: var(--akzent); }
+.p-transport { justify-content: center; flex-wrap: nowrap; gap: max(16px, 1.8vh); }
+.p-transport .p-knopf[hidden] { display: none; }
+.p-oeffnen { font: inherit; color: inherit; text-align: left; cursor: pointer; border: 0; padding: 0; background: none; }
+button.m-cover.p-oeffnen { background: var(--flaeche); border-radius: 1.6vh; }
+button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min-width: 0; }
+.p-kachel .m-info { gap: max(4px, .6vh); justify-content: center; }
+.medium.gross.p-kachel .m-info { justify-content: center; }
+.p-kachel .m-texte { gap: 0; }
+.medium.gross.p-kachel { padding: max(8px, 1vh) max(12px, 1.5vh); gap: max(12px, 1.8vh); }
+.medium.gross.p-kachel .m-titel { font-size: max(20px, 2.6vh); }
+.medium.gross.p-kachel .m-unter { font-size: max(15px, 1.8vh); }
+.medien.mit-ha:has(.p-kachel) { max-height: 85%; flex-shrink: 0; }     /* die Player-Karte hat Vorrang vor den Kacheln darunter (die scrollen) */
+.p-kachel .p-transport { margin: 0; justify-content: flex-start; }
+/* Nachtmarke: in der Kachel in der freien unteren Haelfte der Trefferflaeche (kein eigener Zeilenplatz) */
+.p-kachel .p-laut { position: relative; }
+.p-kachel .p-marketext { position: absolute; right: 0; bottom: 1px; margin: 0; line-height: 1; }
+/* Kachel zu niedrig fuer alles: erst die Lautstaerke, dann Spulbalken und Kopfzeile weg (Titel + Transport + Tipp aufs Vollbild bleiben) */
+@container (max-height: 760px) {
+  .p-kachel .m-kopf { display: none; }
+}
+@container (max-height: 560px) {
+  .p-kachel .p-laut { display: none; }
+}
+@container (max-height: 440px) {
+  .p-kachel .p-spulen { display: none; }
+  .medium.gross.p-kachel .m-info { flex-direction: row; align-items: center; justify-content: flex-start; }
+  .p-kachel .p-transport { flex: none; }
+  .p-kachel .p-transport .p-seite { display: none; }
+  .medium.gross.p-kachel .m-cover { display: none; }
+}
+
+/* Vollbild */
+.player-voll { position: fixed; inset: 0; z-index: 9; background: var(--grund); color: var(--text); display: flex; flex-direction: column;
+  padding: 3.2vh 3.6vw; overflow: hidden; transition: filter 1s; }
+.player-voll.gedimmt { filter: brightness(.5); }
+.player-voll.pv-verdeckt { visibility: hidden; }
+.pv-innen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2.4vh; transition: transform 1s ease-in-out; }
+.pv-kopf { flex: none; display: flex; align-items: center; gap: max(16px, 2vh); min-height: 64px; }
+.pv-ort { flex: 1 1 auto; min-width: 0; font-size: 2.4vh; color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-timer { flex: none; padding: 1vh 2vh; border-radius: 99px; background: var(--flaeche); color: var(--text); font-size: 2.2vh; font-variant-numeric: tabular-nums; }
+.p-nadel, .p-zu { flex: none; min-height: 64px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 1vh;
+  padding: 0 2.4vh; border-radius: 99px; border: 1px solid var(--rand); background: var(--flaeche); color: var(--leise); font: inherit; font-size: 2.2vh; cursor: pointer; }
+.p-nadel .m-symbol, .p-zu .m-symbol { width: 3.2vh; height: 3.2vh; }
+.p-nadel .p-nadel-text { display: none; }
+.p-nadel.an { background: var(--akzent); color: var(--akzent-text); border-color: transparent; font-weight: 600; }
+.p-nadel.an .p-nadel-text { display: inline; }
+.p-zu { color: var(--text); }
+.pv-haupt { flex: 1 1 auto; min-height: 0; display: grid; align-items: center; gap: 4vh 3.2vw;
+  grid-template-columns: min(52vh, 28vw) minmax(0, 1fr) minmax(0, 24vw); }
+.player-voll.ohne-liste .pv-haupt { grid-template-columns: min(56vh, 36vw) minmax(0, 1fr); }
+.pv-cover { width: 100%; align-self: center; border-radius: 2.4vh; box-shadow: 0 1.2vh 4vh var(--schatten); }
+.pv-cover.m-cover { width: 100%; aspect-ratio: 1; }
+.pv-mitte { min-width: 0; display: flex; flex-direction: column; gap: 2.2vh; }
+.pv-titel { margin: 0; font-size: max(34px, 5.2vh); font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+.pv-kuenstler { font-size: max(24px, 3.4vh); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-album { font-size: max(18px, 2.4vh); color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-mitte .p-spulen { margin-top: 1vh; }
+.pv-mitte .p-zeit { font-size: max(18px, 2.2vh); }
+.pv-mitte .p-transport { margin: .6vh 0; justify-content: flex-start; }
+.pv-mitte .p-transport .p-knopf.p-seite, .pv-mitte .p-transport .p-knopf.p-pp { width: clamp(80px, 9vh, 96px); height: clamp(80px, 9vh, 96px); }
+.pv-liste { align-self: center; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--flaeche); border-radius: 2.6vh;
+  padding: 2.4vh; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; overscroll-behavior: contain; max-height: 100%; }
+.pv-zeilen { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1vh; }
+.pv-zeile { display: flex; align-items: center; gap: max(14px, 1.8vh); min-height: 64px; min-width: 0; padding: .4vh 0; }
+.pv-zeile-bild { flex: none; width: 64px; height: 64px; border-radius: 1.2vh; background: var(--flaeche2); color: var(--leise); display: grid; place-items: center; }
+.pv-zeile-bild .m-symbol { width: 44%; height: 44%; }
+.pv-zeile-text { min-width: 0; display: flex; flex-direction: column; }
+.pv-zeile-titel { font-size: max(18px, 2.4vh); font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; line-height: 1.2; }
+.pv-zeile-kuenstler { font-size: max(15px, 1.9vh); color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-innen, .pv-haupt { touch-action: none; }
+.pv-liste { touch-action: pan-y; }
+@media (max-width: 1399px), (max-aspect-ratio: 7/5) {
+  .pv-haupt { grid-template-columns: min(46vh, 34vw) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); align-content: stretch; align-items: start; gap: 2.4vh 3.2vw; }
+  .pv-cover { align-self: center; }
+  .pv-liste { grid-column: 1 / -1; align-self: stretch; max-height: none; }
+  .pv-titel { -webkit-line-clamp: 2; font-size: max(30px, 4.6vh); }
+  .pv-mitte { gap: 1.4vh; }
+  .player-voll.ohne-liste .pv-haupt { grid-template-columns: min(52vh, 36vw) minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .pv-innen, .player-voll, .p-griff { transition: none; } }
+html[data-ruhig] .pv-innen, html[data-ruhig] .player-voll, html[data-ruhig] .p-griff { transition: none; }
+@media (forced-colors: active) { .p-fuell, .p-griff { background: Highlight; forced-color-adjust: none; } .p-marke { background: CanvasText; } }

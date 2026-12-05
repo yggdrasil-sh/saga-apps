@@ -189,3 +189,15 @@ html[data-theme="pergament"] .nl-zu { border-color: transparent; }
 
 /* Kachel Zuhause (3086/3089): Kartenstil kommt ueber .karte; Name, Zustand und Wert bleiben in der Grundschrift des Themes
    (eine Schriftlinie je Kachel, keine eigene Ziffern-Schrift fuer den Wert) */
+
+/* --- Vollwertiger Player (3128): Vollbild in den Themes ----------------------------------------------------------------------- */
+html[data-theme="saga"] .player-voll { background: radial-gradient(120vw 90vh at 20% 30%, #13202f 0%, #0c1219 60%), #0c1219; }
+html[data-theme="saga"] .pv-titel { font-family: "Fraunces", Georgia, serif; font-weight: 600; }
+html[data-theme="saga"] .pv-liste, html[data-theme="saga"] .p-kachel { border: 1px solid var(--linie); }
+html[data-theme="sayuri"] .player-voll { background: radial-gradient(110vw 90vh at 70% 20%, #1c1630 0%, #0d0b14 60%), #0d0b14; }
+html[data-theme="sayuri"] .pv-titel, html[data-theme="sayuri"] .pv-kuenstler { font-family: "Cormorant Garamond", Georgia, serif; }
+html[data-theme="sayuri"] .pv-titel { font-weight: 700; font-size: max(38px, 5.8vh); }
+html[data-theme="pergament"] .player-voll { background: radial-gradient(ellipse at 50% 45%, #f3e7cb 0%, #ead9b2 55%, #d6bf8f 100%), #ead9b2; font-family: "IM Fell English", Georgia, serif; }
+html[data-theme="pergament"] .pv-titel { font-weight: 400; }
+html[data-theme="pergament"] .pv-liste { background: rgba(243, 231, 203, .8); border: 1px solid var(--linie); }
+html[data-theme="pergament"] .p-spur { background: rgba(58, 42, 26, .18); }

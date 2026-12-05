@@ -196,6 +196,11 @@ def _layout(roh):
 
 MEDIEN_MAX = 8                  # 3051: wie Saga (raum_ki.MEDIEN_MAX)
 MEDIEN_FUNKTIONEN = ("abspielen", "pausieren", "naechste", "vorherige", "lauter", "leiser")
+# 3128: Faehigkeiten des vollwertigen Players ("kann" aus /zustand) und die Befehle mit Wert; alles andere weist der Dienst ab
+MEDIEN_KANN = ("zurueck", "weiter", "spulen", "zufall", "wiederholen", "lautstaerke")
+MEDIEN_STELL = {"spulen": "spulen", "zufall": "zufall", "wiederholen": "wiederholen", "lautstaerke": "lautstaerke"}   # Befehl -> Faehigkeit
+MEDIEN_WIEDERHOLEN = ("aus", "alle", "titel")
+NAECHSTES_MAX = 8               # Titel in "Als Naechstes"
 MEDIEN_COVER_RX = re.compile(r"[0-9a-f]{12}")
 MEDIEN_AKTIV = ("playing", "paused", "buffering")      # diese Player zeigt die Kachel gross und fragt /zustand oefter ab
 MEDIEN_TAKT_S = 10.0            # /zustand so oft, solange ein Player spielt oder pausiert (Saga: 30 Abrufe je Minute erlaubt)
@@ -204,8 +209,8 @@ MEDIEN_NACHFRAGE_S = 1.2        # HA meldet den neuen Zustand oft erst spaeter: 
 COVER_CACHE_MAX = 6
 
 
-def _zahl(v, lo, hi):
-    return round(float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and lo <= v <= hi else None
+def _zahl(v, lo, hi, stellen=1):
+    return round(float(v), stellen) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and lo <= v <= hi else None
 
 
 def _medien(roh):
@@ -226,9 +231,18 @@ def _medien(roh):
                     "serie": _s(m.get("serie"), 120), "staffel": ganz(m.get("staffel"), 999), "folge": ganz(m.get("folge"), 9999),
                     "app": _s(m.get("app"), 60),
                     "funktionen": [f for f in MEDIEN_FUNKTIONEN if isinstance(m.get("funktionen"), list) and f in m["funktionen"]],
-                    "lautstaerke": _zahl(m.get("lautstaerke"), 0, 1), "stumm": m.get("stumm") is True, "geduckt": m.get("geduckt") is True,
+                    "lautstaerke": _zahl(m.get("lautstaerke"), 0, 1, 2), "stumm": m.get("stumm") is True, "geduckt": m.get("geduckt") is True,
                     "position": pos if dauer is not None else None, "dauer": dauer if pos is not None else None,
-                    "cover": m["cover"] if isinstance(m.get("cover"), str) and MEDIEN_COVER_RX.fullmatch(m["cover"]) else ""})
+                    "cover": m["cover"] if isinstance(m.get("cover"), str) and MEDIEN_COVER_RX.fullmatch(m["cover"]) else "",
+                    # 3128: vollwertiger Player; aeltere Server: kann fehlt -> None (die Kachel nimmt dann "funktionen")
+                    "kann": [k for k in MEDIEN_KANN if k in m["kann"]] if isinstance(m.get("kann"), list) else None,
+                    "zufall": m["zufall"] if isinstance(m.get("zufall"), bool) else None,
+                    "wiederholen": m["wiederholen"] if m.get("wiederholen") in MEDIEN_WIEDERHOLEN else None,
+                    "position_zeit": _zahl(m.get("position_zeit"), 0, 1e11),
+                    "deckel": _zahl(m.get("deckel"), 0, 1, 2),
+                    "als_naechstes": [{"titel": _s(x.get("titel"), 120), "kuenstler": _s(x.get("kuenstler"), 120)}
+                                      for x in (m.get("als_naechstes") if isinstance(m.get("als_naechstes"), list) else [])
+                                      if isinstance(x, dict) and _s(x.get("titel"), 120)][:NAECHSTES_MAX]})
     return out
 
 
@@ -246,6 +260,22 @@ def stimme_bereinigen(roh):
         if len(raten) >= STIMME_RATEN_MAX:
             break
     return {"anbieter": "elevenlabs" if d.get("anbieter") == "elevenlabs" else "lokal", "raten": raten}
+
+
+
+def _stellwert(befehl, wert):
+    """Wert eines Stell-Befehls (3128) -> Zusatzdaten fuer Saga oder None (ungueltig): spulen {sek}, zufall {an}, wiederholen {modus},
+    lautstaerke {wert} (0..1)."""
+    zahl = lambda v, hi: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 <= v <= hi else None  # noqa: E731
+    if befehl == "spulen":
+        z = zahl(wert, 1e7)
+        return {"sek": round(z, 1)} if z is not None else None
+    if befehl == "zufall":
+        return {"an": wert} if isinstance(wert, bool) else None
+    if befehl == "wiederholen":
+        return {"modus": wert} if wert in MEDIEN_WIEDERHOLEN else None
+    z = zahl(wert, 1.0)
+    return {"wert": round(z, 2)} if z is not None else None
 
 
 def zustand_bereinigen(z):
@@ -357,6 +387,7 @@ class Dienst:
         self.hinweis = ""
         self.start_hinweis = ""       # Startansicht: dauerhaft unlesbares Token
         self.timer = []               # Timer aus der Sprachkette (client_actions): [{id, name, ende, dauer}]
+        self.player_befehl = {"n": 0, "aktion": ""}   # 3128: letzter Player-Befehl der Sprache (zeigen|schliessen|festhalten), n zaehlt hoch
         self._undo = {}               # lokale id -> (rg-token, ablauf)
         self._beobachter = set()
         self._jetzt = asyncio.Event()
@@ -438,7 +469,7 @@ class Dienst:
         return {"v": 1, "version": self.version, "ansicht": self.ansicht(), "jetzt": time.time(),
                 "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
-                "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis,
+                "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis, "player_befehl": self.player_befehl,
                 "start_hinweis": self.start_hinweis, "darstellung": self.darstellung(),
                 "sprache": self.sprachkette.schnappschuss(), "wiedergabe": self.wiedergabe.schnappschuss()}
 
@@ -1053,15 +1084,27 @@ class Dienst:
         return 200, {"ok": True, "sagen": _s(d.get("sagen"), 200), "undo": self._undo_merken(d),
                      "zustand_erwartet": _s(d.get("zustand_erwartet"), 60)}
 
-    async def medien_befehl(self, mid, befehl):
-        """3051: Knopf der Kachel "Jetzt laeuft". Nur eine id aus dem letzten /zustand und nur ein Befehl aus den "funktionen"
-        dieses Players gehen an POST /medien/{id}/befehl (Saga prueft Freigabe und supported_features erneut). Derselbe
-        Befehl laeuft nie zweimal gleichzeitig und ist danach kurz gesperrt (Doppeltipp)."""
+    async def medien_befehl(self, mid, befehl, wert=None):
+        """3051: Knopf der Kachel "Jetzt laeuft". Nur eine id aus dem letzten /zustand und nur ein Befehl aus den "funktionen" dieses
+        Players gehen an POST /medien/{id}/befehl (Saga prueft Freigabe und supported_features erneut). Derselbe Befehl laeuft nie
+        zweimal gleichzeitig und ist danach kurz gesperrt (Doppeltipp).
+        3128: dazu spulen (wert = Sekunden), zufall (bool), wiederholen (aus|alle|titel), lautstaerke (0..1) - nur, wenn "kann" des
+        Players sie nennt, mit geprueftem Wert; sie sind nach der Anfrage nicht gesperrt (der Regler schickt mehrere Werte; die Oberflaeche
+        fasst zusammen). Die Antwort der Lautstaerke nennt den gesetzten Wert und ob der Nachtdeckel gegriffen hat (gedeckelt)."""
         m = next((x for x in (self.zustand or {}).get("medien") or [] if x["id"] == mid), None) if isinstance(mid, str) else None
         if m is None or not m["erreichbar"]:
             return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT}
-        if befehl not in MEDIEN_FUNKTIONEN or befehl not in m["funktionen"]:
+        stell = isinstance(befehl, str) and befehl in MEDIEN_STELL
+        if stell:
+            daten = _stellwert(befehl, wert)
+            if daten is None:
+                return 400, {"fehler": "Ungültiger Wert."}
+            if MEDIEN_STELL[befehl] not in (m.get("kann") or []):
+                return 400, {"fehler": "Das kann dieser Player nicht."}
+        elif befehl not in MEDIEN_FUNKTIONEN or befehl not in m["funktionen"]:
             return 400, {"fehler": "Das kann dieser Player nicht."}
+        else:
+            daten = {}
         key, jetzt = (mid, befehl), time.monotonic()
         for k in [k for k, bis in self._medien_laeuft.items() if bis <= jetzt]:
             del self._medien_laeuft[k]
@@ -1069,9 +1112,9 @@ class Dienst:
             return 409, {"fehler": "Läuft schon."}
         self._medien_laeuft[key] = float("inf")
         try:
-            st, d = await self._mit_token(lambda api, t: api.medien_befehl(t, mid, befehl))
+            st, d = await self._mit_token(lambda api, t: api.medien_befehl(t, mid, befehl, daten))
         finally:
-            self._medien_laeuft[key] = time.monotonic() + self.medien_sperre_s
+            self._medien_laeuft[key] = time.monotonic() + (0.0 if stell else self.medien_sperre_s)
         if st == 400 and d.get("code") == "raum_nicht_gefunden":
             return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT}
         if st != 200:
@@ -1080,7 +1123,13 @@ class Dienst:
         if self._medien_nachfrage is not None:
             self._medien_nachfrage.cancel()
         self._medien_nachfrage = asyncio.get_running_loop().call_later(self.medien_nachfrage_s, self.jetzt_abfragen)
-        return 200, {"ok": True}
+        out = {"ok": True}
+        if stell and befehl == "lautstaerke":
+            out["gedeckelt"] = d.get("gedeckelt") is True
+            gesetzt = _zahl(d.get("lautstaerke"), 0, 1, 2)
+            if gesetzt is not None:
+                out["lautstaerke"] = gesetzt
+        return 200, out
 
     async def medien_cover(self, mid, v):
         """3051: Cover eines Players der letzten /zustand-Antwort (Kennung muss passen) -> (Typ, Bytes) oder None. Saga holt das

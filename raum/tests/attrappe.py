@@ -90,6 +90,7 @@ class Attrappe:
         # Jetzt laeuft (3051): wie Saga ab 3051 - "medien" nur mit "medien" in ?kann=...; Befehle und Cover je id
         self.medien = []                  # [{id, name, erreichbar, zustand, titel, ..., funktionen, cover}] (leer = nichts freigegeben)
         self.medien_befehle = []          # (id, befehl) von POST /medien/{id}/befehl
+        self.medien_befehle_daten = []    # 3128: dieselben Befehle mit allen Feldern (sek, an, modus, wert)
         self.medien_covers = {}           # id -> (content-type, bytes) fuer GET /medien/{id}/cover
         self.medien_cover_abrufe = []     # (id, v)
         # Wiedergabe auf dem Display (3128): Bruecke wie saga/raum_bruecke.py - bruecke=False spielt einen aelteren Server (404)
@@ -396,7 +397,9 @@ class Attrappe:
         return resp
 
     async def h_medien_befehl(self, request):
-        """Wie saga/raum_medien.befehl: nur ein Player dieses Displays, nur ein Befehl aus "funktionen", sonst 404/409."""
+        """Wie saga/raum_medien.befehl: nur ein Player dieses Displays, nur ein Befehl aus "funktionen" - oder (3128) ein Stell-Befehl
+        (spulen, zufall, wiederholen, lautstaerke) mit Wert, nur wenn "kann" ihn nennt -, sonst 404/409; ungueltige Werte 400. Die
+        Lautstaerke wird bei gesetztem "deckel" gekappt (gedeckelt). Der Player uebernimmt den neuen Wert (wie HA es melden wuerde)."""
         g, err = self._geraet(request)
         if err:
             return err
@@ -404,6 +407,31 @@ class Attrappe:
         b = request[BODY].get("befehl")
         if m is None:
             return web.json_response({"error": "not found", "code": "raum_nicht_gefunden"}, status=404)
+        if b in ("spulen", "zufall", "wiederholen", "lautstaerke"):
+            body = request[BODY]
+            if b not in (m.get("kann") or []):
+                return web.json_response({"error": "Das kann dieser Player nicht.", "code": "raum_medien_nicht_unterstuetzt"}, status=409)
+            zahl = lambda v, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= hi  # noqa: E731
+            gut = {"spulen": zahl(body.get("sek"), 1e7), "zufall": isinstance(body.get("an"), bool),
+                   "wiederholen": body.get("modus") in ("aus", "alle", "titel"), "lautstaerke": zahl(body.get("wert"), 1)}[b]
+            if not gut:
+                return web.json_response({"error": "ungueltig", "code": "raum_anfrage"}, status=400)
+            self.medien_befehle.append((m["id"], b))
+            self.medien_befehle_daten.append(dict(body, id=m["id"]))
+            out = {"ok": True}
+            if b == "spulen":
+                m["position"] = min(float(body["sek"]), m.get("dauer") or 0)
+            elif b == "zufall":
+                m["zufall"] = body["an"]
+            elif b == "wiederholen":
+                m["wiederholen"] = body["modus"]
+            else:
+                wert = float(body["wert"])
+                if isinstance(m.get("deckel"), (int, float)) and wert > m["deckel"]:
+                    wert, out["gedeckelt"] = m["deckel"], True
+                m["lautstaerke"] = wert
+                out["lautstaerke"] = wert
+            return web.json_response(out)
         if b not in m["funktionen"]:
             return web.json_response({"error": "Das kann dieser Player nicht.", "code": "raum_medien_nicht_unterstuetzt"}, status=409)
         self.medien_befehle.append((m["id"], b))

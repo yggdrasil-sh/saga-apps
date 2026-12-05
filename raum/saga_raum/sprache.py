@@ -745,6 +745,11 @@ class Sprachkette:
     def _timer_aus(self, aktionen):
         neu = False
         for a in aktionen if isinstance(aktionen, list) else []:
+            if isinstance(a, dict) and a.get("art") == "player" and a.get("aktion") in ("zeigen", "schliessen", "festhalten"):
+                # 3128: "Zeig den Player" & Co.: die Oberflaeche setzt es um (n zaehlt hoch, damit jeder Befehl genau einmal gilt)
+                self.d.player_befehl = {"n": self.d.player_befehl["n"] + 1, "aktion": a["aktion"]}
+                neu = True
+                continue
             if not isinstance(a, dict) or a.get("art") != "timer":
                 continue
             sek = _int(a.get("sekunden"))
