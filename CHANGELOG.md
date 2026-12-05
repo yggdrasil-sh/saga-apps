@@ -8,6 +8,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: ElevenLabs als wählbare Stimme, Display-Teil (3172):** Das Display meldet `kann=…,stimme` und übernimmt
+  `stimme` aus `/zustand` (anbieter `elevenlabs`/`lokal`, erlaubte Raten; ältere Server: lokal). Echte Antworten von Saga
+  spricht es dann satzweise mit der Cloud-Stimme: Der Sprach-Rechner (ohne Netz) fordert jeden Satz über `saga-raum` an, das
+  `POST /api/raum/v1/stimme` ruft und das PCM als neuen `S`-Rahmen weiterreicht. Die lokale Stimme (Piper) bleibt Standard und
+  Rückfall: Kommt der erste Ton nicht binnen 1,5 s, meldet Saga einen Fehler oder ein leeres Kontingent, oder passt die Rate
+  nicht, spricht Piper diesen und alle weiteren Sätze der Antwort; nie zurück zur Cloud, das Display bleibt nie stumm. Abbruch
+  (Wake Word, Antippen, Schließen) beendet auch laufende Abrufe. Eigene Sätze des Displays (Fehler, „nicht verstanden“, Timer)
+  bleiben lokal. Es bleibt eine Wiedergabe mit einer Rate. Die Logzeile „Sprachantwort“ nennt die Quelle des ersten Satzes
+  (`ElevenLabs` bzw. `lokal, Rueckfall: <grund>`).
+
 - **Raumdisplay als eigener Lautsprecher, Display-Teil (3128):** Der Dienst spielt, was Music Assistant über die Home-Assistant-Integration
   „saga“ und Saga schickt (Befehle per Long-Poll, Zustandsmeldung, Strom über Saga): `<audio>` in der Kiosk-Oberfläche, der Strom
   kommt über einen zufälligen, kurzlebigen lokalen Pfad - Token und Strom-ID von Saga erreichen Firefox nie. Autoplay nur im eigenen

@@ -163,6 +163,30 @@ an den Helfer; die weiteren entstehen während der Wiedergabe (höchstens 1–2 
 setzt eine Marke, danach geht nichts mehr an den Helfer; der Helfer nimmt `stopp` auch bei vollem Puffer an. Im Journal steht bei
 „Sprachantwort“ die Zeit vom Satzende bis zum ersten Ton samt Synthese des ersten Satzes.
 
+**Cloud-Stimme (3172):** Stellt der Besitzer in Saga für dieses Display ElevenLabs ein, meldet `/zustand?kann=…,stimme` das Feld
+`stimme` (`anbieter`, `raten`). Dann bekommen **echte Antworten von Saga** den Zusatz `"stimme": "cloud"`. Eigene Sätze des
+Displays (Fehler, „nicht verstanden“, Timer) spricht immer Piper, ohne Netz und ohne Wartezeit. Der Rechner hat kein Netz und holt
+jeden Satz über `saga-raum`:
+
+- Ereignis `{"ev": "stimme_hol", "id", "n", "text", "rate"}` auf dem Steuer-Socket.
+- `saga-raum` ruft `POST /api/raum/v1/stimme`; das PCM (`audio/L16`) kommt als `S`-Rahmen zurück (8 Byte `id`/`n` + PCM),
+  danach `{"cmd": "stimme_ende", "id", "n", "ok", "grund"}`.
+- `{"ev": "stimme_stopp", "id"}` beendet laufende Abrufe (Verbindung zu, Saga bricht beim Anbieter ab).
+
+Der Rechner entscheidet den **Rückfall auf Piper**, für diesen und alle weiteren Sätze der Antwort, nie zurück zur Cloud:
+
+- kein Ton innerhalb von 1,5 s ab Anforderung oder ebenso langes Stocken (`zeit`),
+- `stimme_ende` mit Fehler (sofort; Gründe von Saga wie `kontingent`, `zu_viele`, `schluessel`, `anbieter`, `aus`,
+  `kein_schluessel`, `anfrage`, `zeit`, dazu `alt` für einen Server ohne den Endpunkt, `offline`, `abbruch`),
+- die Rate der lokalen Stimme steht nicht in `raten` (`rate`; dann gar keine Anfrage).
+
+Bricht ein Satz mit Fehler ab, spricht Piper ihn ganz neu (lieber ein Stück doppelt als fehlende Wörter). Ein sauber beendeter,
+aber kürzerer Strom ist nicht erkennbar und gilt als fertiger Satz. Das PCM wird immer auf ganze Samples gekürzt, auch über
+Stückgrenzen. Es bleibt eine Wiedergabe in der Rate der lokalen Stimme; Abbruch, Selbsthören und Wecker wie oben. Nur Sprachen
+mit lokaler Stimme bekommen die Cloud-Stimme (sonst gäbe es keinen Rückfall). Die Logzeile „Sprachantwort“ nennt die Quelle des
+ersten Satzes: `(ElevenLabs)` bzw. `(lokal, Rueckfall: zeit)`; rein lokal ohne Zusatz. Fehlschläge stehen nur mit Grund im
+Journal, nie mit Text.
+
 **Folgemodus (3045):** Nach jeder KI-Antwort (Feld `ki` der Antwort; nicht Schnellweg, nicht Fehler) hört der Rechner nach dem Ende der
 Sprachausgabe `folge_start_s` (5 s) ohne Wake Word weiter zu; die Oberfläche zeigt dazu einen ablaufenden Ring (Ereignis `zuhoeren`
 mit `frist_s`, Ereignis `pegel` mit `stimme`). Ohne Sprache geht es still zurück zum Wake Word, nichts wird erkannt oder gesendet;
