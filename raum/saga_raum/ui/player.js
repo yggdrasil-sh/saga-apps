@@ -567,6 +567,7 @@
 
   function vollAktualisieren(m) {
     const z = R().zustandVon(m);
+    if (V.bausteine.id !== m.id && zuege > 0) return;   // nie einen Regler unter dem Finger austauschen (sein Loslassen ginge verloren)
     if (V.bausteine.id !== m.id) {                   // anderer Player: Reglern und Knoepfen die neue id geben
       V.bausteine.id = m.id;
       const alt = { sp: V.sp, tr: V.tr, la: V.la };
@@ -627,6 +628,7 @@
 
   // --- Takt: Auto-Zurueck, Festhalten, Einbrennschutz ---------------------------------------------------------------
   function tick() {
+    if (zuege > 0 && !document.querySelector(".p-regler.zieht")) zuege = 0;   // Regler beim Ziehen entfernt: kein ewiges "zieht" (Auto-Zurueck)
     for (const b of lebend) { if (!b.el.isConnected) lebend.delete(b); else if (b.tick) b.tick(); }
     if (!V || !P.offen) return;
     if (V.sp) V.sp.tick();
