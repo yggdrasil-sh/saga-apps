@@ -692,6 +692,7 @@
     zufall: ["M16 3h5v5", "M4 20L21 3", "M21 16v5h-5", "M15 15l6 6", "M4 4l5 5"],
     wiederholen: ["M17 1l4 4-4 4", "M3 11V9a4 4 0 0 1 4-4h14", "M7 23l-4-4 4-4", "M21 13v2a4 4 0 0 1-4 4H3"],
     zu: ["M6 6l12 12", "M18 6L6 18"],
+    mikro: ["M9 3h6v11H9z", "M6 11a6 6 0 0 0 12 0", "M12 17v4", "M9 21h6"],
     nadel: ["M15 4l5 5-3 1-3 3 .5 4.5-1.5 1.5-4-4-5 5", "M14 4l-3 3-4 1 9 9 1-4 3-3z"],
   };
   const M_ERWARTET_MS = 8000;
@@ -1443,7 +1444,8 @@
     position: mPosition, positionSetzen: mPositionSetzen, medienNeu: () => { if (S && S.zustand) medienZeichnen(S.zustand); },
     nachlesen: () => !!S && nachlesenSichtbar(S), sprachePhase: () => (S && S.sprache && S.sprache.phase) || "ruhe",
     ueberlagert: () => ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden) || !$("tastatur").hidden,
-    jetzt, mikro: () => post("/api/zuhoeren", {}),
+    jetzt, mikro: async () => { const r = await post("/api/zuhoeren", {}); if (!r.ok) toast(r.d.fehler || "Nicht möglich."); return r; },
+    mikroBereit: () => !!(S && S.sprache && S.sprache.mikro === "bereit"),
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

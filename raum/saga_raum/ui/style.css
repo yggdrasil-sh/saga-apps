@@ -445,7 +445,9 @@ button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min
 .p-kachel .p-transport { margin: 0; justify-content: flex-start; }
 /* Nachtmarke: in der Kachel in der freien unteren Haelfte der Trefferflaeche (kein eigener Zeilenplatz) */
 .p-kachel .p-laut { position: relative; }
-.p-kachel .p-marketext { position: absolute; right: 0; bottom: 1px; margin: 0; line-height: 1; }
+.p-kachel .p-marketext { position: absolute; right: max(10px, 1vh); bottom: max(6px, .7vh); margin: 0; line-height: 1; }
+.p-kachel .p-laut-zeile { padding-bottom: max(6px, .8vh); }
+.p-kachel .p-laut-zeile .p-lautwert { align-self: flex-start; margin-top: max(10px, 1.2vh); }
 /* Kachel zu niedrig fuer alles: erst die Lautstaerke, dann Spulbalken und Kopfzeile weg (Titel + Transport + Tipp aufs Vollbild bleiben) */
 @container (max-height: 760px) {
   .p-kachel .m-kopf { display: none; }
@@ -470,9 +472,9 @@ button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min
 .pv-kopf { flex: none; display: flex; align-items: center; gap: max(16px, 2vh); min-height: 64px; }
 .pv-ort { flex: 1 1 auto; min-width: 0; font-size: 2.4vh; color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-timer { flex: none; padding: 1vh 2vh; border-radius: 99px; background: var(--flaeche); color: var(--text); font-size: 2.2vh; font-variant-numeric: tabular-nums; }
-.p-nadel, .p-zu { flex: none; min-height: 64px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 1vh;
+.p-mikro, .p-nadel, .p-zu { flex: none; min-height: 64px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 1vh;
   padding: 0 2.4vh; border-radius: 99px; border: 1px solid var(--rand); background: var(--flaeche); color: var(--leise); font: inherit; font-size: 2.2vh; cursor: pointer; }
-.p-nadel .m-symbol, .p-zu .m-symbol { width: 3.2vh; height: 3.2vh; }
+.p-mikro .m-symbol, .p-nadel .m-symbol, .p-zu .m-symbol { width: 3.2vh; height: 3.2vh; }
 .p-nadel .p-nadel-text { display: none; }
 .p-nadel.an { background: var(--akzent); color: var(--akzent-text); border-color: transparent; font-weight: 600; }
 .p-nadel.an .p-nadel-text { display: inline; }

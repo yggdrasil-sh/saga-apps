@@ -25,7 +25,7 @@ TIMEOUT_S = 15
 SPRACHE_TIMEOUT_S = 50          # Server: hoechstens 45 s je Anfrage
 HOEREN_TIMEOUT_S = 40
 BASIS = "/api/raum/v1/"
-KANN = ("nachlesen",)           # 3053: was diese Oberflaeche zeigen kann (aeltere Server ignorieren das Feld)
+KANN = ("nachlesen", "player")  # 3053/3128: was diese Oberflaeche kann (Karten, Display-Aktion player); aeltere Server ignorieren das Feld
 # 3082: /zustand?kann=ha - Saga (ab 2962) liefert dann "aktionen" und "ha_anzeigen"; aeltere Server ignorieren unbekannte
 # Query-Parameter (FastAPI) und liefern die Listen leer wie bisher
 # 3051: "medien" - die Kachel "Jetzt laeuft": Saga liefert dann "medien" (Player dieses Displays) und laesst die Medien-Knoepfe und

@@ -642,7 +642,7 @@ def test_kette_antwort_karten_timer_folgefrage_und_messung():
             await warte_bis(lambda: ra.letzte("sagen"), was="sagen")
             s = ra.letzte("sagen")[-1]
             assert s == {"cmd": "sagen", "text": "Milch steht drauf. Noch etwas?", "sprache": "de", "danach": "zuhoeren"}
-            assert att.sprache_anfragen[-1] == {"text": "setz Milch auf die Einkaufsliste", "sprache": "de", "kann": ["nachlesen"]}
+            assert att.sprache_anfragen[-1] == {"text": "setz Milch auf die Einkaufsliste", "sprache": "de", "kann": ["nachlesen", "player"]}
             sp = d.schnappschuss()["sprache"]
             assert sp["phase"] == "antwort" and sp["karten"][0]["art"] == "eintrag" and sp["karten"][0]["undo"]
             assert [x["name"] for x in d.timer] == ["Nudeln"] and 479 < d.timer[0]["ende"] - time.time() <= 480
@@ -923,7 +923,7 @@ def test_kette_sprache_vom_server():
             await hoert(ra, d)
             ra.senden({"ev": "text", "text": "wie spät ist es"})
             await warte_bis(lambda: att.sprache_anfragen, was="sprache")
-            assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th", "kann": ["nachlesen"]}
+            assert att.sprache_anfragen[-1] == {"text": "wie spät ist es", "sprache": "th", "kann": ["nachlesen", "player"]}
             # offline: die zuletzt gemeldete Sprache bleibt
             att.erzwingen("/zustand", 503, {"error": "weg"}, dauer=True)
             d.jetzt_abfragen()
@@ -1480,13 +1480,13 @@ def test_nachlesen_karte_bereinigen():
 
 def test_kette_nachlesen_bleibt_bis_schliessen():
     """3053: Karte kommt mit der Antwort, bleibt nach dem Ausblenden der Antwort und hinter neuen Fragen stehen, eine neue
-    ersetzt sie, Schliessen (nur mit passender id) entfernt sie; die Anfrage sagt "kann": ["nachlesen"]."""
+    ersetzt sie, Schliessen (nur mit passender id) entfernt sie; die Anfrage sagt "kann": ["nachlesen", "player"]."""
     async def t():
         async with kette(ui=True) as (att, d, ra, logs):
             sk = d.sprachkette
             s = await frage(att, d, ra, {"sagen": "Hier ist das Rezept für Pfannkuchen.", "sprache": "de", "ki": False,
                                          "karten": [_rezept()]}, text="rezept pfannkuchen")
-            assert s["text"] == "Hier ist das Rezept für Pfannkuchen." and att.sprache_anfragen[-1]["kann"] == ["nachlesen"]
+            assert s["text"] == "Hier ist das Rezept für Pfannkuchen." and att.sprache_anfragen[-1]["kann"] == ["nachlesen", "player"]
             sp = d.schnappschuss()["sprache"]
             k = sp["nachlesen"]
             assert sp["phase"] == "antwort" and sp["karte_antwort"] is True and sp["karten"] == []

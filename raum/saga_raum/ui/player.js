@@ -419,6 +419,11 @@
     const ort = el("span", "pv-ort", "");
     const timer = el("span", "pv-timer", "");
     timer.hidden = true;
+    const mikro = el("button", "p-mikro");
+    mikro.type = "button";
+    mikro.setAttribute("aria-label", "Sprechen");
+    mikro.appendChild(R().symbol("mikro"));
+    mikro.addEventListener("click", () => R().mikro());
     const nadel = el("button", "p-nadel");
     nadel.type = "button";
     nadel.appendChild(R().symbol("nadel"));
@@ -430,6 +435,7 @@
     zu.appendChild(el("span", "p-zu-text", "Schließen"));
     kopf.appendChild(ort);
     kopf.appendChild(timer);
+    kopf.appendChild(mikro);
     kopf.appendChild(nadel);
     kopf.appendChild(zu);
     innen.appendChild(kopf);
@@ -456,7 +462,7 @@
     innen.appendChild(haupt);
     w.appendChild(innen);
     document.body.appendChild(w);
-    V = { w, innen, ort, timer, nadel, zu, cv, titel, kuenstler, album, mitte, liste, zeilen, sp, tr, la, bausteine: null };
+    V = { w, innen, ort, timer, mikro, nadel, zu, cv, titel, kuenstler, album, mitte, liste, zeilen, sp, tr, la, bausteine: null };
     // die Bausteine tragen die id des Players, den das Vollbild gerade zeigt: neu bauen, wenn sie wechselt
     V.bausteine = { id: "" };
     zu.addEventListener("click", () => schliessen("knopf"));
@@ -515,11 +521,11 @@
     anwenden();
   }
 
-  function oeffnen(grund) {
-    if (!aktuell()) return;
+  function oeffnen() {
+    if (!aktuell() || !ansichtOk()) return false;          // nichts zu zeigen: nicht oeffnen (und nichts festhalten)
     if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; }
     anwenden();
-    return grund;
+    return true;
   }
   function schliessen(grund) {
     const war = P.offen;
@@ -550,6 +556,7 @@
     V.w.classList.toggle("gedimmt", P.gedimmt);
     V.w.dataset.fest = P.fest ? "1" : "0";
     V.innen.style.transform = P.fest && (P.versatz[0] || P.versatz[1]) ? "translate(" + P.versatz[0] + "px," + P.versatz[1] + "px)" : "";
+    V.mikro.hidden = !R().mikroBereit();
     V.nadel.classList.toggle("an", P.fest);
     V.nadel.setAttribute("aria-pressed", P.fest ? "true" : "false");
     V.nadel.setAttribute("aria-label", P.fest ? "Vollbild festgehalten – tippen zum Lösen" : "Vollbild festhalten – lange drücken");
@@ -679,7 +686,7 @@
       const a = s.player_befehl.aktion;
       if (a === "zeigen") oeffnen("sprache");
       else if (a === "schliessen") schliessen("sprache");
-      else if (a === "festhalten") { oeffnen("sprache"); festSetzen(true); }
+      else if (a === "festhalten") { if (oeffnen("sprache")) festSetzen(true); }
     }
     if (P.offen && s.ansicht !== "ruhe") schliessen("ansicht");
     else anwenden();

@@ -183,6 +183,9 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     const b3 = (await befehle())[n0] || {};
     ok('Nachts: ein Zug ueber die Marke wird bei 25 % gekappt (Befehl und Anzeige)', b3.befehl === 'lautstaerke' && b3.wert <= 0.25 + 1e-9 && b3.wert >= 0.2
       && (await page.textContent('.p-kachel .p-lautwert')) === '25 %', [b3, await page.textContent('.p-kachel .p-lautwert')]);
+    const luft = await page.evaluate(() => { const a = document.querySelector('.p-kachel .p-lautwert').getBoundingClientRect(), b = document.querySelector('.p-kachel .p-marketext').getBoundingClientRect(), k = document.querySelector('.p-kachel').getBoundingClientRect();
+      return { zwischen: Math.round(b.top - a.bottom), unten: Math.round(k.bottom - b.bottom), rechts: Math.round(k.right - b.right) }; });
+    ok('Nachtmarke hat Luft: mind. 4 px zur Lautstaerkezahl, mind. 6 px zum Kartenrand unten und rechts', luft.zwischen >= 4 && luft.unten >= 6 && luft.rechts >= 6, luft);
     await shot('player-kachel-nacht-hell.png');
 
     // --- D: Vollbild -----------------------------------------------------------------------------------------------------------
@@ -202,6 +205,12 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
       === JSON.stringify(['Lied Zwei', 'Lied Drei', 'Lied Vier']));
     ok('... die Zeilen sind nur Anzeige: keine Knoepfe, kein Sprung (ueber Home Assistant nicht moeglich)', (await page.locator('#player-voll .pv-liste button, #player-voll .pv-liste a').count()) === 0);
     ok('Vollbild: nichts ragt heraus', (await drin('#player-voll')).length === 0, await drin('#player-voll'));
+    const mk = await page.evaluate(() => { const b = document.querySelector('#player-voll .p-mikro'); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+    ok('Vollbild: Mikrofon-Knopf in der Kopfzeile, mind. 48 px', !!mk && mk[0] >= 48 && mk[1] >= 48, mk);
+    await page.click('#player-voll .p-mikro');
+    ok('Mikrofon im Vollbild loest das Zuhoeren aus (Sprache liegt darueber)', await until(() => page.isVisible('#sprache'), 5000));
+    await page.click('#sprache-zu');
+    await until(() => page.isHidden('#sprache'), 4000);
     await shot('player-voll-hell.png');
     // Zufall und Wiederholen
     n0 = (await befehle()).length;
@@ -446,6 +455,9 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     // --- L: Ende ------------------------------------------------------------------------------------------------------------------------
     await ctl('/medien', { medien: [] });
     await sleep(700);
+    await sprich('festhalten', 'vollbild lassen');
+    ok('"Vollbild lassen" ohne Player: nichts geoeffnet, nichts festgehalten, nichts gemerkt', !(await stand()).offen && !(await stand()).fest
+      && (await page.evaluate(() => sessionStorage.getItem('saga-raum-player-fest'))) === null, await stand());
     ok('keine Player: Kachel verborgen, kein Vollbild', (await page.isHidden('#medien')) && !(await offen()));
     ok('keine Skript-Fehler im Browser', fehler.length === 0, fehler);
   } catch (e) {
