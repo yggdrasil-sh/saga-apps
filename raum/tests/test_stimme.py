@@ -259,6 +259,33 @@ def test_ohne_cloud_wie_bisher():
         assert sp["synth_quelle"] == "lokal" and "rueckfall" not in sp
 
 
+def test_cloud_saga_raum_weg_mitten_im_abruf_lokal():
+    """Pruefung 3172: Der Steuer-Socket reisst nach stimme_hol ab - nach der Frist lokal, nie stumm, kein Haenger."""
+    teile = saetze.teilen(DREI, "de")
+    with cloud_rechner(lambda n: {"art": "stumm"}, frist=0.15) as (r, st, h, fd):
+        sagen(r)
+        assert warte(lambda: fd.hol)
+        fd.s.close()                                                      # saga-raum weg
+        r.sprechen_warten()
+        assert ende_da(h)
+        job = r._spiel["job"]
+        assert [a[1] for a in st.aufrufe] == teile and len(fd.hol) == 1
+        assert job.quelle == "lokal" and job.rueckfall == "zeit"
+
+
+def test_cloud_ohne_saga_raum_sofort_lokal():
+    """Pruefung 3172: Ist saga-raum beim Satz nicht verbunden (melden scheitert), sofort lokal ("getrennt"), ohne Frist."""
+    teile = saetze.teilen(DREI, "de")
+    with cloud_rechner(lambda n: {"art": "ok"}, frist=5.0) as (r, st, h, fd):
+        r.steuer = None
+        sagen(r)
+        r.sprechen_warten()
+        assert ende_da(h)
+        job = r._spiel["job"]
+        assert [a[1] for a in st.aufrufe] == teile and fd.hol == []
+        assert job.erster_s < 1.0 and job.quelle == "lokal" and job.rueckfall == "getrennt"
+
+
 def test_cloud_nur_ganze_samples_auch_ueber_stueckgrenzen():
     pcm = bytes(range(1, 256)) * 9 + b"\x05"                             # 2296 Bytes, Stuecke ungerader Laenge
     with cloud_rechner(lambda n: {"art": "ok", "pcm": pcm[:2295], "stueck": 333}) as (r, st, h, fd):
