@@ -35,6 +35,12 @@ S-Rahmen weiter, zuletzt {"cmd": "stimme_ende", "id", "n", "ok", "grund"}. {"ev"
 Abbruch) und eine neue Antwort brechen laufende Abrufe ab (Verbindung zu, Saga stoppt den Anbieter). Ob und wann auf
 die lokale Stimme gewechselt wird, entscheidet der Rechner (1,5 s bis zum ersten Ton). Im Journal nur Gruende.
 
+Mikrofon aus (3193): Haelt man den Mikrofon-Knopf 3 s (oder schaltet es im Menue aus), ist die Sprachkette "stumm": aktiv()
+ist False, der Rechner bekommt {"cmd": "einstellen", "aktiv": false} und schliesst die Aufnahme des Helfers (arecord endet,
+kein Audio, keine Wake-Word-Auswertung, kein Pegel). Zuhoeren per Tipp antwortet 409. Der Zustand liegt in einstellungen.json
+des Dienstes (mikro_aus) und gilt nach einem Neustart sofort, bevor der Rechner verbunden ist. Timer klingeln weiter (der
+Rechner spricht auch inaktiv), die Karte zum Nachlesen bleibt. Wieder ein: aktiv wie vorher, das Wake Word laeuft wieder.
+
 Datenschutz: Text und Audio nur im Arbeitsspeicher, im Journal nur Zahlen (Antwortzeit) und Fehlertypen. Der erkannte
 Text steht kurz in der Oberflaeche (WebSocket auf 127.0.0.1) und wird beim Schliessen der Antwort verworfen. Die Karte zum
 Nachlesen liegt nur im Arbeitsspeicher (nach einem Neustart ist sie weg)."""
@@ -104,7 +110,9 @@ MIKRO_GRUENDE = {
     "laden": "Sprachmodelle werden geladen",
     "kein_helfer": "Kein Audio-Helfer",
     "inaktiv": "Mikrofon aus",
+    "stumm": "am Display ausgeschaltet",
 }
+TEXT_STUMM = "Mikrofon ist aus – zum Einschalten 3 Sekunden halten."
 
 
 def _s(v, n):
@@ -183,12 +191,13 @@ def nachlesen_karte(roh, sprache, jetzt, zustand):
 
 
 class Sprachkette:
-    def __init__(self, dienst, pfad=STEUER, sprache="de", an=True, log=print):
+    def __init__(self, dienst, pfad=STEUER, sprache="de", an=True, log=print, stumm=False):
         self.d = dienst
         self.pfad = pfad
         self.sprache = sprache if sprache in SPRACHEN else "de"
         self.sprache_konfig = self.sprache   # [sprache] sprache aus raum.toml: Rueckfall, solange Saga keine liefert
         self.an = an
+        self.stumm = stumm is True       # 3193: Mikrofon am Display ausgeschaltet (einstellungen.json "mikro_aus")
         self.log = log
         self.rechner = None              # letzter Status des Rechners
         self.phase = "ruhe"              # ruhe | hoert | denkt | antwort
@@ -235,6 +244,8 @@ class Sprachkette:
     def mikro(self):
         if not self.an:
             return "aus", "aus"
+        if self.stumm:
+            return "aus", "stumm"
         r = self.rechner
         if self._w is None or r is None:
             return "aus", "kein_rechner"
@@ -253,7 +264,7 @@ class Sprachkette:
                 "phase": self.phase, "folge": self.folge, "folge_s": self.folge_s, "folge_seit": self.folge_seit,
                 "stimme": self.stimme, "pegel": self.pegel, "erkannt": self.erkannt, "sagen": self.sagen,
                 "sagen_sprache": self.sagen_sprache, "nur_text": self.nur_text, "karten": self.karten, "bis": self.bis,
-                "nachlesen": self.nachlesen, "karte_antwort": self.karte_antwort}
+                "nachlesen": self.nachlesen, "karte_antwort": self.karte_antwort, "stumm": self.stumm}
 
     def _phase(self, p, **kw):
         self.phase = p
@@ -308,9 +319,30 @@ class Sprachkette:
         except (OSError, RuntimeError):
             return False
 
-    def aktiv(self):
+    def _bereit(self):
+        """Sprache an, gekoppelt, nicht gesperrt - unabhaengig vom Mikrofon-Schalter am Display."""
         d = self.d
         return bool(self.an and d.phase == "betrieb" and d.sperre is None and d._tok)
+
+    def aktiv(self):
+        """Darf der Rechner zuhoeren (Mikrofon offen, Wake Word)? Nie, wenn das Mikrofon am Display aus ist (3193)."""
+        return self._bereit() and not self.stumm
+
+    def stumm_setzen(self, aus):
+        """3193: Mikrofon am Display aus/an. Aus beendet ein laufendes Zuhoeren/Gespraech sofort; lage() (ueber melden)
+        schickt dem Rechner aktiv=false, der die Aufnahme des Helfers schliesst."""
+        aus = aus is True
+        if aus != self.stumm:
+            self.stumm = aus
+            self.log("saga-raum: Mikrofon am Display " + ("ausgeschaltet" if aus else "eingeschaltet"))
+            if aus:
+                if self._arbeit is not None and not self._arbeit.done():
+                    self._arbeit.cancel()
+                self._stimme_abbrechen()
+                if self.phase != "ruhe":
+                    self.senden({"cmd": "abbrechen"})
+                    self._phase("ruhe", folge=False, erkannt="", sagen="", karten=[], bis=0.0)
+        self.d.melden()
 
     def stimme_da(self, sprache):
         return sprache in ((self.rechner or {}).get("stimmen") or [])
@@ -354,7 +386,7 @@ class Sprachkette:
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""
         e = {"cmd": "einstellen", "aktiv": self.aktiv(), "sprache": self.sprache, "rueckfall": self.rueckfall}
-        if not e["aktiv"] and self.nachlesen is not None:
+        if not self._bereit() and self.nachlesen is not None:
             self.nachlesen = None            # 3053: gesperrt, entkoppelt, Sprache aus - die Karte verschwindet
         if self._w is not None and e != self._gesendet and self.senden(e):
             self._gesendet = e
@@ -430,6 +462,8 @@ class Sprachkette:
                 self.rechner["stimmen"] = []
             self.d.melden()
         elif ev in ("wach", "zuhoeren"):
+            if self.stumm:                     # 3193: Nachzuegler des Rechners nach dem Ausschalten - kein Zuhoeren, kein Text
+                return
             self._duck_soll(True)
             folge = ev == "zuhoeren" and d.get("folge") is True
             self._aufn_folge = folge
@@ -902,6 +936,8 @@ class Sprachkette:
 
     # --- Aktionen der Oberflaeche -------------------------------------------------------------------------------------
     async def zuhoeren(self):
+        if self.stumm:
+            return 409, {"fehler": TEXT_STUMM, "grund": "stumm"}
         if self.mikro()[0] == "aus":
             return 409, {"fehler": MIKRO_GRUENDE.get(self.mikro()[1], "Mikrofon aus")}
         self.senden({"cmd": "zuhoeren"})

@@ -96,12 +96,16 @@ async def main():
     k = Konfig(saga_adresse="", port=UI, zustand_dir=os.path.join(tmp, "zustand"), wlan_befehl=skript, zustand_s=2,
                sprache_socket=steuer)
     os.makedirs(k.zustand_dir, mode=0o700)
-    d = Dienst(k, Speicher(k.zustand_dir, "datei"), Einstellungen(k.zustand_dir), "raum/9.9.9-test",
-               ssl_kontext=att.client_ssl(), rng=random.Random(3), log=lambda m: print(m, flush=True))
-    d.min_poll_s = 0.2
-    d.offline = (1, 3)
-    d.sperre_zeiten = (1, 3)
-    ui = web.AppRunner(app_bauen(d, UI), access_log=None)
+
+    def dienst_bauen():
+        d = Dienst(k, Speicher(k.zustand_dir, "datei"), Einstellungen(k.zustand_dir), "raum/9.9.9-test",
+                   ssl_kontext=att.client_ssl(), rng=random.Random(3), log=lambda m: print(m, flush=True))
+        d.min_poll_s = 0.2
+        d.offline = (1, 3)
+        d.sperre_zeiten = (1, 3)
+        return d
+    d = dienst_bauen()
+    ui = web.AppRunner(app_bauen(d, UI), access_log=None, shutdown_timeout=1.0)
     await ui.setup()
     await web.TCPSite(ui, "127.0.0.1", UI).start()
     stop = asyncio.Event()
@@ -170,6 +174,11 @@ async def main():
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
+    async def listen(request):
+        att.listen = (await request.json())["listen"]          # 3193: z. B. eine lange Einkaufsliste mit Rubriken
+        d.jetzt_abfragen()
+        return web.json_response({"ok": True})
+
     async def erledigt_setzen(request):
         jetzt = time.time()           # rest_s -> fester Zeitpunkt, die Attrappe rechnet bei jeder Abfrage die Restzeit neu
         att.listen[-1]["erledigt"] = [dict({k: v for k, v in e.items() if k != "rest_s"}, ende=jetzt + e["rest_s"])
@@ -233,14 +242,32 @@ async def main():
         return web.json_response({"ok": True})
 
     ws_version = [None]
-    schnappschuss = d.schnappschuss
 
-    def schnappschuss_test():
-        s = schnappschuss()
-        if ws_version[0]:
-            s["version"] = ws_version[0]
-        return s
-    d.schnappschuss = schnappschuss_test
+    def version_umleiten(d):
+        schnappschuss = d.schnappschuss
+
+        def schnappschuss_test():
+            s = schnappschuss()
+            if ws_version[0]:
+                s["version"] = ws_version[0]
+            return s
+        d.schnappschuss = schnappschuss_test
+    version_umleiten(d)
+
+    async def neustart(request):
+        # 3193: Neustart von saga-raum nachstellen - Dienst und Oberflaeche beenden, mit demselben Zustandsordner (Token,
+        # einstellungen.json) neu starten. Die Seite verbindet sich danach selbst wieder (WebSocket).
+        nonlocal d, ui
+        await d.beenden()
+        await ui.cleanup()
+        rechner["cmds"].append({"cmd": "_neustart"})
+        d = dienst_bauen()
+        version_umleiten(d)
+        ui = web.AppRunner(app_bauen(d, UI), access_log=None, shutdown_timeout=1.0)
+        await ui.setup()
+        await web.TCPSite(ui, "127.0.0.1", UI).start()
+        d.starten()
+        return web.json_response({"ok": True})
 
     async def version(request):
         # 3086: Update des Dienstes nachstellen (neue Version im Zustand und in der ausgelieferten index.html); "ws" meldet
@@ -278,6 +305,8 @@ async def main():
     app.router.add_post("/bruecke", bruecke)
     app.router.add_get("/bruecke_stand", bruecke_stand)
     app.router.add_post("/duck", duck)
+    app.router.add_post("/neustart", neustart)
+    app.router.add_post("/listen", listen)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()
     await web.TCPSite(ctl, "127.0.0.1", CTL).start()

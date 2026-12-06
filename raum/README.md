@@ -157,7 +157,14 @@ mit getrennten Rechten:
 Die Sockets legt systemd an (`saga-raum-rechner-audio.socket`: Gruppe `saga-raum-audio`, `0660`;
 `saga-raum-rechner-steuer.socket`: Gruppe `saga-raum`, `0660`). Der Rechner prüft zusätzlich den Absender
 (`SO_PEERCRED`): Steuerung nur vom Benutzer `saga-raum`, Audio nur von Mitgliedern von `saga-raum-audio`. Das Mikrofon
-ist nur offen, solange `saga-raum` verbunden, gekoppelt und nicht gesperrt ist.
+ist nur offen, solange `saga-raum` verbunden, gekoppelt und nicht gesperrt ist und das Mikrofon am Display nicht
+ausgeschaltet ist.
+
+**Mikrofon aus (3193):** Den Mikrofon-Knopf in der Kopfzeile 3 s halten (ein Ring füllt sich) oder im Menü „Mikrofon
+ausschalten“. `saga-raum` meldet dem Rechner dann `aktiv=false`; der Rechner schickt dem Helfer `mikro an=false`, `arecord`
+endet. Es läuft keine Wake-Word-Auswertung, kein Pegel, nichts geht an Saga. Kurz tippen zeigt nur einen Hinweis,
+`POST /api/zuhoeren` antwortet 409. Der Zustand steht in `<zustand>/einstellungen.json` (`mikro_aus`) und gilt beim nächsten
+Start von `saga-raum` sofort. Timer klingeln weiter (der Rechner spricht auch inaktiv). Wieder ein: 3 s halten oder Menü.
 
 **Datenschutz:** Audio und erkannter Text bleiben im Arbeitsspeicher; keine Dateien, kein Mitschnitt. Ins Journal
 kommen nur Zustände, Fehlertypen und die Antwortzeit (`Sprachantwort 3.66 s nach Satzende (Stille …, Erkennung …,
@@ -268,7 +275,11 @@ Verzug) und meldet sie dem Rechner. `[sprache] sprache` in `raum.toml` gilt nur,
 
 Einstellungen in `[sprache]` von `/etc/saga-raum/raum.toml` (Vorlage `data/raum.toml.example`). Status-Pille: grüner
 Punkt = Mikrofon bereit, pulsierend = hört zu, leerer Ring = Mikrofon aus (Grund im Tooltip: kein Rechner, kein
-Helfer, Modelle laden, nicht aktiv).
+Helfer, Modelle laden, nicht aktiv, am Display ausgeschaltet).
+
+**Kopfzeile (3193):** Noten-Symbol = Player-Karte in „Zuhause“ ein/aus (gedrückt = sichtbar; Punkt = Musik läuft, während sie
+ausgeblendet ist). Ausgeblendet bekommt ohne Home-Assistant-Kacheln die Liste den Platz von „Zuhause“. Gemerkt in
+`einstellungen.json` (`player_aus`). Mikrofon: kurz tippen = zuhören, 3 s halten = aus/an (siehe „Mikrofon aus“).
 
 ## Wiedergabe auf dem Display (3128)
 

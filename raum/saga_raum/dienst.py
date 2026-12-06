@@ -412,7 +412,8 @@ class Dienst:
         self._tok = None              # Token im Arbeitsspeicher: None = noch nicht gelesen, "" = keins
         self.bei_abbruch = None       # wird aufgerufen, wenn der Ablauf unerwartet abbricht (__main__: Dienst beenden)
         self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
-                                       an=bool(getattr(konfig, "sprache_an", False)), log=log)
+                                       an=bool(getattr(konfig, "sprache_an", False)), log=log,
+                                       stumm=self.einst.get("mikro_aus") is True)     # 3193: gilt ab dem Start
         # 3128: Wiedergabe auf dem Display selbst (Saga-Bruecke); das Ducking der Sprachkette senkt dort die Lautstaerke lokal
         self.wiedergabe = Wiedergabe(self, log=log, rng=rng)
         self.sprachkette.lokales_ducking = self.wiedergabe.ducking
@@ -466,12 +467,45 @@ class Dienst:
         except OSError as ex:
             self.log(f"saga-raum: Darstellung nicht gemerkt ({type(ex).__name__})")
 
+    def anzeige(self):
+        """3193: Schalter am Display selbst (einstellungen.json, auch ohne Saga): player_aus = Player-Karte ausgeblendet."""
+        return {"player_aus": self.einst.get("player_aus") is True}
+
+    def _schalter_merken(self, name, wert):
+        """3193: Schalter am Display (mikro_aus, player_aus) in einstellungen.json. Der Wert gilt sofort (auch wenn das
+        Schreiben scheitert, steht er im Speicher); -> gemerkt (bool)."""
+        try:
+            self.einst.setzen(**{name: wert})
+            return True
+        except OSError as ex:
+            self.einst.werte[name] = wert
+            self.log(f"saga-raum: {name} nicht gemerkt ({type(ex).__name__})")
+            return False
+
+    async def mikro_schalten(self, aus):
+        """3193: Mikrofon am Display aus (aus=True) oder wieder an. Wirkt im Dienst: der Rechner bekommt aktiv=false und
+        schliesst die Aufnahme; gemerkt fuer den naechsten Start."""
+        if not isinstance(aus, bool):
+            return 400, {"fehler": "ungültige Anfrage"}
+        gemerkt = self._schalter_merken("mikro_aus", aus)
+        self.sprachkette.stumm_setzen(aus)
+        return 200, {"ok": True, "aus": aus, "gemerkt": gemerkt}
+
+    async def player_anzeigen(self, aus):
+        """3193: Player-Karte in der Kachel Zuhause ausblenden (aus=True) oder wieder einblenden; nur Anzeige, die Player
+        und die Wiedergabe laufen unveraendert weiter."""
+        if not isinstance(aus, bool):
+            return 400, {"fehler": "ungültige Anfrage"}
+        gemerkt = self._schalter_merken("player_aus", aus)
+        self.melden()
+        return 200, {"ok": True, "aus": aus, "gemerkt": gemerkt}
+
     def schnappschuss(self):
         return {"v": 1, "version": self.version, "ansicht": self.ansicht(), "jetzt": time.time(),
                 "einrichtung": {"adresse": self.adresse, "fest": bool(self.k.saga_adresse), "wlan": bool(self.k.wlan_befehl)},
                 "kopplung": self.kopplung, "konto": self.konto, "zustand": self.zustand, "sperre": self.sperre,
                 "offline": self.offline_info, "timer": self.timer, "hinweis": self.hinweis, "player_befehl": self.player_befehl,
-                "start_hinweis": self.start_hinweis, "darstellung": self.darstellung(),
+                "start_hinweis": self.start_hinweis, "darstellung": self.darstellung(), "anzeige": self.anzeige(),
                 "sprache": self.sprachkette.schnappschuss(), "wiedergabe": self.wiedergabe.schnappschuss()}
 
     def beobachten(self, fn):

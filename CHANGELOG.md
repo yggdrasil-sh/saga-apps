@@ -8,6 +8,21 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Kopfzeile mit Noten-Schalter und Mikrofon aus (3193):** Neben Konto, Mikrofon und Zahnrad steht ein Noten-Symbol:
+  Tippen blendet die Player-Karte in „Zuhause“ aus bzw. wieder ein (gedrückt = sichtbar, in der Akzentfarbe des Themes hinterlegt,
+  `aria-pressed`). Ausgeblendet zählen die Player für das Raster nicht: ohne Home-Assistant-Kacheln verschwindet „Zuhause“ und die
+  Einkaufsliste wächst über die frei werdenden Felder; mit HA bleibt „Zuhause“, nur ohne Player, und wächst nicht mehr für Musik.
+  Der Player erscheint nicht von selbst, wenn Musik startet; ein kleiner Punkt am Noten-Symbol zeigt dann „es läuft was“.
+  „Zeig den Player“ per Sprache öffnet das Vollbild weiterhin. Findet eine leere Kachel „Zuhause“ keinen einzelnen Nachbarn mit
+  gleicher Spanne, wachsen jetzt mehrere Nachbarn, die zusammen genau ihre Spanne abdecken (z. B. Termine und Liste über einer
+  breiten Zuhause-Kachel). Der Mikrofon-Knopf hat zwei Funktionen: kurz tippen = zuhören, 3 s halten = Mikrofon aus (ein Ring füllt
+  sich, bei „Bewegung reduzieren“ in Stufen; vorher loslassen tut nichts). Halten geht auch mit echtem Touch: der Knopf
+  wertet Touch-Ereignisse aus, ein frühes `pointercancel` des Browsers bricht das Halten nicht ab, kein Kontextmenü. Aus heißt aus: `saga-raum` schickt dem Sprach-Rechner
+  `aktiv=false`, der Audio-Helfer beendet `arecord`, es gibt weder Wake Word noch Pegel noch Audio an Saga; das Symbol ist rot mit
+  Strich, daneben „Mikrofon aus“, ein Tipp zeigt nur einen Hinweis. Wieder ein: 3 s halten oder im Menü (Zahnrad) „Mikrofon
+  einschalten“ (auch für Tastatur und Vorleser). Beide Schalter merkt sich der Dienst in `einstellungen.json` (`mikro_aus`,
+  `player_aus`); sie gelten nach einem Neustart sofort, das Mikrofon öffnet sich dabei nie kurz. Timer klingeln auch bei
+  ausgeschaltetem Mikrofon. Kein Server-Teil nötig.
 - **Raumdisplay: Player als Wisch-Karussell (3191):** Die Kachel „Zuhause“ zeigt die freigegebenen Player nicht mehr untereinander,
   sondern als EINE Karte, durch die man nach links/rechts wischt; darunter Pfeile ‹ › (mit Namen für Vorleser) und Punkte, mit
   einem Player keins davon. Reihenfolge stabil (eigener Lautsprecher zuerst, dann wie Saga liefert, nie nach Zustand). Vorne steht

@@ -589,11 +589,13 @@ async def hoert(ra, d):
 
 
 @contextlib.asynccontextmanager
-async def kette(ui=False, rechner_da=True):
+async def kette(ui=False, rechner_da=True, vorher=None):
     att = await Attrappe(P_ATT).starten()
     tmp = tempfile.mkdtemp(prefix="raum-sprache-")
     pfad = os.path.join(tmp, "steuer.sock")
     logs = []
+    if vorher:                                   # gemerkte Einstellungen vom letzten Lauf (z. B. 3193 mikro_aus)
+        Einstellungen(tmp).setzen(**vorher)
     k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=tmp, sprache_socket=pfad)
     d = Dienst(k, geheim.Speicher(tmp, "datei", log=logs.append), Einstellungen(tmp), "raum/9.9.9-test",
                ssl_kontext=att.client_ssl(), log=logs.append, rng=random.Random(5))
@@ -613,7 +615,8 @@ async def kette(ui=False, rechner_da=True):
             await asyncio.wait_for(ra.verbunden.wait(), 10)
             ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
                        "stimmen": ["de"], "zustand": "lauschen"})
-            await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["aktiv"], was="aktiv")
+            if not (vorher or {}).get("mikro_aus"):
+                await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["aktiv"], was="aktiv")
             await warte_bis(lambda: d.sprachkette.rechner, was="Status")
         yield att, d, ra, logs
     finally:
@@ -1538,4 +1541,204 @@ def test_kette_nachlesen_ablauf_sperre_und_alter_server():
             d.jetzt_abfragen()
             await warte_bis(lambda: sk.nachlesen is None and d.ansicht() == "gesperrt", timeout=5, was="Sperre")
             att.aufheben()
+    run(t())
+
+
+# --- Mikrofon am Display aus (3193) --------------------------------------------------------------------------------------
+def test_kette_mikro_aus_per_knopf_und_wieder_an():
+    """3193: POST /api/mikro {aus: true} -> Rechner inaktiv (Aufnahme zu), laufendes Zuhoeren endet, Tipp = 409 ohne Befehl an den
+    Rechner, gemerkt in einstellungen.json; {aus: false} -> wieder aktiv. Unsinn -> 400. Timer klingeln weiter."""
+    async def t():
+        async with kette(ui=True) as (att, d, ra, logs):
+            o = {"Origin": UI, "Content-Type": "application/json"}
+            await hoert(ra, d)                                      # mitten im Zuhoeren ausschalten
+            n_ab = len(ra.letzte("abbrechen"))
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/mikro", data='{"aus": "ja"}', headers=o) as r:
+                    assert r.status == 400
+                async with s.post(UI + "/api/mikro", data='{"aus": true}', headers=o) as r:
+                    assert r.status == 200 and (await r.json()) == {"ok": True, "aus": True, "gemerkt": True}
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is False, was="inaktiv")
+            assert d.sprachkette.phase == "ruhe" and len(ra.letzte("abbrechen")) == n_ab + 1
+            sp = d.schnappschuss()["sprache"]
+            assert sp["stumm"] is True and sp["mikro"] == "aus" and sp["grund"] == "stumm"
+            assert json.load(open(os.path.join(d.k.zustand_dir, "einstellungen.json")))["mikro_aus"] is True
+            assert any("Mikrofon am Display ausgeschaltet" in z for z in logs)
+            n_zu = len(ra.letzte("zuhoeren"))
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/zuhoeren", data="{}", headers=o) as r:
+                    assert r.status == 409 and (await r.json())["grund"] == "stumm"
+            assert len(ra.letzte("zuhoeren")) == n_zu                # kein Zuhoeren an den Rechner
+            # Nachzuegler des Rechners (Wake Word kurz vor dem Ausschalten): nichts hoert zu, kein Text geht an Saga
+            n_sp = att.zahl("/sprache")
+            ra.senden({"ev": "wach"})
+            ra.senden({"ev": "text", "text": "geheim"})
+            await asyncio.sleep(0.3)
+            assert d.sprachkette.phase == "ruhe" and att.zahl("/sprache") == n_sp and d.sprachkette.erkannt == ""
+            # andere Aenderungen (Sprache vom Server) lassen das Mikrofon aus
+            att.zustand_extra = {"sprache": "en"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["sprache"] == "en", was="Sprache")
+            assert all(e["aktiv"] is False for e in ra.letzte("einstellen")[-2:])
+            # Timer laufen und klingeln weiter (der Rechner spricht auch inaktiv)
+            d.timer.append({"id": "t1", "name": "Tee", "ende": time.time() + 0.3, "dauer": 1})
+            await warte_bis(lambda: [c for c in ra.letzte("sagen") if c.get("ton") == "wecker"], timeout=5, was="Wecker")
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/mikro", data='{"aus": false}', headers=o) as r:
+                    assert r.status == 200
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is True, was="wieder aktiv")
+            assert d.schnappschuss()["sprache"]["mikro"] == "bereit"
+            assert json.load(open(os.path.join(d.k.zustand_dir, "einstellungen.json")))["mikro_aus"] is False
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/zuhoeren", data="{}", headers=o) as r:
+                    assert r.status == 200
+            assert len(ra.letzte("zuhoeren")) == n_zu + 1
+    run(t())
+
+
+def test_kette_mikro_aus_gilt_ab_dem_start():
+    """3193: gemerktes mikro_aus -> schon die erste Einstellung an den Rechner ist aktiv=false (nie kurz offen)."""
+    async def t():
+        async with kette(vorher={"mikro_aus": True}) as (att, d, ra, logs):
+            await warte_bis(lambda: ra.letzte("einstellen"), was="einstellen")
+            await asyncio.sleep(0.5)                                  # mehrere /zustand-Runden
+            assert ra.letzte("einstellen") and all(e["aktiv"] is False for e in ra.letzte("einstellen"))
+            assert d.schnappschuss()["sprache"]["grund"] == "stumm"
+            await d.mikro_schalten(False)
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is True, was="aktiv")
+    run(t())
+
+
+def test_kette_mikro_aus_behaelt_karte_zum_nachlesen():
+    """3193: Mikrofon aus ist kein Sperren: die Karte zum Nachlesen bleibt stehen."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            d.sprachkette.nachlesen = {"id": "k1", "titel": "Tee", "zutaten": ["Wasser"], "schritte": [], "hinweis": "",
+                                       "texte": {}, "lang": "de", "bis": time.time() + 600}
+            await d.mikro_schalten(True)
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is False, was="inaktiv")
+            assert d.sprachkette.nachlesen is not None
+    run(t())
+
+
+def test_player_anzeige_gemerkt_und_im_zustand():
+    """3193: Noten-Schalter - player_aus im Schnappschuss (anzeige), gemerkt fuer den naechsten Start, Unsinn -> 400."""
+    async def t():
+        async with kette(ui=True) as (att, d, ra, logs):
+            assert d.schnappschuss()["anzeige"] == {"player_aus": False}
+            o = {"Origin": UI, "Content-Type": "application/json"}
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/player_anzeige", data='{"aus": 1}', headers=o) as r:
+                    assert r.status == 400
+                async with s.post(UI + "/api/player_anzeige", data='{"aus": true}', headers=o) as r:
+                    assert r.status == 200
+                async with s.post(UI + "/api/player_anzeige", data='{"aus": true}', headers={"Content-Type": "application/json"}) as r:
+                    assert r.status == 403                             # ohne Origin (fremde Seite): nie
+            assert d.schnappschuss()["anzeige"] == {"player_aus": True}
+            tmp = d.k.zustand_dir
+        d2 = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
+                    Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
+        assert d2.anzeige() == {"player_aus": True} and d2.sprachkette.stumm is False
+    run(t())
+
+
+class ZaehlWach(Wach):
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+
+    def score(self, x):
+        self.n += 1
+        return super().score(x)
+
+
+def test_mikro_aus_schliesst_die_aufnahme_wirklich(tmp_path):
+    """3193, Ende zu Ende im Python-Dienst: saga-raum (Dienst) -> echter Rechner -> echter Audio-Helfer mit arecord-Attrappe.
+    Aus: der arecord-Prozess endet, kein Audio mehr, keine Wake-Word-Auswertung (score wird nicht mehr gerufen), Zuhoeren
+    geht nicht. Neustart von saga-raum: bleibt aus (Aufnahme startet nie). Wieder an: Aufnahme laeuft, Wake Word erkannt."""
+    from saga_raum.audio_helfer import Helfer
+    audio_pfad, steuer_pfad = str(tmp_path / "audio.sock"), str(tmp_path / "steuer.sock")
+    zustand = str(tmp_path / "zustand")
+    os.makedirs(zustand, mode=0o700)
+    flagge, pids = tmp_path / "wach", tmp_path / "pids"
+    # arecord-Attrappe: 80-ms-Bloecke, mit Flagge Bloecke voller WACH (Wake Word der Attrappe); jede Aufnahme schreibt ihre PID
+    aufnahme = [sys.executable, "-c", "import os,sys,time\n"
+                f"open({str(pids)!r},'a').write(str(os.getpid())+chr(10))\n"
+                "z=(0).to_bytes(2,'little',signed=True)*1280\n"
+                f"w=({WACH}).to_bytes(2,'little',signed=True)*1280\n"
+                f"while True:\n sys.stdout.buffer.write(w if os.path.exists({str(flagge)!r}) else z); sys.stdout.flush(); time.sleep(0.04)"]
+    wach = ZaehlWach()
+    r = rmod.Rechner(dict(rmod.STANDARD), log=lambda m: None, peer_pruefen=False)
+    r.m = rmod.Modelle(wach=wach, stt=Stt(), stimmen={"de": Stimme()})
+    a_srv, s_srv = rmod._binden(audio_pfad), rmod._binden(steuer_pfad)
+    for args in ((a_srv, "helfer"), (s_srv, "steuer")):
+        threading.Thread(target=r.annehmen, args=args, daemon=True).start()
+    threading.Thread(target=r.lauf, daemon=True).start()
+    h = Helfer(audio_pfad, aufnahme=aufnahme, wiedergabe=lambda rate: [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+               log=lambda m: None)
+    threading.Thread(target=h.lauf, daemon=True).start()
+
+    def lebt(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        with open(f"/proc/{pid}/stat") as f:                       # Zombie zaehlt als beendet
+            return f.read().split(") ")[-1][0] != "Z"
+
+    def alle_pids():
+        return [int(x) for x in pids.read_text().split()] if pids.exists() else []
+
+    async def starten(att, logs):
+        k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=zustand, sprache_socket=steuer_pfad)
+        d = Dienst(k, geheim.Speicher(zustand, "datei", log=logs.append), Einstellungen(zustand), "raum/9.9.9-test",
+                   ssl_kontext=att.client_ssl(), log=logs.append, rng=random.Random(5))
+        d.min_poll_s, d.zustand_s, d.offline, d.sperre_zeiten = 0.01, 0.2, (0.05, 0.2), (0.05, 0.4)
+        d.starten()
+        return d
+
+    async def t():
+        att = await Attrappe(P_ATT).starten()
+        logs = []
+        d = await starten(att, logs)
+        try:
+            await warte_bis(lambda: d.kopplung and d.kopplung.get("status") == "wartet", was="Kopplung")
+            att.einloesen()
+            await warte_bis(lambda: d.sprachkette.mikro()[0] == "bereit", timeout=15, was="Mikrofon bereit")
+            await warte_bis(lambda: h._mikro is not None and wach.n > 5, was="Aufnahme und Wake Word laufen")
+            p = h._mikro
+            # --- aus
+            assert (await d.mikro_schalten(True))[0] == 200
+            await warte_bis(lambda: h._mikro is None and p.poll() is not None, was="arecord beendet")
+            await warte_bis(lambda: r.zustand == "aus" and r.aktiv is False, was="Rechner aus")
+            assert not [x for x in alle_pids() if lebt(x)]
+            n = wach.n
+            flagge.write_text("1")                                     # auch "gesprochenes Wake Word" bleibt ungehoert
+            await asyncio.sleep(1.5)
+            assert wach.n == n and r.zaehler["wach"] == 0 and h._mikro is None and d.sprachkette.phase == "ruhe"
+            assert (await d.zuhoeren())[0] == 409
+            await asyncio.sleep(0.3)
+            assert r.zustand == "aus" and h._mikro is None
+            # --- Neustart von saga-raum: bleibt aus
+            await d.beenden()
+            n_pids = len(alle_pids())
+            d = await starten(att, logs)
+            await warte_bis(lambda: d.phase == "betrieb" and d.sprachkette.rechner, timeout=15, was="wieder verbunden")
+            await asyncio.sleep(1.5)
+            assert d.sprachkette.stumm is True and h._mikro is None and len(alle_pids()) == n_pids and wach.n == n
+            assert r.aktiv is False and r.zustand == "aus"
+            # --- wieder an: Aufnahme und Wake Word laufen
+            flagge.unlink()
+            assert (await d.mikro_schalten(False))[0] == 200
+            await warte_bis(lambda: h._mikro is not None and wach.n > n + 5, was="Aufnahme wieder an")
+            flagge.write_text("1")
+            await warte_bis(lambda: r.zaehler["wach"] >= 1, was="Wake Word erkannt")
+            await warte_bis(lambda: d.sprachkette.phase == "hoert", was="Sprachkette hoert")
+        finally:
+            await d.beenden()
+            await att.stoppen()
+            h.anhalten()
+            r.halt.set()
+            for s in (a_srv, s_srv):
+                s.close()
     run(t())

@@ -195,6 +195,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/rueckgaengig", aktion(lambda b: dienst.rueckgaengig(b.get("undo"))))
     r.add_post("/api/aktion", aktion(lambda b: dienst.aktion(b.get("id"))))
     r.add_post("/api/zuhoeren", aktion(lambda b: dienst.zuhoeren()))
+    r.add_post("/api/mikro", aktion(lambda b: dienst.mikro_schalten(b.get("aus"))))            # 3193: Mikrofon am Display aus/an
+    r.add_post("/api/player_anzeige", aktion(lambda b: dienst.player_anzeigen(b.get("aus"))))  # 3193: Player-Karte aus/ein
     r.add_post("/api/sprache_zu", aktion(lambda b: dienst.sprache_schliessen()))
     r.add_post("/api/nachlesen_zu", aktion(lambda b: dienst.nachlesen_schliessen(b.get("id"))))
     r.add_post("/api/timer_stopp", aktion(lambda b: dienst.timer_stoppen(b.get("id"))))

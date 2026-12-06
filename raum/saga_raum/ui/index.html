@@ -21,8 +21,16 @@
     <span id="ort" class="ort">Raumdisplay</span>
     <span class="kopf-rechts">
       <span class="pille" id="pille"><span class="punkt" id="punkt" role="img" aria-label="Mikrofon aus"></span><span id="pille-text">Startet …</span></span>
+      <!-- 3193: Noten = Player-Karte in Zuhause ein/aus (gedrueckt = sichtbar); Punkt = es laeuft Musik, waehrend sie ausgeblendet ist -->
+      <button type="button" class="rund noten-knopf" id="noten-knopf" aria-pressed="true" aria-label="Player anzeigen" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span class="noten-punkt" id="noten-punkt" hidden></span>
+      </button>
+      <!-- 3193: Mikrofon - kurz tippen = zuhoeren, 3 s halten = Mikrofon aus/an (Ring fuellt sich); aus: rot mit Strich -->
+      <span class="mikro-aus-text" id="mikro-aus-text" hidden>Mikrofon aus</span>
       <button type="button" class="rund mikro-knopf" id="mikro-knopf" aria-label="Sprechen" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/><path class="mikro-strich" d="M3.5 3.5l17 17"/></svg>
+        <svg class="halte-ring" id="halte-ring" viewBox="0 0 64 64" aria-hidden="true" hidden><circle class="halte-bahn" cx="32" cy="32" r="29"/><circle class="halte-lauf" id="halte-lauf" cx="32" cy="32" r="29" pathLength="100"/></svg>
       </button>
       <button type="button" class="rund" id="menue-knopf" aria-label="Einstellungen">⚙</button>
     </span>
@@ -194,6 +202,7 @@
       <dt>Version</dt><dd id="m-version">–</dd>
     </dl>
     <div class="knopfreihe senkrecht">
+      <button type="button" class="knopf" id="m-mikro" hidden>Mikrofon ausschalten</button>
       <button type="button" class="knopf" id="m-wlan" hidden>WLAN einrichten</button>
       <button type="button" class="knopf gefahr" id="m-trennen" hidden>Das bin ich nicht – trennen</button>
       <button type="button" class="knopf" id="m-schliessen">Schließen</button>

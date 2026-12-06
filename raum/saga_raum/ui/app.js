@@ -353,6 +353,8 @@
   // Leere Zuhause-Kachel (kein HA, nichts freigegeben, aelterer Server): nicht als leere Flaeche stehen lassen - ein Nachbar
   // waechst hinein: zuerst der direkt darueber mit gleicher Spaltenspanne (Listen und Termine profitieren am meisten von
   // Hoehe), sonst der darunter, sonst links/rechts mit gleicher Zeilenspanne. Ohne solchen Nachbarn bleibt sie mit Hinweis.
+  // 3193: Gibt es keinen solchen Nachbarn, wachsen mehrere hinein, die buendig an einer Seite liegen und zusammen genau ihre
+  // Spanne abdecken (z. B. Zuhause ueber die ganze Breite unten, darueber Termine und Liste) - in derselben Reihenfolge der Seiten.
   function rasterOhneLeeres(kacheln, leer) {
     const z = kacheln.find((k) => k.typ === "zuhause");
     if (!z || !leer) return { kacheln, hinweis: !!z };
@@ -361,9 +363,22 @@
       || rest.find((k) => k.x === z.x && k.w === z.w && k.y === z.y + z.h)
       || rest.find((k) => k.y === z.y && k.h === z.h && k.x + k.w === z.x)
       || rest.find((k) => k.y === z.y && k.h === z.h && k.x === z.x + z.w);
-    if (!n) return { kacheln, hinweis: true };
-    const g = n.x === z.x ? { y: Math.min(n.y, z.y), h: n.h + z.h } : { x: Math.min(n.x, z.x), w: n.w + z.w };
-    return { kacheln: rest.map((k) => (k === n ? Object.assign({}, k, g) : k)), hinweis: false };
+    if (n) {
+      const g = n.x === z.x ? { y: Math.min(n.y, z.y), h: n.h + z.h } : { x: Math.min(n.x, z.x), w: n.w + z.w };
+      return { kacheln: rest.map((k) => (k === n ? Object.assign({}, k, g) : k)), hinweis: false };
+    }
+    const innenX = (k) => k.x >= z.x && k.x + k.w <= z.x + z.w, innenY = (k) => k.y >= z.y && k.y + k.h <= z.y + z.h;
+    const seiten = [
+      [rest.filter((k) => innenX(k) && k.y + k.h === z.y), (k) => k.w, z.w, (k) => ({ h: k.h + z.h })],
+      [rest.filter((k) => innenX(k) && k.y === z.y + z.h), (k) => k.w, z.w, (k) => ({ y: z.y, h: k.h + z.h })],
+      [rest.filter((k) => innenY(k) && k.x + k.w === z.x), (k) => k.h, z.h, (k) => ({ w: k.w + z.w })],
+      [rest.filter((k) => innenY(k) && k.x === z.x + z.w), (k) => k.h, z.h, (k) => ({ x: z.x, w: k.w + z.w })],
+    ];
+    for (const [gruppe, mass, soll, neu] of seiten) {       // Ueberlappung schliesst rasterLayout aus: Summe = Spanne heisst lueckenlos
+      if (!gruppe.length || gruppe.reduce((a, k) => a + mass(k), 0) !== soll) continue;
+      return { kacheln: rest.map((k) => (gruppe.includes(k) ? Object.assign({}, k, neu(k)) : k)), hinweis: false };
+    }
+    return { kacheln, hinweis: true };
   }
   // 3051: Spielt oder pausiert ein Player und die Kachel "Zuhause" ist nur ein Feld hoch, nimmt sie dem direkt darueber
   // liegenden Nachbarn mit gleicher Spaltenspanne (Liste, Termine) ein Feld ab - fuer Cover, Fortschritt und Knoepfe. Ohne
@@ -378,19 +393,28 @@
   const MEDIEN_HALTEN_MS = 10000;
   let mWachsBis = 0, mWachsTimer = 0;
   let rasterMarke = "";
+  // 3193: Noten-Schalter in der Kopfzeile - Player-Karte ausgeblendet (gemerkt im Dienst, einstellungen.json). Ausgeblendet
+  // zaehlen die Player fuer das Raster nicht: ohne HA wird Zuhause leer (ein Nachbar waechst hinein, die Liste bekommt den Platz),
+  // mit HA bleibt Zuhause ohne Player, und die Kachel waechst nie fuer Musik. Bis der Dienst den neuen Wert meldet, gilt der lokale.
+  let playerAusLokal = null;
+  function playerAus() {
+    if (playerAusLokal !== null) return playerAusLokal;
+    return !!(S && S.anzeige && S.anzeige.player_aus === true);
+  }
   function rasterAnwenden(z) {
     const l = rasterLayout(z.layout);
-    const leer = !(z.aktionen || []).length && !(z.ha_anzeigen || []).length && !(z.medien || []).length;
+    const medien = playerAus() ? [] : (z.medien || []);
+    const leer = !(z.aktionen || []).length && !(z.ha_anzeigen || []).length && !medien.length;
     const ohne = rasterOhneLeeres(l.kacheln, leer);
     const hinweis = ohne.hinweis;
     // 3051: die zusaetzliche Zeile gibt es nur, solange wirklich etwas spielt (oder Saga den Player fuers Ducking pausiert hat) - nicht bei
     // pausiert/bereit; Zurueckschrumpfen erst nach MEDIEN_HALTEN_MS ohne Spieler (kein Flattern bei kurzen Pausen)
-    const spielt = (z.medien || []).some((m) => m.zustand === "playing" || m.zustand === "buffering" || m.geduckt === true);
+    const spielt = medien.some((m) => m.zustand === "playing" || m.zustand === "buffering" || m.geduckt === true);
     if (spielt) mWachsBis = Date.now() + MEDIEN_HALTEN_MS;
     const wachsen = spielt || Date.now() < mWachsBis;
     clearTimeout(mWachsTimer);
     if (!spielt && wachsen) mWachsTimer = setTimeout(() => { if (S && S.zustand && S.ansicht === "ruhe") rasterAnwenden(S.zustand); }, mWachsBis - Date.now() + 50);
-    const kacheln = wachsen && (z.medien || []).length ? rasterMitMedien(ohne.kacheln) : ohne.kacheln;
+    const kacheln = wachsen && medien.length ? rasterMitMedien(ohne.kacheln) : ohne.kacheln;
     const marke = JSON.stringify([l.spalten, l.zeilen, kacheln, hinweis && leer]);
     if (marke === rasterMarke) return;
     rasterMarke = marke;
@@ -749,14 +773,15 @@
     return k;
   }
   function medienZeichnen(z) {
-    const box = $("medien"), liste = mOrdnen(z.medien || []);
-    box.hidden = !liste.length;
+    const box = $("medien"), liste = mOrdnen(z.medien || []), aus = playerAus();
+    box.hidden = !liste.length || aus;
     const hatHa = !!((z.aktionen || []).length || (z.ha_anzeigen || []).length);
     box.classList.toggle("mit-ha", hatHa);
-    setText("ha-titel", !hatHa && liste.length ? "Jetzt läuft" : "Zuhause");
+    setText("ha-titel", !hatHa && liste.length && !aus ? "Jetzt läuft" : "Zuhause");
     // Lautstaerke, Zufall, Wiederholen und "Als Naechstes" stehen nicht in der Marke: player.js setzt sie in place (ein Regler, der gerade
-    // gezogen wird, darf nie neu gebaut werden)
-    const marke = JSON.stringify(liste.map((m) => [m.id, m.name, mZ(m), m.erreichbar, m.titel, m.kuenstler, m.album, m.serie, m.staffel, m.folge,
+    // gezogen wird, darf nie neu gebaut werden). 3193: ausgeblendet steht keine Karte im DOM (nichts Verborgenes zum Antippen); player.js
+    // kennt die Player trotzdem (patch), damit "Zeig den Player" das Vollbild wie bisher oeffnet.
+    const marke = aus ? "aus" : JSON.stringify(liste.map((m) => [m.id, m.name, mZ(m), m.erreichbar, m.titel, m.kuenstler, m.album, m.serie, m.staffel, m.folge,
       m.app, m.funktionen, m.cover, m.dauer != null, m.lautstaerke != null, m.kann, m.deckel, m.eigen === true]));
     const jetzt = performance.now();
     for (const m of liste) {                                  // Fortschritt: Wert der Antwort, danach am Client weitergezaehlt
@@ -769,8 +794,9 @@
     for (const id of [...mStand.keys()]) if (!liste.some((m) => m.id === id)) mStand.delete(id);
     if (marke !== mMarke && !(window.RaumPlayer && window.RaumPlayer.haelt())) {
       mMarke = marke;
-      if (window.RaumPlayer) window.RaumPlayer.karussell(box, liste, mKarte);
-      else { leeren(box); liste.forEach((m) => box.appendChild(mKarte(m))); }
+      const karten = aus ? [] : liste;
+      if (window.RaumPlayer) window.RaumPlayer.karussell(box, karten, mKarte);
+      else { leeren(box); karten.forEach((m) => box.appendChild(mKarte(m))); }
       for (const [id, e] of [...mErwartet]) if (!liste.some((m) => m.id === id) || e.bis <= Date.now()) mErwartet.delete(id);
     }
     medienTick();
@@ -1034,7 +1060,24 @@
     const mt = mikro === "aus" && sp.grund_text ? "Mikrofon aus: " + sp.grund_text : MIKRO_TEXT[mikro];
     punkt.setAttribute("aria-label", mt);
     punkt.title = mt;
-    zeigen("mikro-knopf", mikro === "bereit" && (a === "ruhe" || a === "offline"));
+    // 3193: Mikrofon-Knopf auch, wenn es am Display aus ist (zum Einschalten halten), waehrend des Haltens und kurz nach dem Umschalten
+    // (bis der Rechner "bereit" meldet, soll er nicht verschwinden); aus = rot mit Strich, daneben "Mikrofon aus"
+    const stumm = sp.stumm === true, kopfOk = a === "ruhe" || a === "offline";
+    const mk = $("mikro-knopf");
+    zeigen("mikro-knopf", kopfOk && (mikro === "bereit" || stumm || MK.id !== null || Date.now() < MK.nachBis));
+    mk.classList.toggle("stumm", stumm);
+    mk.setAttribute("aria-label", stumm ? "Mikrofon ist aus. 3 Sekunden halten schaltet es ein." : "Sprechen. 3 Sekunden halten schaltet das Mikrofon aus.");
+    zeigen("mikro-aus-text", kopfOk && stumm);
+    zeigen("m-mikro", kopfOk && (stumm || sp.grund !== "aus"));
+    setText("m-mikro", stumm ? "Mikrofon einschalten" : "Mikrofon ausschalten");
+    // 3193: Noten-Schalter nur im Ruhezustand und nur, wenn Saga Player liefert; Punkt = Musik laeuft, waehrend der Player aus ist
+    const z = S.zustand || {}, ml = z.medien || [], aus = playerAus();
+    zeigen("noten-knopf", a === "ruhe" && ml.length > 0);
+    const laeuft = aus && ml.some((m) => m.erreichbar && (m.geduckt === true || mZ(m) === "playing" || mZ(m) === "buffering"));
+    zeigen("noten-punkt", laeuft);
+    const nk = $("noten-knopf");
+    nk.setAttribute("aria-pressed", aus ? "false" : "true");
+    nk.setAttribute("aria-label", "Player anzeigen" + (laeuft ? " – Musik läuft" : ""));
     $("pille").classList.toggle("warnung", a === "offline" || a === "gesperrt");
     const mOrt = k && (k.name || k.raum);           // 3077: ohne eigenen Namen (Saga ab 3056 schickt "") der Raum
     setText("m-konto", k ? (k.besitzer_name || "–") + (mOrt ? " · " + mOrt : "") : "Nicht gekoppelt");
@@ -1115,6 +1158,7 @@
   function zeichnen(s) {
     const vorher = S && S.ansicht;
     S = s;
+    if (playerAusLokal !== null && s.anzeige && s.anzeige.player_aus === playerAusLokal) playerAusLokal = null;
     if (typeof s.jetzt === "number") versatz = s.jetzt * 1000 - Date.now();
     const a = ANSICHTEN.includes(s.ansicht) ? s.ansicht : "start";
     $("seite").dataset.ansicht = a;
@@ -1298,9 +1342,14 @@
     $("koppeln-neu").addEventListener("click", () => post("/api/neu_koppeln", {}));
     $("gekoppelt-weiter").addEventListener("click", () => post("/api/weiter", {}));
     $("gekoppelt-trennen").addEventListener("click", () => post("/api/trennen", {}));
-    $("mikro-knopf").addEventListener("click", async () => {
-      const r = await post("/api/zuhoeren", {});
-      if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
+    mikroKnopfBinden($("mikro-knopf"));
+    $("m-mikro").addEventListener("click", () => { $("menue").hidden = true; mikroSchalten(!mikroStumm()); });
+    $("noten-knopf").addEventListener("click", async () => {
+      const neu = !playerAus();
+      playerAusLokal = neu;
+      if (S) zeichnen(S);
+      const r = await post("/api/player_anzeige", { aus: neu });
+      if (!r.ok) { playerAusLokal = null; if (S) zeichnen(S); toast(r.d.fehler || "Nicht möglich."); }
     });
     $("sprache-zu").addEventListener("click", () => post("/api/sprache_zu", {}));
     $("nl-zu").addEventListener("click", () => post("/api/nachlesen_zu", { id: $("v-nachlesen").dataset.id || "" }));
@@ -1340,6 +1389,115 @@
       dialogZu("eintrag", ["feld-eintrag"]);
       toast("„" + text.trim() + "“ hinzugefügt", r.d.undo || null);
     });
+  }
+
+  // --- Mikrofon-Knopf (3193): kurz tippen = zuhoeren, HALTEN_MS halten = Mikrofon aus bzw. wieder an ------------------------
+  // Waehrend des Haltens fuellt sich ein Ring (ab RING_AB_MS, damit ein Tipp nicht flackert); bei "Bewegung reduzieren" in vier
+  // Stufen statt fliessend. Loslassen nach TIPP_MS, aber vor HALTEN_MS: nichts (auch kein Zuhoeren). Tastatur und Vorleser:
+  // Enter/Leertaste = tippen; Aus/An ueber das Menue (Zahnrad, "Mikrofon ausschalten"). Abgeschaltet wird im Dienst (/api/mikro):
+  // der Rechner schliesst die Aufnahme, das Wake Word ruht - die Oberflaeche zeigt nur den Zustand.
+  const HALTEN_MS = 3000, TIPP_MS = 500, RING_AB_MS = 150, NACH_MS = 4000;
+  const MK = { id: null, t0: 0, fertig: false, takt: 0, nachBis: 0, stand: -1, touch: null };   // touch: Kennung des Fingers
+  function ruhigeBewegung() {
+    return document.documentElement.hasAttribute("data-ruhig") || (!!window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function mikroStumm() { return !!(S && S.sprache && S.sprache.stumm === true); }
+  function ringSetzen(f) {                       // f: 0..1, null = Ring weg (SVG kennt die Eigenschaft hidden nicht: Attribut setzen)
+    const r = $("halte-ring"), mk = $("mikro-knopf");
+    if (f === null) { r.setAttribute("hidden", ""); mk.classList.remove("haelt"); MK.stand = -1; return; }
+    const st = ruhigeBewegung() ? Math.floor(f * 4 + 1e-6) / 4 : f;
+    r.removeAttribute("hidden");
+    mk.classList.add("haelt");
+    if (st === MK.stand) return;
+    MK.stand = st;
+    $("halte-lauf").style.strokeDashoffset = String(100 - 100 * st);
+    r.dataset.stand = String(Math.round(st * 100));
+  }
+  function halteStopp() {
+    clearTimeout(MK.takt);
+    if (window.cancelAnimationFrame) cancelAnimationFrame(MK.takt);
+    MK.takt = 0;
+  }
+  function halteTakt() {
+    if (MK.id === null || MK.fertig) return;
+    const t = performance.now() - MK.t0;
+    if (t >= HALTEN_MS) { halteFertig(); return; }
+    if (t >= RING_AB_MS) ringSetzen(t / HALTEN_MS);
+    MK.takt = ruhigeBewegung() || !window.requestAnimationFrame ? setTimeout(halteTakt, 100) : requestAnimationFrame(halteTakt);
+  }
+  function halteFertig() {
+    MK.fertig = true;
+    halteStopp();
+    ringSetzen(1);
+    mikroSchalten(!mikroStumm());
+  }
+  async function mikroSchalten(aus) {
+    MK.nachBis = Date.now() + NACH_MS;
+    setTimeout(() => { if (S) kopfZeichnen(); }, NACH_MS + 50);
+    const r = await post("/api/mikro", { aus });
+    if (!r.ok) { toast(r.d.fehler || "Nicht möglich."); return r; }
+    toast(aus ? "Mikrofon aus – das Display hört nicht mehr zu." : "Mikrofon an.");
+    return r;
+  }
+  async function mikroTippen() {
+    if (mikroStumm()) { toast("Mikrofon ist aus – zum Einschalten 3 Sekunden halten."); return; }
+    const r = await post("/api/zuhoeren", {});
+    if (!r.ok) toast(r.d.fehler || "Nicht möglich.");
+  }
+  // Zeiger (Maus, Stift, Finger) und Touch-Ereignisse: Ein Finger beginnt mit pointerdown, gleich danach kommt touchstart und
+  // uebernimmt den Zug (MK.touch). Ab dann zaehlen fuer diesen Finger nur touchend/touchcancel: Firefox und Chromium schicken
+  // bei Touch frueh pointercancel/lostpointercapture (Gesten-Erkennung, langes Druecken), das darf das Halten nicht abbrechen.
+  // touchstart mit preventDefault: kein Kontextmenue, keine Auswahl, kein nachgeschobener Mausklick. Ohne Touch-Ereignisse
+  // (Browser schaltet sie ab) bleibt der Weg ueber die Zeiger-Ereignisse.
+  function mikroKnopfBinden(mk) {
+    const beginnen = (id) => {
+      MK.id = id;
+      MK.t0 = performance.now();
+      MK.fertig = false;
+      halteTakt();
+    };
+    const beenden = (abbruch) => {
+      const dauer = performance.now() - MK.t0, fertig = MK.fertig;
+      MK.id = null;
+      MK.touch = null;
+      halteStopp();
+      if (fertig) { setTimeout(() => { if (MK.id === null) ringSetzen(null); }, 400); return; }
+      ringSetzen(null);
+      if (!abbruch && dauer < TIPP_MS) mikroTippen();
+      if (S) kopfZeichnen();
+    };
+    mk.addEventListener("pointerdown", (e) => {
+      if (e.button > 0 || MK.id !== null) return;
+      beginnen(e.pointerId);
+      if (e.pointerType !== "touch") {
+        try { mk.setPointerCapture(e.pointerId); } catch (x) { /* ohne Capture: Verlassen bricht ab (pointercancel) */ }
+      }
+    });
+    const zeigerLos = (e, abbruch) => {
+      if (MK.id === null || MK.touch !== null || e.pointerId !== MK.id) return;
+      beenden(abbruch);
+    };
+    mk.addEventListener("pointerup", (e) => zeigerLos(e, false));
+    mk.addEventListener("pointercancel", (e) => zeigerLos(e, true));
+    mk.addEventListener("lostpointercapture", (e) => zeigerLos(e, true));     // nach pointerup schon erledigt
+    mk.addEventListener("touchstart", (e) => {
+      if (e.cancelable) e.preventDefault();
+      const t = e.changedTouches[0];
+      if (!t || MK.touch !== null) return;
+      if (MK.id === null) beginnen("t" + t.identifier);           // Touch ohne Zeiger-Ereignis: selbst beginnen
+      else if (MK.fertig) return;                                 // anderer Zug schon fertig: nicht uebernehmen
+      MK.touch = t.identifier;                                    // Zug gehoert ab jetzt diesem Finger (t0 bleibt)
+    }, { passive: false });
+    const touchLos = (e, abbruch) => {
+      if (MK.touch === null) return;
+      if (![...e.changedTouches].some((t) => t.identifier === MK.touch)) return;
+      if (e.cancelable) e.preventDefault();                       // kein nachgeschobener Klick
+      beenden(abbruch);
+    };
+    mk.addEventListener("touchend", (e) => touchLos(e, false), { passive: false });
+    mk.addEventListener("touchcancel", (e) => touchLos(e, true), { passive: false });
+    mk.addEventListener("click", (e) => { if (e.detail === 0) mikroTippen(); });    // Tastatur (Enter/Leertaste); Zeiger: pointerup
+    mk.addEventListener("contextmenu", (e) => e.preventDefault());                  // langes Druecken: kein Kontextmenue
   }
 
   // 3054: Beruehrung meldet der Dienst der Helligkeit (kurz heller); gedrosselt, Antwort egal

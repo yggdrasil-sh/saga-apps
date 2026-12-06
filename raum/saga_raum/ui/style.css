@@ -41,6 +41,29 @@ header { display: flex; justify-content: space-between; align-items: center; fon
 .mikro-knopf svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .mikro-knopf svg rect { fill: currentColor; stroke: none; }
 .rund { min-width: 56px; min-height: 56px; border-radius: 50%; border: none; background: var(--flaeche); color: var(--leise); font-size: 30px; line-height: 1; }
+/* 3193: Noten-Schalter (Player-Karte ein/aus; gedrueckt = sichtbar, in der Akzentfarbe des Themes hinterlegt; Punkt = Musik laeuft,
+   waehrend der Player aus ist) und Mikrofon mit Halte-Ring (3 s halten = aus/an; aus = rot mit Strich, daneben "Mikrofon aus").
+   Selektoren mit .rund davor: sie muessen die Theme-Regeln fuer .rund (Pergament: transparent mit Rand) schlagen. */
+.noten-knopf, .mikro-knopf { position: relative; display: inline-grid; place-items: center; padding: 0; }
+.noten-knopf svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rund.noten-knopf[aria-pressed="true"] { background: var(--akzent); color: var(--akzent-text); border-color: transparent; }
+.noten-punkt { position: absolute; top: 6px; right: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--akzent);
+  box-shadow: 0 0 0 2px var(--flaeche); }
+.mikro-knopf { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.mikro-knopf .mikro-strich { display: none; }
+.rund.mikro-knopf.stumm { color: var(--gefahr); background: var(--flaeche); background: color-mix(in srgb, var(--gefahr) 16%, var(--flaeche));
+  box-shadow: inset 0 0 0 2px var(--gefahr); border-color: transparent; }
+.mikro-knopf.stumm svg rect { fill: none; stroke: currentColor; stroke-width: 2; }
+.mikro-knopf.stumm .mikro-strich { display: inline; stroke-width: 2.4; }
+.mikro-aus-text { color: var(--gefahr); font-size: max(15px, 2vh); white-space: nowrap; }
+.mikro-knopf .halte-ring { position: absolute; left: -6px; top: -6px; width: calc(100% + 12px); height: calc(100% + 12px); pointer-events: none;
+  transform: rotate(-90deg); }
+.halte-ring circle { fill: none; stroke-width: 4; }
+.halte-bahn { stroke: var(--linie); }
+.halte-lauf { stroke: var(--akzent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.mikro-knopf.stumm .halte-lauf { stroke: var(--ok); }
+@media (forced-colors: active) { .halte-lauf, .noten-punkt { stroke: Highlight; background: Highlight; forced-color-adjust: none; }
+  .rund.noten-knopf[aria-pressed="true"] { outline: 2px solid Highlight; } }
 
 .ansicht { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .ansicht.mitte { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; text-align: center; }
