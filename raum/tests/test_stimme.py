@@ -173,7 +173,7 @@ def test_cloud_zeitgrenze_erster_satz_alles_lokal_und_spaete_daten_verworfen():
         assert sp["synth_quelle"] == "lokal" and sp["rueckfall"] == "zeit"
 
 
-@pytest.mark.parametrize("grund", ["anbieter", "kontingent", "zu_viele", "schluessel", "alt", "offline"])
+@pytest.mark.parametrize("grund", ["anbieter", "kontingent", "zu_viele", "schluessel", "alt", "offline", "stimme_unbekannt"])
 def test_cloud_fehler_sofort_lokal(grund):
     teile = saetze.teilen(DREI, "de")
     with cloud_rechner(lambda n: {"art": "fehler", "grund": grund}, frist=5.0) as (r, st, h, fd):
@@ -339,6 +339,7 @@ def test_stimme_bereinigen(roh, erwartet):
     (409, {"fehler": "aus"}, "aus"), (409, {"fehler": "kein_schluessel"}, "kein_schluessel"),
     (400, {"fehler": "anfrage"}, "anfrage"), (502, {"fehler": "schluessel"}, "schluessel"), (502, {"fehler": "anbieter"}, "anbieter"),
     (504, {"fehler": "zeit"}, "zeit"), (409, {"detail": {"fehler": "aus"}}, "aus"),
+    (502, {"fehler": "stimme_unbekannt"}, "stimme_unbekannt"),
     (401, {"error": "x", "code": "raum_entkoppelt"}, "anmeldung"), (403, {"error": "x", "code": "raum_gesperrt"}, "anmeldung"),
     (404, {"detail": "Not Found"}, "alt"), (500, {"fehler": "<script>"}, "fehler"),
 ])
@@ -596,6 +597,17 @@ def test_durchlauf_cloud_zu_langsam_lokal_und_abruf_beendet():
         assert len(c.anfragen) == 1 and [a[1] for a in st.aufrufe] == teile
         assert c.abgebrochen == 1 and not k._stimme_tasks                # stimme_stopp hat den Abruf beendet
         assert all(CLOUD not in b for b in h.pcm())
+    run(t())
+
+
+def test_durchlauf_stimme_unbekannt_sofort_lokal_mit_grund():
+    """3172b: Saga meldet sofort stimme_unbekannt -> lokal ohne die 1,5-s-Frist abzuwarten, Grund im Journal."""
+    async def t():
+        r, st, h, c, k, logs = await durchlauf(lambda i: {"grund": "stimme_unbekannt", "status": 502}, frist=5.0)
+        assert len(c.anfragen) == 1 and len(st.aufrufe) == len(saetze.teilen(DREI, "de"))
+        assert r._spiel is None or r._spiel["job"].erster_s < 1.0
+        assert k.stimme_gruende == ["stimme_unbekannt"]
+        assert any("Stimme ueber Saga nicht moeglich (stimme_unbekannt, 502) - lokal" in x for x in logs), logs
     run(t())
 
 

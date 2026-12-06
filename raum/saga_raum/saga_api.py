@@ -56,7 +56,8 @@ STIMME_TIMEOUT_S = 35
 STIMME_LESE_S = 12
 STIMME_MAX = 10 * 1024 * 1024
 STIMME_STUECK = 32 * 1024
-STIMME_GRUENDE = ("aus", "kein_schluessel", "anfrage", "kontingent", "zu_viele", "schluessel", "anbieter", "zeit")
+STIMME_GRUENDE = ("aus", "kein_schluessel", "anfrage", "kontingent", "zu_viele", "schluessel", "anbieter", "zeit",
+                  "stimme_unbekannt")          # 3172b: ElevenLabs kennt die eingestellte Stimme nicht
 
 
 def _mid(mid):

@@ -177,7 +177,7 @@ Der Rechner entscheidet den **Rückfall auf Piper**, für diesen und alle weiter
 
 - kein Ton innerhalb von 1,5 s ab Anforderung oder ebenso langes Stocken (`zeit`),
 - `stimme_ende` mit Fehler (sofort; Gründe von Saga wie `kontingent`, `zu_viele`, `schluessel`, `anbieter`, `aus`,
-  `kein_schluessel`, `anfrage`, `zeit`, dazu `alt` für einen Server ohne den Endpunkt, `offline`, `abbruch`),
+  `kein_schluessel`, `anfrage`, `zeit`, `stimme_unbekannt` (3172b: ElevenLabs kennt die Stimme nicht), dazu `alt` für einen Server ohne den Endpunkt, `offline`, `abbruch`),
 - die Rate der lokalen Stimme steht nicht in `raten` (`rate`; dann gar keine Anfrage).
 
 Bricht ein Satz mit Fehler ab, spricht Piper ihn ganz neu (lieber ein Stück doppelt als fehlende Wörter). Ein sauber beendeter,
