@@ -390,7 +390,7 @@
         for (const c of ["pausiert", "spielt", "ruhig"]) k.classList.toggle(c, c === art);
         k.setAttribute("aria-label", mm.name + ", " + (art === "ruhig" ? (R().zustandText(zz) || "bereit").toLowerCase() : art) + (mm.titel ? ", " + mm.titel : ""));
         cv.update(mm);
-        setText(name, mm.name);
+        setText(name, mm.name + (mm.eigen === true ? " · Dieses Display" : ""));   // 3191: der eigene Lautsprecher (Kopf wie im Entwurf)
         setText(app, mm.app || "");
         // aktiv ohne Titel: die App (z. B. Netflix); im Leerlauf ohne letzten Titel der Zustand ("Nichts läuft"), nicht die App
         setText(titel, mm.titel || (AKTIV.includes(zz) ? mm.app || (zz === "paused" ? "Pausiert" : "Läuft") : R().zustandText(zz) || "Nichts läuft"));
@@ -757,6 +757,10 @@
       d.hinweis.hidden = true;
       mitte.appendChild(d.punkte);
       mitte.appendChild(d.hinweis);
+      // Vorleser: nur ein Wechsel der Karte wird angesagt (Wischen, Pfeil, Ablauf der Haltezeit) - nicht jeder neue /zustand
+      d.ansage = el("span", "nur-sr", "");
+      d.ansage.setAttribute("aria-live", "polite");
+      mitte.appendChild(d.ansage);
       nav.appendChild(d.zur);
       nav.appendChild(mitte);
       nav.appendChild(d.vor);
@@ -818,6 +822,7 @@
         d.punkte.setAttribute("aria-label", "Player " + (i + 1) + " von " + n + ": " + d.namen[i]);
         d.zur.setAttribute("aria-label", "Vorheriger Player: " + d.namen[(i - 1 + n) % n]);
         d.vor.setAttribute("aria-label", "Nächster Player: " + d.namen[(i + 1) % n]);
+        if (!ohne) setText(d.ansage, "Player " + (i + 1) + " von " + n + ": " + d.namen[i]);
       }
     }
     if (d.nav) {                                             // ein anderer spielt, ist aber nicht vorne: kurzer Hinweis neben den Punkten

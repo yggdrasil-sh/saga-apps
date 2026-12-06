@@ -448,16 +448,20 @@ button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min
 .p-kachel .p-marketext { position: absolute; right: max(10px, 1vh); bottom: 0; margin: 0; line-height: 1; }
 .p-kachel .p-laut-zeile { padding-bottom: max(6px, .8vh); }
 .p-kachel .p-laut-zeile .p-lautwert { align-self: flex-start; margin-top: max(8px, 1vh); }
-/* Kachel zu niedrig fuer alles: erst die Lautstaerke, dann Spulbalken und Kopfzeile weg (Titel + Transport + Tipp aufs Vollbild bleiben) */
+/* Kachel zu niedrig fuer alles: erst die Lautstaerke, dann der Spulbalken weg (Titel + Transport + Tipp aufs Vollbild bleiben).
+   3191: die Kopfzeile (Name des Players, beim eigenen "Dieses Display", App) bleibt immer - im Karussell sieht man sonst nicht,
+   welcher Player vorne steht; bei kleiner Kachel kompakt in einer Zeile. */
 @container (max-height: 760px) {
-  .p-kachel .m-kopf { display: none; }
+  .p-kachel .m-kopf .m-name, .p-kachel .m-kopf .m-app { font-size: max(13px, 1.6vh); }
+  .p-kachel .m-kopf .m-name { letter-spacing: .12vh; }
 }
 @container (max-height: 560px) {
   .p-kachel .p-laut { display: none; }
 }
 @container (max-height: 440px) {
   .p-kachel .p-spulen { display: none; }
-  .medium.gross.p-kachel .m-info { flex-direction: row; align-items: center; justify-content: flex-start; }
+  .medium.gross.p-kachel .m-info { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; row-gap: 0; }
+  .medium.gross.p-kachel .m-kopf { display: flex; flex: 0 0 100%; min-width: 0; }
   .p-kachel .p-transport { flex: none; }
   .p-kachel .p-transport .p-seite { display: none; }
   .medium.gross.p-kachel .m-cover { display: none; }

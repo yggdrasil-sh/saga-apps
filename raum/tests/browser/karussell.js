@@ -30,6 +30,9 @@ const TV = (z, o) => M(TID, 'Apple TV', z, Object.assign({ eigen: false, titel: 
 const A = (z) => M(AID, 'Wohnzimmer', z, { titel: 'Lied A', kuenstler: 'Band A', lautstaerke: 0.4 });
 const B = (z) => M(BID, 'Bad', z, { titel: 'Lied B', kuenstler: 'Band B', lautstaerke: 0.3 });
 const AKT = [{ id: 'a1b2c3d4', name: 'Küchenlicht', wirkung: 'umschalten', art: 'light', zustand: 'on', erreichbar: true }];
+const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [].concat(rest, [Object.assign({ typ: 'zuhause' }, zuhause)]) });
+const KLEIN = [['2x1', L({ x: 2, y: 0, w: 2, h: 1 }, [{ typ: 'uhr', x: 0, y: 0, w: 2, h: 1 }, { typ: 'termine', x: 0, y: 1, w: 2, h: 2 }, { typ: 'liste', x: 2, y: 1, w: 2, h: 2 }])],
+  ['1x1', L({ x: 3, y: 2, w: 1, h: 1 }, [{ typ: 'uhr', x: 0, y: 0, w: 2, h: 1 }, { typ: 'termine', x: 0, y: 1, w: 2, h: 2 }, { typ: 'liste', x: 2, y: 0, w: 2, h: 2 }])]];
 const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri', 'dark', 'sayuri'], ['pergament', 'light', 'pergament']];
 
 (async () => {
@@ -90,6 +93,24 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     const l = [...document.querySelectorAll(s)].filter((e) => e.offsetParent !== null && getComputedStyle(e).visibility !== 'hidden' && (e.textContent.trim() || e.tagName === 'BUTTON'));
     return l.length ? Math.min(...l.map(k)) : 99;
   }, sel);
+  // Kopf der sichtbaren Karte (Name des Players): sichtbar, nicht leer abgeschnitten, ueberlappt nichts und bleibt in der Karte
+  const kopf = () => page.evaluate(() => {
+    const k = document.querySelector('#medien .p-folie:not(.p-aus) .medium');
+    const n = k && k.querySelector('.m-kopf .m-name');
+    if (!n) return { name: null };
+    const zu = (e) => { const cs = getComputedStyle(e); return cs.display !== 'none' && cs.visibility !== 'hidden' && !e.closest('[hidden]') && e.getBoundingClientRect().width > 0; };
+    const r = (e) => e.getBoundingClientRect(), kb = r(k);
+    const teile = ['.m-kopf', '.m-texte', '.p-transport', '.m-cover', '.p-spulen', '.p-laut'].map((s) => k.querySelector(s)).filter((e) => e && zu(e));
+    const ueber = [];
+    for (let i = 0; i < teile.length; i++) for (let j = i + 1; j < teile.length; j++) {
+      const a = r(teile[i]), b = r(teile[j]);
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) ueber.push([teile[i].className, teile[j].className]);
+    }
+    const nb = r(n);
+    return { name: n.textContent, sichtbar: zu(n) && nb.height >= 12, breit: Math.round(nb.width), ueber,
+      drin: nb.left >= kb.left - 1 && nb.right <= kb.right + 1 && nb.top >= kb.top - 1 && nb.bottom <= kb.bottom + 1 };
+  });
+  const kopfOk = (x, name) => !!x && x.name === name && x.sichtbar && x.breit >= 40 && x.ueber.length === 0 && x.drin;
   const drin = () => page.evaluate(() => {                    // nichts Sichtbares ragt aus der Kachel; Pfeile mind. 48 px
     const box = document.getElementById('medien'), kb = box.closest('.kachel').getBoundingClientRect(), out = [];
     box.querySelectorAll('*').forEach((e) => {
@@ -165,8 +186,10 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     // --- C: eigene Wahl haelt 30 s nach der letzten Beruehrung (gefaelschte Uhr) --------------------------------------------------
     await setze([TV('playing'), LOKAL('playing')]);
     ok('Ausgang: lokal vorne', (await vorne()) === LID);
+    ok('Vorleser: beim Aufbau keine Ansage', (await page.textContent('#medien .p-nav [aria-live="polite"]')) === '');
     await page.click('#medien .p-pfeil[data-richtung="1"]');
     ok('Pfeil ›: Apple TV vorne, als eigene Wahl', (await vorne()) === TID && (await stand()).wahl === TID, await stand());
+    ok('Vorleser: der Wechsel wird angesagt (aria-live polite)', (await page.textContent('#medien .p-nav [aria-live="polite"]')) === 'Player 2 von 2: Apple TV');
     ok('Pfeile tragen den Namen des Ziels', (await page.getAttribute('#medien .p-pfeil[data-richtung="1"]', 'aria-label')) === 'Nächster Player: Küche'
       && (await page.getAttribute('#medien .p-pfeil[data-richtung="-1"]', 'aria-label')) === 'Vorheriger Player: Küche'
       && (await page.getAttribute('#medien .p-punkte', 'aria-label')) === 'Player 2 von 2: Apple TV');
@@ -312,13 +335,27 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       const pk = await kontrast('#medien .p-pfeil');
       ok(`Theme ${th}: Pfeile (Symbolfarbe) mind. 3:1`, pk >= 3, pk);
       ok(`Theme ${th}: nichts ragt aus der Kachel, Pfeile mind. 48 px`, (await drin()).length === 0, await drin());
+      ok(`Theme ${th}: Name des Players sichtbar ("Küche · Dieses Display"), ohne Ueberlappung`, kopfOk(await kopf(), 'Küche · Dieses Display'), await kopf());
+      const nk = await kontrast('#medien .p-folie:not(.p-aus) .m-kopf .m-name');
+      ok(`Theme ${th}: Name mind. 4,5:1`, nk >= 4.5, nk);
       await shot(`karussell-${th}-kachel.png`);
       await ziehen(-0.45);
       ok(`Theme ${th}: gewischt auf Player 2 (Apple TV)`, (await vorne()) === TID);
+      ok(`Theme ${th}: auf Player 2 steht dessen Name ("Apple TV")`, kopfOk(await kopf(), 'Apple TV'), await kopf());
       ok(`Theme ${th}: Vollbild zeigt Apple TV`, (await tippCover()) && (await stand()).vollbild === TID);
       await sleep(400);
       await shot(`karussell-${th}-voll2.png`);
       await zu();
+      // kleine Kachel: der Name bleibt (kompakt in einer Zeile), nichts ragt heraus oder ueberlappt
+      for (const [art, lage] of KLEIN) {
+        await ctl('/zustand_extra', { layout: lage });
+        await sleep(900);
+        ok(`Theme ${th}, Kachel ${art}: Name sichtbar ("Apple TV"), ohne Ueberlappung, nichts ragt heraus`, kopfOk(await kopf(), 'Apple TV') && (await drin()).length === 0,
+          [await kopf(), await drin()]);
+        await shot(`karussell-${th}-klein-${art}.png`);
+      }
+      await ctl('/zustand_extra', { layout: null });
+      await sleep(600);
     }
     await ctl('/zustand_extra', { theme: 'hell' });
     await page.emulateMedia({ colorScheme: 'light' });
@@ -327,6 +364,7 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     await page.setViewportSize({ width: 1280, height: 800 });
     await setze([TV('playing'), LOKAL('playing'), A('paused')]);
     ok('1280x800: nichts ragt aus der Kachel, kein waagerechtes Scrollen', (await drin()).length === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= 1280), await drin());
+    { const x = await kopf(); ok('1280x800: Name des sichtbaren Players sichtbar, ohne Ueberlappung', !!x.name && kopfOk(x, x.name), x); }
     await shot('karussell-1280x800.png');
     await page.setViewportSize({ width: 1800, height: 1200 });
 
