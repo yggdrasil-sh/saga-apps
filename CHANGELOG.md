@@ -537,6 +537,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Zweiter Finger verstellt beim Wischen keinen Regler mehr (3224):** Tippte während eines Wischens im
+  Karussell ein zweiter Finger auf den Lautstärke-Regler der Karte, nahm der Regler ihn an und schickte den Wert unter dem
+  Finger. Weil die Karte dabei verschoben ist, war das ein falscher Wert (auf der Testbühne 76 % statt 25 %, je nach Lage bis
+  100 %). Jetzt nimmt kein Regler (Lautstärke, Spulbalken) während eines Wischens einen Finger an. Umgekehrt startet ein zweiter
+  Finger kein Wischen, solange ein Regler gezogen wird; es zählt der Wert unter dem ersten Finger.
 - **Raumdisplay: Player-Karussell lässt sich mit dem Finger wischen, Stecknadel per langem Druck (3219):** Am Touchscreen
   wechselte der Player nur über die Pfeile, ein Wisch blieb nach dem ersten Schritt stehen. Ursache: Bei Touch hält der Browser
   den Finger zuerst am getroffenen Element (Titel, Cover); übernimmt das Karussell ihn beim Wischen, steigt dessen

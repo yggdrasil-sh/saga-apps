@@ -100,6 +100,9 @@
     };
     w.addEventListener("pointerdown", (e) => {
       if (e.button > 0 || !aktiv() || zieht) return;
+      // 3224: waehrend eines Wischens im Karussell nimmt kein Regler einen zweiten Finger an - die Spur ist dann unter dem Finger
+      // verschoben, und ein Tipp schickte z. B. Lautstaerke 100 %. Gesendet wird so beim Loslassen auch nichts (zieht bleibt aus).
+      if (K.wischt) return;
       zieht = true;
       zuege++;
       w.classList.add("zieht");
@@ -847,6 +850,7 @@
     f.addEventListener("pointerdown", (e) => {
       if (K.zug && K.zug.quer && !e.isPrimary) return;       // zweiter Finger waehrend des Wischens: es zaehlt der erste Zug
       if (e.button > 0 || e.target.closest(".p-regler")) { K.zug = null; return; }
+      if (zuege > 0) return;                                 // 3224: ein Regler wird gezogen - ein zweiter Finger wischt nicht (Wert bliebe sonst nicht stehen)
       K.zug = { x: e.clientX, y: e.clientY, id: e.pointerId, quer: false, dx: 0 };
     });
     f.addEventListener("pointermove", (e) => {

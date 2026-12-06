@@ -71,6 +71,10 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
   const tippCover = async () => { await page.click(sichtbarSel('.m-cover.p-oeffnen')); return until(offen, 3000); };
   const zu = async () => { if (await offen()) { await page.click('#player-voll .p-zu'); await until(async () => !(await offen()), 3000); } };
   const befehle = async () => (await ctl('/status')).medien_befehle || [];
+  // 3224: Stell-Befehle der Regler (Lautstaerke, Spulen) an die Attrappe, und der Wert des Lautstaerke-Reglers der Küche (Karte im Karussell)
+  const reglerBefehle = async () => (await befehle()).filter((b) => b[1] === 'lautstaerke' || b[1] === 'spulen').length;
+  const letzteLaut = async () => { const d = ((await ctl('/status')).medien_befehle_daten || []).filter((x) => x.id === LID && x.befehl === 'lautstaerke'); return d.length ? d[d.length - 1].wert : null; };
+  const lautWert = (pg) => pg.getAttribute('#medien .p-folie[data-id="' + LID + '"] .p-lautregler', 'aria-valuenow');
   const sprich = async (aktion, text) => {
     await ctl('/sprache_antwort', { sagen: 'Okay.', client_actions: [{ art: 'player', aktion }], weiter_zuhoeren: false });
     await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
@@ -220,6 +224,8 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     // zweiter Finger mitten im Wischen (auch auf einem Regler): danach steht die Bahn wieder genau auf einer Karte, nichts haengt
     // Jeder Durchgang beginnt mit Küche vorne (der Zug davor kann ein gueltiges Wischen auf Apple TV sein, das keinen Regler hat);
     // der zweite Finger trifft den sichtbaren Lautstaerke-Regler der Küche (der Spulbalken ist ohne Dauer verborgen).
+    const ptr = (type, id, x, y, prim, knopf) => page.evaluate(([type, id, x, y, prim, knopf]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type,
+      { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: prim, button: 0, buttons: knopf })), [type, id, x, y, prim, knopf]);
     for (const regler of [false, true]) {
       await ablaufen();
       ok('zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ': Ausgang Küche vorne', (await vorne()) === LID, await stand());
@@ -227,12 +233,11 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       const rb = await page.locator(sichtbarSel('.p-lautregler')).boundingBox();
       if (regler) ok('Lautstaerke-Regler der vorderen Karte sichtbar', !!rb && rb.width > 0 && rb.height > 0, rb);
       if (regler && !rb) continue;
-      const ptr = (type, id, x, y, prim, knopf) => page.evaluate(([type, id, x, y, prim, knopf]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type,
-        { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: prim, button: 0, buttons: knopf })), [type, id, x, y, prim, knopf]);
       await ptr('pointerdown', 11, x0, y0, true, 1);
       for (let i = 1; i <= 6; i++) await ptr('pointermove', 11, x0 - 20 * i, y0, true, 1);
       const x2 = regler ? rb.x + rb.width / 2 : x0 - 300, y2 = regler ? rb.y + rb.height / 2 : y0 + 40;
       if (regler) ok('zweiter Finger trifft wirklich den Regler', await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('.p-lautregler'), [x2, y2]));
+      const nb0 = await reglerBefehle(), lw0 = await lautWert(page);
       await ptr('pointerdown', 12, x2, y2, false, 1);
       await ptr('pointerup', 12, x2, y2, false, 0);
       await ptr('pointerup', 11, x0 - 120, y0, true, 0);
@@ -240,6 +245,35 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       const rest = await page.evaluate(() => ({ tf: document.querySelector('#medien .p-bahn').style.transform, haelt: window.RaumPlayer.haelt() }));
       ok('zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ' waehrend des Wischens: Bahn ohne Versatz, genau eine Karte, nichts haelt',
         (await sichtbare()).length === 1 && !/px/.test(rest.tf) && !rest.haelt, [rest, await sichtbare()]);
+      if (regler) ok('3224: ... der Regler nimmt den zweiten Finger nicht an: kein Lautstaerke-/Spul-Befehl, Lautstaerke unveraendert',
+        (await reglerBefehle()) === nb0 && (await lautWert(page)) === lw0, [nb0, await reglerBefehle(), lw0, await lautWert(page), await letzteLaut()]);
+    }
+    // 3224 umgekehrt: Finger 1 zieht den Lautstaerke-Regler, ein zweiter Finger wischt ueber die Karte - kein Wechsel, und gesendet
+    // wird genau der Wert unter Finger 1 (die Spur darf sich unter ihm nicht verschieben)
+    {
+      await ablaufen();
+      const rsel = sichtbarSel('.p-lautregler');
+      ok('3224: Ausgang Küche vorne, Lautstaerke-Regler sichtbar', (await vorne()) === LID && await page.isVisible(rsel), await stand());
+      const sp = await page.locator(rsel + ' .p-spur').boundingBox(), rb = await page.locator(rsel).boundingBox(), fb = await page.locator('#medien .p-fenster').boundingBox();
+      const ry = Math.round(rb.y + rb.height / 2), rx0 = Math.round(sp.x + sp.width * 0.3), rx1 = Math.round(sp.x + sp.width * 0.4);
+      const kx = Math.round(fb.x + fb.width * 0.7), ky = Math.round(fb.y + fb.height * 0.12);
+      const trifft = await page.evaluate(([a, b, c, d]) => !!document.elementFromPoint(a, b).closest('.p-lautregler') && !document.elementFromPoint(c, d).closest('.p-regler')
+        && !!document.elementFromPoint(c, d).closest('.p-fenster'), [rx0, ry, kx, ky]);
+      ok('3224: Finger 1 trifft den Regler, Finger 2 die Karte (keinen Regler)', trifft);
+      const nb0 = await reglerBefehle(), soll = Math.round((rx1 - sp.x) / sp.width * 100) / 100;
+      await ptr('pointerdown', 21, rx0, ry, true, 1);
+      await ptr('pointermove', 21, rx1, ry, true, 1);
+      await ptr('pointerdown', 22, kx, ky, false, 1);
+      for (let i = 1; i <= 8; i++) await ptr('pointermove', 22, kx - 25 * i, ky, false, 1);
+      await ptr('pointerup', 22, kx - 200, ky, false, 0);
+      await ptr('pointermove', 21, rx1, ry, true, 1);
+      await ptr('pointerup', 21, rx1, ry, true, 0);
+      await sleep(1500);
+      const rest = await page.evaluate(() => ({ tf: document.querySelector('#medien .p-bahn').style.transform, haelt: window.RaumPlayer.haelt() }));
+      const w = await letzteLaut();
+      ok('3224: Regler zieht, zweiter Finger wischt: kein Wechsel, Bahn ohne Versatz, genau ein Lautstaerke-Befehl mit dem Wert unter Finger 1',
+        (await vorne()) === LID && !/px/.test(rest.tf) && !rest.haelt && (await reglerBefehle()) === nb0 + 1 && w !== null && Math.abs(w - soll) <= 0.02,
+        [await stand(), rest, nb0, await reglerBefehle(), soll, w]);
     }
     await ablaufen();
     // --- C2 (3219): Wischen mit echtem Touch ------------------------------------------------------------------------------------
@@ -301,6 +335,10 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
         if ((await tvorne()) !== LID) await tp.tap('#medien .p-pfeil[data-richtung="1"]');
         return until(async () => (await tvorne()) === LID && (await tp.locator('#medien .p-folie:not(.p-aus)').count()) === 1, 4000);
       };
+      const zuTV = async () => {
+        if ((await tvorne()) !== TID) await tp.tap('#medien .p-pfeil[data-richtung="1"]');
+        return until(async () => (await tvorne()) === TID && (await tp.locator('#medien .p-folie:not(.p-aus)').count()) === 1, 4000);
+      };
       ok('3219 Touch: Ausgang Küche vorne', (await tvorne()) === LID, await tstand());
       if (BROWSER === 'chromium') {
         const cdp = await tctx.newCDPSession(tp);
@@ -331,6 +369,7 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
         if (p) {
           await tzug(p, -0.45 * fw, 4);
           ok('3219 Touch: Wischen nach links -> Apple TV, kein Vollbild', (await tvorne()) === TID && !(await toffen()), await tstand());
+          await zuTV();                                      // unabhaengig vom Schritt davor: Ausgang Apple TV
           p = await kopf();
           if (p) await tzug(p, 0.45 * fw, 4);
           ok('3219 Touch: Wischen nach rechts -> Küche', !!p && (await tvorne()) === LID && !(await toffen()), await tstand());
@@ -344,6 +383,7 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
           await tzug(p, -0.45 * fw, 6);
           ok('3219 Touch: Zug auf dem Cover -> Apple TV, kein Vollbild (kein Klick)', (await tvorne()) === TID && !(await toffen()), await tstand());
         }
+        await zuTV();                                        // unabhaengig vom Schritt davor: Ausgang Apple TV
         p = await punkt('.p-texte .m-titel', 0.3);
         ok('3219 Touch: Titel sichtbar und getroffen', !!p, p);
         if (p) {
@@ -359,9 +399,37 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
         for (const regler of [false, true]) {
           await zuKueche();
           p = await kopf();
+          const nb0 = await reglerBefehle(), lw0 = await lautWert(tp);
           const z2 = p && await tzug(p, -0.3 * fw, 3, regler ? () => punkt('.p-lautregler') : async () => ({ x: p.x - 200, y: p.y + 80 }));
           ok('3219 Touch: zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ' waehrend des Wischens: Bahn ohne Versatz, genau eine Karte, nichts haelt',
             !!p && !!z2 && (await ruht()) === true, [p, z2, await ruht(), await tstand()]);
+          if (regler) {
+            await sleep(600);
+            ok('3224 Touch: ... der Regler nimmt den zweiten Finger nicht an: kein Lautstaerke-/Spul-Befehl, Lautstaerke unveraendert',
+              !!z2 && (await reglerBefehle()) === nb0 && (await lautWert(tp)) === lw0, [nb0, await reglerBefehle(), lw0, await lautWert(tp), await letzteLaut()]);
+          }
+        }
+        // 3224 umgekehrt mit echtem Touch: Finger 1 zieht den Lautstaerke-Regler, Finger 2 wischt ueber die Karte
+        {
+          await zuKueche();
+          const rp = await punkt('.p-lautregler', 0.3), kp = await kopf();
+          ok('3224 Touch: Regler und Kopf der Karte sichtbar und getroffen', !!rp && !!kp, [rp, kp]);
+          if (rp && kp) {
+            const spb = await tp.locator(sichtbarSel('.p-lautregler .p-spur')).first().boundingBox();
+            const rx1 = Math.round(spb.x + spb.width * 0.45), soll = Math.round((rx1 - spb.x) / spb.width * 100) / 100, nb0 = await reglerBefehle();
+            await tev('touchStart', [[rp.x, rp.y, 1]]);
+            await tev('touchMove', [[rx1, rp.y, 1]]);
+            await tev('touchStart', [[rx1, rp.y, 1], [kp.x, kp.y, 2]]);
+            for (let i = 1; i <= 12; i++) { await tev('touchMove', [[rx1, rp.y, 1], [kp.x - 0.3 * fw * i / 12, kp.y, 2]]); await sleep(16); }
+            await tev('touchMove', [[rx1, rp.y, 1]]);            // Finger 2 hebt ab
+            await sleep(50);
+            await tev('touchEnd', []);
+            await sleep(800);
+            const w = await letzteLaut();
+            ok('3224 Touch: Regler zieht, zweiter Finger wischt: kein Wechsel, Bahn ohne Versatz, genau ein Lautstaerke-Befehl mit dem Wert unter Finger 1',
+              (await tvorne()) === LID && (await ruht()) === true && (await reglerBefehle()) === nb0 + 1 && w !== null && Math.abs(w - soll) <= 0.02,
+              [await tstand(), await ruht(), nb0, await reglerBefehle(), soll, w]);
+          }
         }
         await zuKueche();
         // Regler per Touch: stellt die Lautstaerke, wischt nicht
