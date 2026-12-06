@@ -476,9 +476,15 @@
     nadelBinden(nadel);
     // jede Beruehrung (auch Scrollen und Tasten) setzt die Zeit zurueck und hebt das Abdunkeln auf
     for (const ev of ["pointerdown", "pointermove", "wheel", "keydown", "touchstart"]) w.addEventListener(ev, beruehrt, { passive: true, capture: true });
+    keinMenue(w);                                                    // u. a. langes Druecken auf die Stecknadel (3219)
     liste.addEventListener("scroll", () => { P.listeBewegt = Date.now(); beruehrt(); }, { passive: true });
     wischenBinden(innen);
   }
+
+  // 3219: Firefox meldet langes Druecken mit dem Finger (0,5 s still) als contextmenu und bricht den Finger danach ab (pointercancel,
+  // touchcancel), wenn die Seite das Menue nicht verhindert. Dann kam das Festhalten der Stecknadel (0,7 s) nie, und wer vor dem
+  // Wischen oder am Regler kurz verweilt, verlor den Zug. Ein Kontextmenue braucht der Player nirgends.
+  function keinMenue(e) { e.addEventListener("contextmenu", (ev) => ev.preventDefault()); }
 
   function nadelBinden(nadel) {
     const fertig = () => { clearTimeout(P.nadelTimer); };
@@ -765,11 +771,13 @@
       nav.appendChild(mitte);
       nav.appendChild(d.vor);
       nav.addEventListener("pointerdown", beruehrtK, { passive: true });
+      keinMenue(nav);
       box.appendChild(nav);
       d.nav = nav;
     }
     wischBinden(d);                                          // auch mit einem Player: ein Zug federt zurueck und loest keinen Tipp aus
     fenster.addEventListener("pointerdown", beruehrtK, { passive: true, capture: true });
+    keinMenue(fenster);                                      // 3219: Verweilen vor dem Wischen bzw. am Regler bricht nichts ab
     K.dom = d;
     K.wischt = false;
     K.zug = null;
@@ -875,7 +883,10 @@
     };
     f.addEventListener("pointerup", (e) => ende(e, false));
     f.addEventListener("pointercancel", (e) => ende(e, true));
-    f.addEventListener("lostpointercapture", (e) => ende(e, true));     // nach pointerup schon erledigt (K.zug ist leer)
+    // 3219: nur wenn das Fenster selbst den Finger verliert (nach pointerup schon erledigt: K.zug ist leer). Bei Touch haelt der Browser
+    // den Finger zuerst implizit am getroffenen Element (Titel, Cover, Knopf); setPointerCapture(f) nimmt ihn diesem ab, und dessen
+    // lostpointercapture steigt bis zum Fenster auf - das ist kein Abbruch (sonst blieb jedes echte Wischen nach dem ersten Schritt stehen).
+    f.addEventListener("lostpointercapture", (e) => { if (e.target === f) ende(e, true); });
     f.addEventListener("dragstart", (e) => e.preventDefault());              // kein Ziehen von Bild oder Text statt des Wischens
     f.addEventListener("click", (e) => { if (Date.now() < K.sperreKlick) { e.stopPropagation(); e.preventDefault(); } }, true);
   }

@@ -3,6 +3,7 @@
 // 30 s nach der letzten Beruehrung (gefaelschte Uhr: page.clock), offenes Vollbild haelt den Player fest, das Vollbild zeigt immer den
 // sichtbaren Player (auch nach Wischen und ueber Sprache), Abfolge "A spielt -> B startet -> A stoppt -> Tipp oeffnet B", ruhige Karten
 // oeffnen das Vollbild, ausgegraute nicht, ein Player = keine Punkte/Pfeile, Pfeile mit Namen, Wischen per Zug, weniger Bewegung.
+// 3219: Wischen mit echtem Touch (Chromium: CDP Input.dispatchTouchEvent; Firefox: Tipps per Touch, das Wischen prueft die cage-Buehne).
 // Bilder: SHOTS=<ordner> (je Theme Kachel mit zwei Playern und Vollbild nach dem Wischen auf Player 2).
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/karussell.js   (ueber lauf.sh: SKRIPT=karussell.js)
 'use strict';
@@ -53,9 +54,12 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
   const ablaufen = () => vor(31000);                                                     // eigene Wahl sicher abgelaufen
   // Ids der Karten (Reihenfolge) und die eine sichtbare
   const bahn = () => page.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].map((f) => f.dataset.id));
-  const sichtbare = () => page.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].filter((f) => getComputedStyle(f).visibility !== 'hidden'
+  const sichtbareIn = (pg) => pg.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].filter((f) => getComputedStyle(f).visibility !== 'hidden'
     && (() => { const a = f.getBoundingClientRect(), b = f.closest('.p-fenster').getBoundingClientRect(); return a.right > b.left + 2 && a.left < b.right - 2; })()).map((f) => f.dataset.id));
-  const vorne = async () => { await sleep(450); const s = await sichtbare(), st = await stand(); return s.length === 1 && s[0] === st.sichtbar ? s[0] : 'uneins:' + JSON.stringify([s, st.sichtbar]); };
+  const sichtbare = () => sichtbareIn(page);
+  const vorneIn = async (pg) => { await sleep(450); const s = await sichtbareIn(pg), st = await pg.evaluate(() => window.RaumPlayer.stand());
+    return s.length === 1 && s[0] === st.sichtbar ? s[0] : 'uneins:' + JSON.stringify([s, st.sichtbar]); };
+  const vorne = () => vorneIn(page);
   const setze = async (medien, warte = true) => {
     await ctl('/medien', { medien, covers: { [LID]: [200, 80, 110], [TID]: [60, 110, 200] } });
     const soll = JSON.stringify(medien.map((m) => [m.id, m.zustand]));
@@ -236,6 +240,167 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       const rest = await page.evaluate(() => ({ tf: document.querySelector('#medien .p-bahn').style.transform, haelt: window.RaumPlayer.haelt() }));
       ok('zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ' waehrend des Wischens: Bahn ohne Versatz, genau eine Karte, nichts haelt',
         (await sichtbare()).length === 1 && !/px/.test(rest.tf) && !rest.haelt, [rest, await sichtbare()]);
+    }
+    await ablaufen();
+    // --- C2 (3219): Wischen mit echtem Touch ------------------------------------------------------------------------------------
+    // Bei Touch haelt der Browser den Finger zuerst implizit am getroffenen Element (Titel, Cover). Uebernimmt das Fenster den Finger
+    // (setPointerCapture), bekommt dieses Element lostpointercapture, das bis zum Fenster aufsteigt - das darf kein Abbruch sein.
+    // a) in beiden Browsern nachgestellt: Maus-Zug ueber den Titel, mittendrin das lostpointercapture des Titels
+    {
+      const titelSel = sichtbarSel('.p-texte .m-titel');
+      ok('3219: Ausgang Küche vorne, Titel sichtbar', (await vorne()) === LID && await page.isVisible(titelSel), await stand());
+      const tb = await page.locator(titelSel).boundingBox(), fb = await page.locator('#medien .p-fenster').boundingBox();
+      const x0 = tb.x + Math.min(tb.width * 0.5, 60), y0 = tb.y + tb.height / 2;
+      await page.evaluate(() => { window.zeiger3219 = null; document.addEventListener('pointerdown', (e) => { window.zeiger3219 = e.pointerId; }, { capture: true, once: true }); });
+      await page.mouse.move(x0, y0);
+      await page.mouse.down();
+      await page.mouse.move(x0 - 40, y0 + 2, { steps: 4 });
+      const los = await page.evaluate((s) => {
+        const t = document.querySelector(s);
+        if (!t || window.zeiger3219 === null) return false;
+        t.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: window.zeiger3219, bubbles: true, isPrimary: true }));
+        return true;
+      }, titelSel);
+      await page.mouse.move(x0 - fb.width * 0.45, y0 + 4, { steps: 10 });
+      await page.mouse.up();
+      ok('3219: lostpointercapture des getroffenen Elements bricht das Wischen nicht ab (Apple TV vorne, kein Vollbild)', los && (await vorne()) === TID && !(await offen()),
+        [los, await stand()]);
+      await ziehen(0.45);
+      ok('3219: ... zurueck zu Küche', (await vorne()) === LID, await stand());
+      // Firefox meldet langes Druecken mit dem Finger als contextmenu und bricht den Finger ab, wenn die Seite das Menue nicht verhindert
+      const menue = await page.evaluate((sels) => sels.map((s) => { const e = document.querySelector(s);
+        return e ? !e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) : 'fehlt: ' + s; }),
+      [sichtbarSel('.p-texte .m-titel'), sichtbarSel('.p-lautregler'), '#medien .p-pfeil', '#player-voll .p-nadel', '#player-voll .pv-titel']);
+      ok('3219: kein Kontextmenue im Karussell (Karte, Regler, Pfeil) und im Vollbild (Stecknadel)', menue.every((x) => x === true), menue);
+    }
+    // b) eigenes Fenster mit Touch (hasTouch): Chromium mit echten Touch-Ereignissen ueber CDP, Firefox nur Tipps (kein Touch-Zug in Playwright)
+    {
+      const tctx = await browser.newContext({ viewport: { width: 1800, height: 1200 }, hasTouch: true, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+      const tp = await tctx.newPage();
+      const tfehler = [];
+      tp.on('pageerror', (e) => tfehler.push(String(e)));
+      tp.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) tfehler.push(m.text()); });
+      await tp.goto(UI + '/');
+      await until(async () => (await tp.getAttribute('#seite', 'data-ansicht')) === 'ruhe' && (await tp.locator('#medien .p-folie').count()) === 2);
+      const tstand = () => tp.evaluate(() => window.RaumPlayer.stand());
+      const tvorne = () => vorneIn(tp);
+      const toffen = async () => (await tstand()).offen && (await tp.isVisible('#player-voll'));
+      const tzu = async () => { if (await toffen()) { await tp.tap('#player-voll .p-zu'); await until(async () => !(await toffen()), 3000); } };
+      const ruht = async () => { await sleep(600); const r = await tp.evaluate(() => ({ tf: document.querySelector('#medien .p-bahn').style.transform, haelt: window.RaumPlayer.haelt() }));
+        return (await sichtbareIn(tp)).length === 1 && !/px/.test(r.tf) && !r.haelt ? true : r; };
+      // Punkt auf einem sichtbaren Element der vorderen Karte, das dort wirklich getroffen wird (sonst null)
+      const punkt = async (sel, fx = 0.5, fy = 0.5) => {
+        const l = tp.locator(sichtbarSel(sel)).first();
+        if (!(await l.isVisible())) return null;
+        const b = await l.boundingBox();
+        const x = Math.round(b.x + b.width * fx), y = Math.round(b.y + b.height * fy);
+        return (await tp.evaluate(([x, y, s]) => { const e = document.elementFromPoint(x, y); return !!e && !!e.closest(s); }, [x, y, sichtbarSel(sel)])) ? { x, y } : null;
+      };
+      // zurueck auf Küche (Pfeil, zwei Player: rundum) und warten, bis nur noch ihre Karte gezeigt wird (nach dem Gleiten)
+      const zuKueche = async () => {
+        if ((await tvorne()) !== LID) await tp.tap('#medien .p-pfeil[data-richtung="1"]');
+        return until(async () => (await tvorne()) === LID && (await tp.locator('#medien .p-folie:not(.p-aus)').count()) === 1, 4000);
+      };
+      ok('3219 Touch: Ausgang Küche vorne', (await tvorne()) === LID, await tstand());
+      if (BROWSER === 'chromium') {
+        const cdp = await tctx.newCDPSession(tp);
+        const tev = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x: Math.round(x), y: Math.round(y), id })) });
+        // Finger 1 von p um (dx, dy) in 12 Schritten zu 16 ms (wie am Display). zwei(): auf halbem Weg setzt Finger 2 dort auf und hebt wieder ab.
+        // halten: so viele ms still, bevor der Finger losgeht.
+        const tzug = async (p, dx, dy, zwei, halten) => {
+          let z2 = null;
+          await tev('touchStart', [[p.x, p.y, 1]]);
+          if (halten) await sleep(halten);              // Finger erst still halten
+          for (let i = 1; i <= 12; i++) {
+            const q = [p.x + dx * i / 12, p.y + dy * i / 12, 1];
+            await tev('touchMove', [q]);
+            if (zwei && i === 6) {
+              z2 = await zwei();
+              if (z2) { await tev('touchStart', [q, [z2.x, z2.y, 2]]); await sleep(40); await tev('touchMove', [q]); }
+            }
+            await sleep(16);
+          }
+          await tev('touchEnd', []);
+          await sleep(150);
+          return z2;
+        };
+        const fw = (await tp.locator('#medien .p-fenster').boundingBox()).width;
+        const kopf = () => punkt('.m-kopf', 0.9);            // Name des Players oben in der Karte ("Küche · Dieses Display")
+        let p = await kopf();
+        ok('3219 Touch: Kopf der Karte sichtbar und getroffen', !!p, p);
+        if (p) {
+          await tzug(p, -0.45 * fw, 4);
+          ok('3219 Touch: Wischen nach links -> Apple TV, kein Vollbild', (await tvorne()) === TID && !(await toffen()), await tstand());
+          p = await kopf();
+          if (p) await tzug(p, 0.45 * fw, 4);
+          ok('3219 Touch: Wischen nach rechts -> Küche', !!p && (await tvorne()) === LID && !(await toffen()), await tstand());
+          p = await kopf();
+          if (p) await tzug(p, -20, 0);
+          ok('3219 Touch: kurzer Zug (20 px) -> bleibt, Bahn ohne Versatz, kein Vollbild', !!p && (await tvorne()) === LID && (await ruht()) === true && !(await toffen()), await tstand());
+        }
+        p = await punkt('.m-cover.p-oeffnen');
+        ok('3219 Touch: Cover sichtbar und getroffen', !!p, p);
+        if (p) {
+          await tzug(p, -0.45 * fw, 6);
+          ok('3219 Touch: Zug auf dem Cover -> Apple TV, kein Vollbild (kein Klick)', (await tvorne()) === TID && !(await toffen()), await tstand());
+        }
+        p = await punkt('.p-texte .m-titel', 0.3);
+        ok('3219 Touch: Titel sichtbar und getroffen', !!p, p);
+        if (p) {
+          await tzug(p, 0.45 * fw, 6);
+          ok('3219 Touch: Zug auf dem Titel -> Küche, kein Vollbild (kein Klick)', (await tvorne()) === LID && !(await toffen()), await tstand());
+        }
+        await zuKueche();
+        p = await punkt('.p-texte .m-titel', 0.3);
+        if (p) await tzug(p, 3, 160);
+        ok('3219 Touch: senkrechter Zug -> kein Wechsel, Bahn ohne Versatz, kein Vollbild', !!p && (await tvorne()) === LID && (await ruht()) === true && !(await toffen()),
+          [await tstand(), await ruht()]);
+        // zweiter Finger waehrend des Wischens (im Fenster, auf dem Regler): danach steht die Bahn genau auf einer Karte, nichts haelt
+        for (const regler of [false, true]) {
+          await zuKueche();
+          p = await kopf();
+          const z2 = p && await tzug(p, -0.3 * fw, 3, regler ? () => punkt('.p-lautregler') : async () => ({ x: p.x - 200, y: p.y + 80 }));
+          ok('3219 Touch: zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ' waehrend des Wischens: Bahn ohne Versatz, genau eine Karte, nichts haelt',
+            !!p && !!z2 && (await ruht()) === true, [p, z2, await ruht(), await tstand()]);
+        }
+        await zuKueche();
+        // Regler per Touch: stellt die Lautstaerke, wischt nicht
+        const vorL = (await befehle()).filter((b) => b[0] === LID && b[1] === 'lautstaerke').length;
+        p = await punkt('.p-lautregler', 0.2);
+        const rw = p ? (await tp.locator(sichtbarSel('.p-lautregler')).first().boundingBox()).width : 0;
+        if (p) await tzug(p, rw * 0.5, 2);
+        ok('3219 Touch: Zug auf dem Lautstaerke-Regler stellt die Lautstaerke, kein Wechsel, Bahn ohne Versatz', !!p && (await tvorne()) === LID && (await ruht()) === true
+          && await until(async () => (await befehle()).filter((b) => b[0] === LID && b[1] === 'lautstaerke').length > vorL, 3000), [p, await tstand()]);
+        // Verweilen: Finger erst 0,9 s still (Firefox: contextmenu nach 0,5 s), dann wischen bzw. Stecknadel festhalten
+        p = await kopf();
+        if (p) await tzug(p, -0.45 * fw, 3, null, 900);
+        ok('3219 Touch: 0,9 s verweilen, dann wischen -> Apple TV', !!p && (await tvorne()) === TID && !(await toffen()), await tstand());
+        await zuKueche();
+        await tp.tap(sichtbarSel('.m-cover.p-oeffnen'));
+        const nb = (await until(toffen, 3000)) && await tp.locator('#player-voll .p-nadel').boundingBox();
+        if (nb) { await tev('touchStart', [[nb.x + nb.width / 2, nb.y + nb.height / 2, 1]]); await sleep(1000); await tev('touchEnd', []); await sleep(300); }
+        ok('3219 Touch: Stecknadel 1 s gedrueckt halten -> festgehalten', !!nb && (await tstand()).fest === true, [nb, await tstand()]);
+        if (nb) await tp.tap('#player-voll .p-nadel');
+        ok('3219 Touch: ... Tipp auf die Stecknadel loest wieder', !!nb && (await until(async () => (await tstand()).fest === false, 3000)), await tstand());
+        await tzu();
+        await cdp.detach();
+      }
+      // Tipps per Touch (beide Browser): Cover und Titel oeffnen das Vollbild, Pfeil wechselt
+      await zuKueche();
+      ok('3219 Touch: Cover sichtbar', await tp.isVisible(sichtbarSel('.m-cover.p-oeffnen')));
+      await tp.tap(sichtbarSel('.m-cover.p-oeffnen'));
+      ok('3219 Touch: Tipp aufs Cover oeffnet das Vollbild (Küche)', (await until(toffen, 3000)) && (await tstand()).vollbild === LID, await tstand());
+      await tzu();
+      ok('3219 Touch: Titel sichtbar', await tp.isVisible(sichtbarSel('.p-texte')));
+      await sleep(500);
+      await tp.tap(sichtbarSel('.p-texte'));
+      ok('3219 Touch: Tipp auf den Titel oeffnet das Vollbild (Küche)', (await until(toffen, 3000)) && (await tstand()).vollbild === LID, await tstand());
+      await tzu();
+      ok('3219 Touch: Pfeil › sichtbar', await tp.isVisible('#medien .p-pfeil[data-richtung="1"]'));
+      await tp.tap('#medien .p-pfeil[data-richtung="1"]');
+      ok('3219 Touch: Tipp auf den Pfeil › -> Apple TV', (await tvorne()) === TID, await tstand());
+      ok('3219 Touch: keine Skript-Fehler im Touch-Fenster', tfehler.length === 0, tfehler);
+      await tctx.close();
     }
     await ablaufen();
 

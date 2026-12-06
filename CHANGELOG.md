@@ -522,6 +522,15 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Player-Karussell lässt sich mit dem Finger wischen, Stecknadel per langem Druck (3219):** Am Touchscreen
+  wechselte der Player nur über die Pfeile, ein Wisch blieb nach dem ersten Schritt stehen. Ursache: Bei Touch hält der Browser
+  den Finger zuerst am getroffenen Element (Titel, Cover); übernimmt das Karussell ihn beim Wischen, steigt dessen
+  `lostpointercapture` bis zum Karussell auf und wurde als Abbruch gewertet. Jetzt zählt nur noch der Verlust am Karussell
+  selbst. Zweite Ursache, nur in Firefox: Bleibt der Finger 0,5 s still, meldet Firefox ein Kontextmenü und bricht den Finger ab.
+  Deshalb hielt langes Drücken die Stecknadel nie fest, und wer vor dem Wischen oder am Regler kurz verweilte, verlor den Zug.
+  Karussell und Vollbild verhindern das Kontextmenü jetzt. Mit der Maus trat beides nicht auf, daher waren die Browser-Tests
+  grün; sie wischen und halten jetzt zusätzlich mit echten Touch-Ereignissen (Chromium). Nachgestellt in Firefox 161 unter
+  cage mit einem virtuellen Touchscreen.
 - **Raumdisplay: Bildschirmtastatur verdeckt „Weiter“ nicht mehr, Rücktaste stoppt beim Fokusverlust, Uhr folgt der
   Systemzone (3064, aus der Prüfung von 3028/3039):** Öffnet sich die Tastatur, scrollt das Display die Knopfreihe unter dem
   Feld („Weiter“ beim Einrichten, „Verbinden“ im WLAN-Dialog) mit ins Bild, soweit das Feld dabei sichtbar bleibt (gemeldet
