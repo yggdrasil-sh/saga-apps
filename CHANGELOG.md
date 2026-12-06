@@ -8,6 +8,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Player als Wisch-Karussell (3191):** Die Kachel „Zuhause“ zeigt die freigegebenen Player nicht mehr untereinander,
+  sondern als EINE Karte, durch die man nach links/rechts wischt; darunter Pfeile ‹ › (mit Namen für Vorleser) und Punkte, mit
+  einem Player keins davon. Reihenfolge stabil (eigener Lautsprecher zuerst, dann wie Saga liefert, nie nach Zustand). Vorne steht
+  der eigene Lautsprecher, wenn er spielt oder keiner spielt (dann mit letztem Titel/Cover, soweit Saga ihn meldet; Play setzt fort),
+  sonst der Player, der spielt; spielt ein anderer mit, steht „… läuft auch“ neben den Punkten. Nach eigenem Wischen/Tippen bleibt
+  die Wahl 30 s nach der letzten Berührung, ein offenes Vollbild hält den Player fest. Vollbild und „Zeig den Player“ zeigen immer
+  den sichtbaren Player; jede erreichbare Karte öffnet per Tipp das Vollbild (vorher öffneten die kleinen Karten nichts). Gleiten
+  dezent, ohne bei „Bewegung reduzieren“. Braucht für den Vorrang das Feld `eigen` (Saga 3191); ältere Server: ohne eigenen Vorrang.
 - **Raumdisplay: ElevenLabs als wählbare Stimme, Display-Teil (3172):** Das Display meldet `kann=…,stimme` und übernimmt
   `stimme` aus `/zustand` (anbieter `elevenlabs`/`lokal`, erlaubte Raten; ältere Server: lokal). Echte Antworten von Saga
   spricht es dann satzweise mit der Cloud-Stimme: Der Sprach-Rechner (ohne Netz) fordert jeden Satz über `saga-raum` an, das

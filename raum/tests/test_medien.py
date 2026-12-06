@@ -48,8 +48,12 @@ def test_bereinigen_medien_grenzen_und_typen():
     assert len(m[0]["name"]) == 60 and len(m[0]["titel"]) == 120 and len(m[0]["kuenstler"]) == 120 and len(m[0]["app"]) == 60
     assert set(m[0]) == {"id", "name", "erreichbar", "zustand", "titel", "kuenstler", "album", "serie", "staffel", "folge", "app",
                          "funktionen", "lautstaerke", "stumm", "geduckt", "position", "dauer", "cover",
-                         "kann", "zufall", "wiederholen", "position_zeit", "deckel", "als_naechstes"}
+                         "kann", "zufall", "wiederholen", "position_zeit", "deckel", "als_naechstes", "eigen"}
     assert "entity_id" not in str(m)
+    # 3191: eigen nur bei echtem true; aeltere Server ohne das Feld -> False
+    assert m[0]["eigen"] is False and zustand_bereinigen({"medien": [medium(eigen=True)]})["medien"][0]["eigen"] is True
+    assert zustand_bereinigen({"medien": [medium(eigen="ja")]})["medien"][0]["eigen"] is False
+    assert zustand_bereinigen({"medien": [medium(eigen=1)]})["medien"][0]["eigen"] is False
     assert m[0]["geduckt"] is False and zustand_bereinigen({"medien": [medium(geduckt=True)]})["medien"][0]["geduckt"] is True
     assert zustand_bereinigen({"medien": [medium(geduckt="ja")]})["medien"][0]["geduckt"] is False
     # ungueltige Felder -> leer/None; Funktionen nur bekannte, in fester Reihenfolge; Cover nur als 12 Hex-Zeichen

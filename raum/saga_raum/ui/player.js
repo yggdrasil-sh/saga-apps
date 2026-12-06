@@ -19,8 +19,10 @@
     lang: 700,          // langes Druecken auf die Stecknadel
     erwartet: 8000,     // Zufall/Wiederholen: erwarteter Wert, bis Saga ihn meldet
     eingabe: 4000,      // Lautstaerke: nach einer Eingabe so lange keinen Wert von Saga uebernehmen
+    halten: 30000,      // Karussell (3191): eigene Wahl (Wischen/Tippen) gilt so lange nach der letzten Beruehrung
+    gleiten: 320,       // Karussell: Dauer des Gleitens (style.css), danach werden die verdeckten Karten unsichtbar
   };
-  const VERSATZ_MAX = 8, SCHRITT_MIN = 2, SCHRITT_MAX = 4, WISCH_PX = 140;
+  const VERSATZ_MAX = 8, SCHRITT_MIN = 2, SCHRITT_MAX = 4, WISCH_PX = 140, QUER_PX = 12, QUER_MIN = 48;
   const FEST_KEY = "saga-raum-player-fest";
   const AKTIV = ["playing", "paused", "buffering"];
   const SPIELT = ["playing", "buffering"];
@@ -340,6 +342,7 @@
         if (!v) return;
         const img = el("img", "m-bild");
         img.alt = "";
+        img.draggable = false;                              // 3191: kein Ziehen des Bildes (wuerde das Wischen abbrechen)
         img.decoding = "async";
         img.addEventListener("error", () => img.remove());
         img.src = "/api/medien/" + encodeURIComponent(m.id) + "/cover?v=" + v;
@@ -349,15 +352,16 @@
   }
 
   // --- Karte in der Kachel -------------------------------------------------------------------------------------------------
+  // 3191: auch fuer den eigenen Lautsprecher, wenn nichts laeuft (letzter Stand, Play setzt fort); ein Tipp oeffnet genau diesen Player
+  const artVon = (z) => (z === "paused" ? "pausiert" : AKTIV.includes(z) ? "spielt" : "ruhig");
   function kachel(m, z) {
-    const k = el("section", "medium gross p-kachel " + (z === "paused" ? "pausiert" : "spielt"));
+    const k = el("section", "medium gross p-kachel " + artVon(z));
     k.dataset.id = m.id;
-    k.setAttribute("aria-label", m.name + ", " + (z === "paused" ? "pausiert" : "spielt") + (m.titel ? ", " + m.titel : ""));
     const cv = cover("button");
     cv.el.type = "button";
     cv.el.classList.add("p-oeffnen");
     cv.el.setAttribute("aria-label", "Player öffnen");
-    cv.el.addEventListener("click", () => oeffnen("tipp"));
+    cv.el.addEventListener("click", () => oeffnen("tipp", m.id));
     k.appendChild(cv.el);
     const info = el("div", "m-info");
     const kopf = el("div", "m-kopf");
@@ -371,7 +375,7 @@
     const titel = el("div", "m-titel", ""), unter = el("div", "m-unter", "");
     texte.appendChild(titel);
     texte.appendChild(unter);
-    texte.addEventListener("click", () => oeffnen("tipp"));
+    texte.addEventListener("click", () => oeffnen("tipp", m.id));
     info.appendChild(texte);
     const sp = spulbalken(m.id, false), tr = transport(m.id, false), la = lautstaerke(m.id, false);
     info.appendChild(sp.el);
@@ -382,12 +386,14 @@
       el: k, id: m.id,
       update(mm, zz) {
         zz = zz || R().zustandVon(mm);
-        k.classList.toggle("pausiert", zz === "paused");
-        k.classList.toggle("spielt", zz !== "paused");
+        const art = artVon(zz);
+        for (const c of ["pausiert", "spielt", "ruhig"]) k.classList.toggle(c, c === art);
+        k.setAttribute("aria-label", mm.name + ", " + (art === "ruhig" ? (R().zustandText(zz) || "bereit").toLowerCase() : art) + (mm.titel ? ", " + mm.titel : ""));
         cv.update(mm);
         setText(name, mm.name);
         setText(app, mm.app || "");
-        setText(titel, mm.titel || mm.app || (zz === "paused" ? "Pausiert" : "Läuft"));
+        // aktiv ohne Titel: die App (z. B. Netflix); im Leerlauf ohne letzten Titel der Zustand ("Nichts läuft"), nicht die App
+        setText(titel, mm.titel || (AKTIV.includes(zz) ? mm.app || (zz === "paused" ? "Pausiert" : "Läuft") : R().zustandText(zz) || "Nichts läuft"));
         const u = R().unter(mm);
         setText(unter, u);
         unter.hidden = !u;
@@ -523,28 +529,65 @@
     anwenden();
   }
 
-  function oeffnen() {
-    if (!aktuell() || !ansichtOk()) return false;          // nichts zu zeigen: nicht oeffnen (und nichts festhalten)
+  // id: dieser Player (Tipp auf seine Karte) - er wird zugleich der sichtbare im Karussell; ohne id der gerade sichtbare
+  function oeffnen(grund, id) {
+    if (id && letzte.some((m) => m.id === id)) { K.wahl = id; K.bis = Date.now() + Z.halten; }
+    const m = aktuell();
+    if (!m || !ansichtOk()) return false;                  // nichts zu zeigen: nicht oeffnen (und nichts festhalten)
     if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; P.pauseSeit = 0; }
+    K.wahl = m.id;                                         // offenes Vollbild haelt den Player fest (zaehlt wie Beruehrung)
+    K.bis = Date.now() + Z.halten;
     anwenden();
+    karussellAnwenden();
     return true;
   }
   function schliessen(grund) {
     const war = P.offen;
     P.offen = false;
+    if (war && K.wahl) K.bis = Date.now() + Z.halten;      // danach noch Z.halten wie nach einer Beruehrung
     festSetzen(false);
     P.gedimmt = false;
     anwenden();
     return war && grund;
   }
 
-  // Der Player, den das Vollbild zeigt: der erste der Kachel (spielt vor pausiert vor ruhig), sonst keiner
+  // --- Karussell (3191): EINE Quelle fuer den sichtbaren Player ------------------------------------------------------------
+  // sichtbarId() bestimmt, welcher Player in der Kachel vorne steht; aktuell() (Vollbild, "Zeig den Player") nimmt genau ihn.
+  // Reihenfolge stabil (app.js mOrdnen: eigener Lautsprecher zuerst, dann wie Saga sie liefert). Vorne steht nach vorrang(), ausser
+  // man hat selbst gewischt/getippt (bis Z.halten nach der letzten Beruehrung) oder das Vollbild ist offen (dann nie ein Wechsel).
   let letzte = [];
-  function aktuell() {
-    const m = letzte.find((x) => x.erreichbar) || null;
-    return m;
+  const K = { wahl: "", bis: 0, sichtbar: "", dom: null, zug: null, sperreKlick: 0, wischt: false, ausTimer: 0 };
+  const spieltM = (m) => !!m && m.erreichbar && (SPIELT.includes(R().zustandVon(m)) || m.geduckt === true);
+  // Vorrang: lokal spielt -> lokal (auch wenn andere spielen); sonst ein anderer, der spielt; sonst lokal (letzter Stand, Play
+  // setzt fort). Ohne eigenen Lautsprecher (aeltere Saga ohne "eigen"): spielt vor pausiert vor dem ersten erreichbaren.
+  function vorrang(liste) {
+    const da = liste.filter((m) => m.erreichbar);
+    const lokal = da.find((m) => m.eigen === true) || null;
+    if (lokal && spieltM(lokal)) return lokal.id;
+    const anderer = da.find((m) => m !== lokal && spieltM(m));
+    if (anderer) return anderer.id;
+    if (lokal) return lokal.id;
+    const pause = da.find((m) => R().zustandVon(m) === "paused");
+    const m = pause || da[0] || liste[0];
+    return m ? m.id : "";
   }
-  const anAktiv = (m) => !!m && AKTIV.includes(R().zustandVon(m));
+  function sichtbarId() {
+    const da = (id) => !!id && letzte.some((m) => m.id === id);
+    if (P.offen) {                                         // offenes Vollbild: der Player bleibt stehen (auch nach einem Neuladen)
+      if (!da(K.wahl)) K.wahl = da(K.sichtbar) ? K.sichtbar : vorrang(letzte);
+      K.bis = Date.now() + Z.halten;
+      return K.wahl;
+    }
+    if (da(K.wahl) && Date.now() < K.bis) return K.wahl;
+    K.wahl = "";
+    return vorrang(letzte);
+  }
+  // Der Player, den das Vollbild zeigt: der sichtbare der Kachel (nur, wenn er erreichbar ist), sonst keiner
+  function aktuell() {
+    const id = sichtbarId();
+    const m = letzte.find((x) => x.id === id) || null;
+    return m && m.erreichbar ? m : null;
+  }
 
   function ansichtOk() { const s = R().zustand(); return !!s && s.ansicht === "ruhe"; }
 
@@ -630,6 +673,7 @@
   function tick() {
     if (zuege > 0 && !document.querySelector(".p-regler.zieht")) zuege = 0;   // Regler beim Ziehen entfernt: kein ewiges "zieht" (Auto-Zurueck)
     for (const b of lebend) { if (!b.el.isConnected) lebend.delete(b); else if (b.tick) b.tick(); }
+    karussellAnwenden();                                          // Haltezeit abgelaufen: wieder nach Vorrang
     if (!V || !P.offen) return;
     if (V.sp) V.sp.tick();
     const jetzt = Date.now(), m = aktuell();
@@ -668,6 +712,166 @@
     timerZeichnen();
   }
 
+  // --- Karussell: Aufbau, Wischen, Pfeile, Punkte (3191) --------------------------------------------------------------------
+  // Alle Player nebeneinander auf einer Bahn, das Fenster zeigt genau einen. Verdeckte Karten sind unsichtbar (nicht fokussierbar,
+  // nicht vorgelesen); beim Ziehen und Gleiten sieht man die Nachbarn. Mit einem Player: keine Punkte, keine Pfeile.
+  function karussell(box, liste, karte) {
+    R().leeren(box);
+    clearTimeout(K.ausTimer);
+    if (!liste.length) { K.dom = null; K.wischt = false; K.zug = null; return; }     // keine Player: nichts bauen (Kachel ist verborgen)
+    const fenster = el("div", "p-fenster");
+    fenster.setAttribute("role", "region");
+    fenster.setAttribute("aria-roledescription", "Karussell");
+    fenster.setAttribute("aria-label", "Player");
+    const bahn = el("div", "p-bahn ohne-anim");
+    const folien = liste.map((m, i) => {
+      const f = el("div", "p-folie");
+      f.dataset.id = m.id;
+      f.setAttribute("role", "group");
+      f.setAttribute("aria-roledescription", "Player");
+      f.setAttribute("aria-label", (i + 1) + " von " + liste.length + ": " + m.name);
+      f.appendChild(karte(m));
+      bahn.appendChild(f);
+      return f;
+    });
+    fenster.appendChild(bahn);
+    box.appendChild(fenster);
+    const d = { fenster, bahn, folien, ids: liste.map((m) => m.id), namen: liste.map((m) => m.name), index: -1, nav: null };
+    if (liste.length > 1) {
+      const nav = el("div", "p-nav");
+      const pfeil = (richtung, symbol) => {
+        const b = el("button", "p-pfeil");
+        b.type = "button";
+        b.dataset.richtung = String(richtung);
+        b.appendChild(R().symbol(symbol));
+        b.addEventListener("click", () => { beruehrtK(); wechseln(richtung); });
+        return b;
+      };
+      d.zur = pfeil(-1, "links");
+      d.vor = pfeil(1, "rechts");
+      const mitte = el("div", "p-mitte");
+      d.punkte = el("div", "p-punkte");
+      d.punkte.setAttribute("role", "img");
+      for (let i = 0; i < liste.length; i++) { const p = el("span", "p-punkt"); p.setAttribute("aria-hidden", "true"); d.punkte.appendChild(p); }
+      d.hinweis = el("span", "p-hinweis", "");
+      d.hinweis.hidden = true;
+      mitte.appendChild(d.punkte);
+      mitte.appendChild(d.hinweis);
+      nav.appendChild(d.zur);
+      nav.appendChild(mitte);
+      nav.appendChild(d.vor);
+      nav.addEventListener("pointerdown", beruehrtK, { passive: true });
+      box.appendChild(nav);
+      d.nav = nav;
+    }
+    wischBinden(d);                                          // auch mit einem Player: ein Zug federt zurueck und loest keinen Tipp aus
+    fenster.addEventListener("pointerdown", beruehrtK, { passive: true, capture: true });
+    K.dom = d;
+    K.wischt = false;
+    K.zug = null;
+    karussellAnwenden(true);
+  }
+
+  // jede Beruehrung im Karussell haelt den sichtbaren Player fest (Z.halten ab jetzt) - nichts springt unter dem Finger weg
+  function beruehrtK() {
+    if (K.sichtbar && !P.offen) { K.wahl = K.sichtbar; K.bis = Date.now() + Z.halten; }
+  }
+  function wechseln(schritt) {
+    const d = K.dom;
+    if (!d || d.ids.length < 2) return;
+    const n = d.ids.length, i = Math.max(0, d.ids.indexOf(K.sichtbar));
+    K.wahl = d.ids[(i + schritt + n) % n];
+    K.bis = Date.now() + Z.halten;
+    karussellAnwenden();
+  }
+  function bahnSetzen(d, i, dx, sofort) {
+    d.bahn.classList.toggle("ohne-anim", !!sofort);
+    d.bahn.style.transform = dx ? "translateX(calc(" + (-100 * i) + "% + " + Math.round(dx) + "px))" : "translateX(" + (-100 * i) + "%)";
+    // nach einem Sprung ohne Gleiten (Aufbau) gilt fuer die naechste Bewegung wieder das Gleiten aus style.css
+    if (sofort && !K.wischt) requestAnimationFrame(() => requestAnimationFrame(() => { if (!K.wischt) d.bahn.classList.remove("ohne-anim"); }));
+  }
+  // nur die sichtbare Karte bleibt sichtbar; beim Ziehen und waehrend des Gleitens (Z.gleiten) alle, danach nur noch sie
+  function folienZeigen(d, i, sofort) {
+    clearTimeout(K.ausTimer);
+    d.folien.forEach((f, j) => f.classList.toggle("p-aus", sofort && j !== i));
+    if (!sofort && !K.wischt) K.ausTimer = setTimeout(() => { if (K.dom === d && !K.wischt) d.folien.forEach((f, j) => f.classList.toggle("p-aus", j !== d.index)); }, Z.gleiten + 60);
+  }
+  function karussellAnwenden(sofort) {
+    const d = K.dom;
+    if (!d || !d.fenster.isConnected) return;
+    if (K.wischt && !K.zug) K.wischt = false;                // Zug ohne Ende (Fenster neu gebaut): nie dauerhaft "wischt"
+    const id = sichtbarId();
+    let i = d.ids.indexOf(id);
+    if (i < 0) i = Math.max(0, d.ids.indexOf(K.sichtbar));
+    K.sichtbar = d.ids[i] || "";
+    if (K.wischt) return;                                    // unter dem Finger: erst nach dem Loslassen
+    if (i !== d.index || sofort) {
+      const ohne = sofort || d.index < 0;
+      d.index = i;
+      bahnSetzen(d, i, 0, ohne);
+      folienZeigen(d, i, ohne);
+      if (d.nav) {
+        const n = d.ids.length;
+        [...d.punkte.children].forEach((p, j) => p.classList.toggle("an", j === i));
+        d.punkte.setAttribute("aria-label", "Player " + (i + 1) + " von " + n + ": " + d.namen[i]);
+        d.zur.setAttribute("aria-label", "Vorheriger Player: " + d.namen[(i - 1 + n) % n]);
+        d.vor.setAttribute("aria-label", "Nächster Player: " + d.namen[(i + 1) % n]);
+      }
+    }
+    if (d.nav) {                                             // ein anderer spielt, ist aber nicht vorne: kurzer Hinweis neben den Punkten
+      const auch = letzte.find((m) => m.id !== K.sichtbar && d.ids.includes(m.id) && spieltM(m));
+      const t = auch ? auch.name + " läuft auch" : "";
+      setText(d.hinweis, t);
+      d.hinweis.hidden = !t;
+    }
+  }
+  // Wischen nach links/rechts: die Bahn folgt dem Finger; ab QUER_MIN px (bzw. 15 % der Breite) der naechste Player. Senkrecht
+  // scrollt der Browser (touch-action: pan-y). Nicht auf Reglern (die ziehen selbst). Nach einem Wisch kein Klick (Cover/Titel).
+  function wischBinden(d) {
+    const f = d.fenster;
+    f.addEventListener("pointerdown", (e) => {
+      if (e.button > 0 || e.target.closest(".p-regler")) { K.zug = null; return; }
+      K.zug = { x: e.clientX, y: e.clientY, id: e.pointerId, quer: false, dx: 0 };
+    });
+    f.addEventListener("pointermove", (e) => {
+      const z = K.zug;
+      if (!z || z.id !== e.pointerId || K.dom !== d) return;
+      const dx = e.clientX - z.x, dy = e.clientY - z.y;
+      if (!z.quer) {
+        if (Math.abs(dx) > QUER_PX && Math.abs(dx) > Math.abs(dy)) {
+          z.quer = true;
+          K.wischt = true;
+          try { f.setPointerCapture(e.pointerId); } catch (x) { /* ohne Capture: Loslassen ausserhalb bricht ab (pointercancel/leave) */ }
+          folienZeigen(d, d.index, false);
+        } else if (Math.abs(dy) > QUER_PX) { K.zug = null; return; } else return;
+      }
+      z.dx = dx;
+      // ohne Nachbarn auf dieser Seite (Rand, ein Player) federt die Bahn nur ein Stueck mit
+      const rand = d.ids.length < 2 || (d.index === 0 && dx > 0) || (d.index === d.ids.length - 1 && dx < 0);
+      bahnSetzen(d, d.index, rand ? dx * 0.3 : dx, true);
+    });
+    const ende = (e, abbruch) => {
+      const z = K.zug;
+      if (!z || z.id !== e.pointerId) return;
+      K.zug = null;
+      if (!z.quer) return;
+      K.wischt = false;
+      K.sperreKlick = Date.now() + 400;
+      beruehrtK();
+      const ziel = d.index + (z.dx < 0 ? 1 : -1);                // Wischen geht nicht rundum (die Pfeile schon)
+      if (!abbruch && ziel >= 0 && ziel < d.ids.length && Math.abs(z.dx) >= Math.max(QUER_MIN, f.clientWidth * 0.15)) wechseln(z.dx < 0 ? 1 : -1);
+      else if (K.dom === d && d.index >= 0) {                 // zu kurz: zurueck an die Stelle (mit Gleiten)
+        bahnSetzen(d, d.index, 0, false);
+        folienZeigen(d, d.index, false);
+      }
+    };
+    f.addEventListener("pointerup", (e) => ende(e, false));
+    f.addEventListener("pointercancel", (e) => ende(e, true));
+    f.addEventListener("lostpointercapture", (e) => ende(e, true));     // nach pointerup schon erledigt (K.zug ist leer)
+    f.addEventListener("dragstart", (e) => e.preventDefault());              // kein Ziehen von Bild oder Text statt des Wischens
+    f.addEventListener("click", (e) => { if (Date.now() < K.sperreKlick) { e.stopPropagation(); e.preventDefault(); } }, true);
+  }
+
   // --- Anbindung an app.js ---------------------------------------------------------------------------------------------
   function patch(liste) {
     letzte = liste;
@@ -677,8 +881,10 @@
       if (m) b.update(m);
     }
     if (P.offen) {
-      if (!aktuell()) schliessen("leer"); else anwenden();
+      // der Player des Vollbilds ist weg (nicht mehr freigegeben) oder nicht erreichbar: zu, nie still auf einen anderen wechseln
+      if ((K.wahl && !liste.some((x) => x.id === K.wahl)) || !aktuell()) schliessen("leer"); else anwenden();
     }
+    karussellAnwenden();
   }
 
   function zeichnen(s) {
@@ -704,9 +910,11 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 
   window.RaumPlayer = {
-    kachel, patch, zeichnen, tick,
-    haelt: () => zuege > 0,
+    kachel, karussell, patch, zeichnen, tick, vorrang,
+    oeffnen: (id) => oeffnen("tipp", id),
+    haelt: () => zuege > 0 || K.wischt,
     zeiten: Z,
-    stand: () => ({ offen: P.offen, fest: P.fest, gedimmt: P.gedimmt, versatz: P.versatz.slice(), zuege }),
+    stand: () => ({ offen: P.offen, fest: P.fest, gedimmt: P.gedimmt, versatz: P.versatz.slice(), zuege, sichtbar: K.sichtbar,
+      wahl: K.wahl, halten: K.wahl ? Math.max(0, K.bis - Date.now()) : 0, vollbild: P.offen && V ? V.bausteine.id : "" }),
   };
 })();

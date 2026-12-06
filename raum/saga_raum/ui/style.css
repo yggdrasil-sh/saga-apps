@@ -463,6 +463,33 @@ button.m-texte.p-oeffnen { display: flex; flex-direction: column; gap: .3vh; min
   .medium.gross.p-kachel .m-cover { display: none; }
 }
 
+/* --- Player-Karussell (3191) ------------------------------------------------------------------------------------------------
+   EINE Player-Kachel: alle Player nebeneinander auf einer Bahn, das Fenster zeigt einen; darunter Pfeile (Trefferflaeche mind.
+   48 px), Punkte und ein kurzer Hinweis, wenn ein anderer Player auch laeuft. Gleiten dezent, ohne bei weniger Bewegung. */
+.p-fenster { flex: none; position: relative; overflow: hidden; border-radius: 2vh; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.p-bahn { display: flex; align-items: stretch; transition: transform .32s cubic-bezier(.25, .8, .3, 1); }
+.p-bahn.ohne-anim { transition: none; }
+.p-folie { flex: 0 0 100%; min-width: 0; display: flex; }
+.p-folie.p-aus { visibility: hidden; }
+.p-folie > .medium { flex: 1 1 auto; min-width: 0; }
+button.medium.m-tipp { font: inherit; text-align: left; width: 100%; cursor: pointer; }
+button.medium.m-tipp:focus-visible { outline: 3px solid var(--fokus); outline-offset: -3px; }
+.p-nav { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: max(8px, 1.2vh); }
+.p-pfeil { width: max(48px, 5.2vh); height: max(48px, 5.2vh); border-radius: 50%; border: 1px solid var(--rand); background: transparent;
+  color: var(--leise); display: grid; place-items: center; padding: 0; cursor: pointer; }
+.p-pfeil .m-symbol { width: 46%; height: 46%; }
+.p-pfeil:active { border-color: var(--akzent); color: var(--text); }
+.p-pfeil:focus-visible { outline: 3px solid var(--fokus); outline-offset: 3px; }
+.p-mitte { min-width: 0; display: flex; align-items: center; justify-content: center; gap: max(12px, 1.6vh); }
+.p-punkte { flex: none; display: flex; align-items: center; gap: max(8px, 1vh); }
+.p-punkt { width: max(10px, 1.1vh); height: max(10px, 1.1vh); border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--rand);
+  transition: background-color .2s; }
+.p-punkt.an { background: var(--akzent); box-shadow: none; }
+.p-hinweis { min-width: 0; font-size: max(14px, 1.7vh); color: var(--leise); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .p-bahn, .p-punkt { transition: none; } }
+html[data-ruhig] .p-bahn, html[data-ruhig] .p-punkt { transition: none; }
+@media (forced-colors: active) { .p-punkt.an { background: Highlight; forced-color-adjust: none; } }
+
 /* Vollbild */
 .player-voll { position: fixed; inset: 0; z-index: 9; background: var(--grund); color: var(--text); display: flex; flex-direction: column;
   padding: 3.2vh 3.6vw; overflow: hidden; transition: filter 1s; }

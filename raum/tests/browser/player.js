@@ -287,7 +287,8 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     ok('waehrend am Spulbalken gezogen wird, springt nichts zurueck (4 s bei 3 s Frist)', await offen());
     await page.mouse.up();
     ok('... nach dem Loslassen geht es nach der Frist zurueck', await until(async () => !(await offen()), 6000));
-    // Ziehen, waehrend ein anderer Player nach vorn rueckt (das Vollbild wechselt den Player): danach haengt kein "zieht" fest
+    // Ziehen, waehrend ein anderer Player zu spielen beginnt: das Vollbild bleibt bei seinem Player (3191: offenes Vollbild haelt ihn
+    // fest), die Kachel baut sich neu; danach haengt kein "zieht" fest
     {
       const BAD = M('m9f8e7d6', 'Bad', 'playing', { titel: 'Anderes Lied', lautstaerke: 0.5, kann: KANN.slice() });
       await oeffnen();
@@ -300,6 +301,7 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
       await page.mouse.move(lb.x + 30, lb.y, { steps: 3 });
       await page.mouse.up();
       ok('Player wechselt waehrend des Ziehens: nach dem Loslassen zaehlt kein Zug mehr', await until(async () => (await stand()).zuege === 0, 3000), await stand());
+      ok('3191: das Vollbild bleibt beim gezeigten Player (kein Sprung zum spielenden)', (await stand()).vollbild === 'm1a2b3c4', await stand());
       ok('... die Kachel baut sich danach neu (zwei Karten)', await until(async () => (await page.locator('#medien .medium').count()) === 2, 15000));
       ok('... und das Vollbild geht nach der Frist zurueck', await until(async () => !(await offen()), 15000), await stand());
       await setze([VOLL()]);

@@ -674,12 +674,12 @@
   // --- Jetzt laeuft (3051) --------------------------------------------------------------------------------------
   // Saga liefert in /zustand "medien": die freigegebenen media_player dieses Displays (id = Kennung der Freigabe, nie die
   // Entitaet) mit Titel, Kuenstler bzw. Serie/Folge, App, Fortschritt, Cover-Kennung und "funktionen" - nur diese Knoepfe gibt
-  // es, genau das, was der Player laut Home Assistant kann. Der aktive Player (spielt/pausiert) steht gross mit Cover, die
-  // uebrigen als kleine Zeilen (Titel + Abspielen/Pause); aus, bereit und nicht verfuegbar sind ruhig bzw. ausgegraut ohne
-  // Knoepfe. Passt die gross dargestellte Karte nicht in die Kachel, blendet style.css Cover, Fortschritt und Lautstaerke aus
+  // es, genau das, was der Player laut Home Assistant kann. 3191: EINE Player-Kachel als Karussell (player.js karussell): je Player
+  // eine Karte, man wischt zum naechsten; welcher vorne steht, entscheidet player.js (Vorrang, eigene Wahl, offenes Vollbild).
+  // Aktive Player und der eigene Lautsprecher (eigen) zeigen den vollwertigen Player, aus/bereit ruhig (Tipp oeffnet das Vollbild),
+  // nicht verfuegbar ausgegraut. Passt die Karte nicht in die Kachel, blendet style.css Cover, Fortschritt und Lautstaerke aus
   // (Container-Abfrage). Das Cover kommt ueber den lokalen Dienst von Saga (nie direkt von Home Assistant).
   const M_AKTIV = ["playing", "paused", "buffering"];
-  const M_RANG = { playing: 0, buffering: 1, paused: 2, on: 3, idle: 3, standby: 3, off: 4, unavailable: 5, unknown: 5 };
   const M_ZUSTAND = { playing: "Spielt", buffering: "Lädt", paused: "Pausiert", on: "Nichts läuft", idle: "Nichts läuft",
     standby: "Nichts läuft", off: "Aus", unavailable: "Nicht verfügbar", unknown: "Nicht verfügbar" };
   const M_SYMBOLE = {
@@ -692,6 +692,8 @@
     zufall: ["M16 3h5v5", "M4 20L21 3", "M21 16v5h-5", "M15 15l6 6", "M4 4l5 5"],
     wiederholen: ["M17 1l4 4-4 4", "M3 11V9a4 4 0 0 1 4-4h14", "M7 23l-4-4 4-4", "M21 13v2a4 4 0 0 1-4 4H3"],
     zu: ["M6 6l12 12", "M18 6L6 18"],
+    // 3191: Karussell
+    links: ["M15 5l-7 7 7 7"], rechts: ["M9 5l7 7-7 7"],
     mikro: ["M9 3h6v11H9z", "M6 11a6 6 0 0 0 12 0", "M12 17v4", "M9 21h6"],
     nadel: ["M15 4l5 5-3 1-3 3 .5 4.5-1.5 1.5-4-4-5 5", "M14 4l-3 3-4 1 9 9 1-4 3-3z"],
   };
@@ -725,89 +727,29 @@
       : m.folge != null ? " · Folge " + m.folge : "");
     return m.kuenstler || m.album || "";
   }
-  function mKnopf(m, befehl, symbol, label, cls) {
-    const b = el("button", "m-knopf " + (cls || ""));
-    b.type = "button";
-    b.dataset.befehl = befehl;
-    b.setAttribute("aria-label", label);
-    b.appendChild(mSymbol(symbol));
-    b.addEventListener("click", () => medienBefehl(m.id, befehl));
-    return b;
-  }
-  function mSteuerung(m, z, gross) {
-    const f = m.funktionen, box = el("div", "m-knoepfe");
-    const spielt = z === "playing" || z === "buffering";
-    const pp = spielt ? "pausieren" : "abspielen";
-    if (gross && f.includes("vorherige")) box.appendChild(mKnopf(m, "vorherige", "zurueck", "Vorheriger Titel"));
-    if (f.includes("abspielen") || f.includes("pausieren")) {
-      const b = mKnopf(m, pp, spielt ? "pause" : "play", spielt ? "Pause" : "Abspielen", "m-pp");
-      if (!f.includes(pp)) b.disabled = true;               // z. B. nur Pause moeglich, der Player ist pausiert
-      box.appendChild(b);
-    }
-    if (gross && f.includes("naechste")) box.appendChild(mKnopf(m, "naechste", "vor", "Nächster Titel"));
-    if (gross && (f.includes("leiser") || f.includes("lauter"))) {
-      const l = el("span", "m-laut");
-      if (f.includes("leiser")) l.appendChild(mKnopf(m, "leiser", "leiser", "Leiser", "m-lautknopf"));
-      if (m.lautstaerke != null) l.appendChild(el("span", "m-lautwert", Math.round(m.lautstaerke * 100) + " %"));
-      if (f.includes("lauter")) l.appendChild(mKnopf(m, "lauter", "lauter", "Lauter", "m-lautknopf"));
-      box.appendChild(l);
-    }
-    return box;
-  }
-  function mKarte(m, gross) {
-    const z = mZ(m), aktiv = M_AKTIV.includes(z) && m.erreichbar;
-    if (gross && aktiv && window.RaumPlayer) return window.RaumPlayer.kachel(m, z);       // 3128: vollwertiger Player (player.js)
-    const weg = !m.erreichbar || z === "unavailable" || z === "unknown";       // nicht verfuegbar: ausgegraut
-    const k = el("section", "medium " + (aktiv ? (gross ? "gross " : "klein ") + (z === "paused" ? "pausiert" : "spielt") : weg ? "weg" : "ruhig"));
+  // 3191: Reihenfolge stabil - der eigene Lautsprecher zuerst, dann wie Saga sie liefert (Freigabe-Liste); nie nach Zustand umsortiert
+  function mOrdnen(l) { return l.filter((m) => m.eigen === true).concat(l.filter((m) => m.eigen !== true)); }
+  function mKarte(m) {
+    const z = mZ(m), weg = !m.erreichbar || z === "unavailable" || z === "unknown";
+    // vollwertiger Player (player.js): spielt/pausiert, und der eigene Lautsprecher auch im Leerlauf (letzter Stand, Play setzt fort)
+    if (window.RaumPlayer && !weg && (M_AKTIV.includes(z) || m.eigen === true)) return window.RaumPlayer.kachel(m, z);
+    const k = el(weg ? "section" : "button", "medium " + (weg ? "weg" : "ruhig"));   // aus, bereit, nicht verfuegbar: ruhig, nur der Name
     k.dataset.id = m.id;
-    k.setAttribute("aria-label", m.name + ", " + (M_ZUSTAND[z] || "").toLowerCase() + (aktiv && m.titel ? ", " + m.titel : ""));
-    if (!aktiv) {                                           // aus, bereit, nicht verfuegbar: ruhig, nur der Name
-      k.appendChild(mSymbol("note"));
-      const t = el("span", "m-text");
-      t.appendChild(el("span", "m-name", m.name));
-      t.appendChild(el("span", "m-unter", weg ? "Nicht verfügbar" : M_ZUSTAND[z] || ""));
-      k.appendChild(t);
-      return k;
+    k.setAttribute("aria-label", m.name + ", " + (weg ? "nicht verfügbar" : (M_ZUSTAND[z] || "").toLowerCase()) + (weg ? "" : " – Player öffnen"));
+    if (!weg) {                                             // 3191: jeder sichtbare (erreichbare) Player oeffnet per Tipp das Vollbild
+      k.type = "button";
+      k.classList.add("m-tipp");
+      k.addEventListener("click", () => { if (window.RaumPlayer) window.RaumPlayer.oeffnen(m.id); });
     }
-    if (gross) {
-      const c = el("div", "m-cover");
-      c.appendChild(mSymbol("note"));
-      if (m.cover) {
-        const img = el("img", "m-bild");
-        img.alt = "";
-        img.decoding = "async";
-        img.addEventListener("error", () => img.remove());
-        img.src = "/api/medien/" + encodeURIComponent(m.id) + "/cover?v=" + m.cover;
-        c.appendChild(img);
-      }
-      k.appendChild(c);
-    }
-    const info = el("div", "m-info");
-    const kopf = el("div", "m-kopf");
-    kopf.appendChild(el("span", "m-name", m.name));
-    if (m.app) kopf.appendChild(el("span", "m-app", m.app));
-    if (gross) info.appendChild(kopf);
-    const texte = el("div", "m-texte");
-    texte.appendChild(el("div", "m-titel", m.titel || m.app || (z === "paused" ? "Pausiert" : "Läuft")));
-    const u = mUnter(m) || (gross ? "" : m.name);
-    if (u) texte.appendChild(el("div", "m-unter", u));
-    info.appendChild(texte);
-    if (gross && m.dauer) {
-      const f = el("div", "m-fortschritt");
-      const bal = el("div", "m-balken");
-      bal.appendChild(el("span"));
-      f.appendChild(bal);
-      f.appendChild(el("span", "m-zeit"));
-      info.appendChild(f);
-    }
-    // gross: Knoepfe unter dem Text (in der Spalte); klein (eine Zeile): Knopf rechts neben dem Text
-    if (gross) info.appendChild(mSteuerung(m, z, gross));
-    k.appendChild(info);
-    if (!gross) k.appendChild(mSteuerung(m, z, gross));
+    k.appendChild(mSymbol("note"));
+    const t = el("span", "m-text");
+    t.appendChild(el("span", "m-name", m.name));
+    t.appendChild(el("span", "m-unter", weg ? "Nicht verfügbar" : M_ZUSTAND[z] || ""));
+    k.appendChild(t);
     return k;
   }
   function medienZeichnen(z) {
-    const box = $("medien"), liste = (z.medien || []).slice().sort((a, b) => (M_RANG[mZ(a)] ?? 5) - (M_RANG[mZ(b)] ?? 5));
+    const box = $("medien"), liste = mOrdnen(z.medien || []);
     box.hidden = !liste.length;
     const hatHa = !!((z.aktionen || []).length || (z.ha_anzeigen || []).length);
     box.classList.toggle("mit-ha", hatHa);
@@ -815,7 +757,7 @@
     // Lautstaerke, Zufall, Wiederholen und "Als Naechstes" stehen nicht in der Marke: player.js setzt sie in place (ein Regler, der gerade
     // gezogen wird, darf nie neu gebaut werden)
     const marke = JSON.stringify(liste.map((m) => [m.id, m.name, mZ(m), m.erreichbar, m.titel, m.kuenstler, m.album, m.serie, m.staffel, m.folge,
-      m.app, m.funktionen, m.cover, m.dauer != null, m.lautstaerke != null, m.kann, m.deckel]));
+      m.app, m.funktionen, m.cover, m.dauer != null, m.lautstaerke != null, m.kann, m.deckel, m.eigen === true]));
     const jetzt = performance.now();
     for (const m of liste) {                                  // Fortschritt: Wert der Antwort, danach am Client weitergezaehlt
       const alt = mStand.get(m.id);
@@ -827,8 +769,8 @@
     for (const id of [...mStand.keys()]) if (!liste.some((m) => m.id === id)) mStand.delete(id);
     if (marke !== mMarke && !(window.RaumPlayer && window.RaumPlayer.haelt())) {
       mMarke = marke;
-      leeren(box);
-      liste.forEach((m, i) => box.appendChild(mKarte(m, i === 0)));
+      if (window.RaumPlayer) window.RaumPlayer.karussell(box, liste, mKarte);
+      else { leeren(box); liste.forEach((m) => box.appendChild(mKarte(m))); }
       for (const [id, e] of [...mErwartet]) if (!liste.some((m) => m.id === id) || e.bis <= Date.now()) mErwartet.delete(id);
     }
     medienTick();
@@ -841,17 +783,7 @@
     b.classList.toggle("ueberlauf", !b.hidden && b.scrollHeight > b.clientHeight + 2 && b.scrollTop + b.clientHeight < b.scrollHeight - 2);
   }
   function medienTick() {
-    const jetzt = performance.now();
-    document.querySelectorAll("#medien .medium.gross").forEach((k) => {
-      const st = mStand.get(k.dataset.id), bal = k.querySelector(".m-balken > span"), zt = k.querySelector(".m-zeit");
-      if (!st || !bal) return;
-      const laeuft = k.classList.contains("spielt") && st.z === "playing";
-      const pos = Math.min(st.dauer, st.pos + (laeuft ? (jetzt - st.seit) / 1000 : 0));
-      const w = (pos / st.dauer * 100).toFixed(1) + "%", t = mZeit(pos) + " / " + mZeit(st.dauer);
-      if (bal.style.width !== w) bal.style.width = w;
-      if (zt.textContent !== t) zt.textContent = t;
-    });
-    if (window.RaumPlayer) window.RaumPlayer.tick();
+    if (window.RaumPlayer) window.RaumPlayer.tick();       // Fortschritt der Karten (player.js) und Haltezeit des Karussells
   }
   // 3128: aktuelle Position eines Players (am Client weitergezaehlt) -> { pos, dauer, laeuft } oder null
   function mPosition(id) {
@@ -1441,6 +1373,7 @@
   // 3128: Brücke zu player.js (Vollbild-Player, Regler): nur das, was dort gebraucht wird
   window.RaumApp = {
     zustand: () => S, el, leeren, post, toast, symbol: mSymbol, zeit: mZeit, zustandVon: mZ, unter: mUnter, befehl: medienBefehl,
+    zustandText: (z) => M_ZUSTAND[z] || "",
     position: mPosition, positionSetzen: mPositionSetzen, medienNeu: () => { if (S && S.zustand) medienZeichnen(S.zustand); },
     nachlesen: () => !!S && nachlesenSichtbar(S), sprachePhase: () => (S && S.sprache && S.sprache.phase) || "ruhe",
     ueberlagert: () => ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden) || !$("tastatur").hidden,

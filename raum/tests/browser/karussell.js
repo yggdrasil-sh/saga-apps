@@ -1,0 +1,327 @@
+// Player-Karussell (3191): EINE Player-Kachel, durch die man wischt. Geprueft wird: Reihenfolge stabil (eigener Lautsprecher zuerst,
+// dann wie Saga liefert, nie nach Zustand), Vorrang (alle vier Zeilen der Tabelle, dazu aeltere Saga ohne "eigen"), eigene Wahl haelt
+// 30 s nach der letzten Beruehrung (gefaelschte Uhr: page.clock), offenes Vollbild haelt den Player fest, das Vollbild zeigt immer den
+// sichtbaren Player (auch nach Wischen und ueber Sprache), Abfolge "A spielt -> B startet -> A stoppt -> Tipp oeffnet B", ruhige Karten
+// oeffnen das Vollbild, ausgegraute nicht, ein Player = keine Punkte/Pfeile, Pfeile mit Namen, Wischen per Zug, weniger Bewegung.
+// Bilder: SHOTS=<ordner> (je Theme Kachel mit zwei Playern und Vollbild nach dem Wischen auf Player 2).
+//   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/karussell.js   (ueber lauf.sh: SKRIPT=karussell.js)
+'use strict';
+const pw = require(process.env.PLAYWRIGHT || 'playwright-core');
+const path = require('path');
+const E = process.env;
+const UI = E.RAUM_UI || 'http://127.0.0.1:9025', CTL = E.RAUM_CTL || 'http://127.0.0.1:9026', SHOTS = E.SHOTS || '';
+const ATT = E.RAUM_ATT_PORT || '9024', BROWSER = E.BROWSER || 'chromium';
+const res = [];
+function ok(name, cond, info) { res.push(!!cond); console.log((cond ? 'OK  ' : 'FAIL') + ' ' + name + (cond || info === undefined ? '' : ' -> ' + JSON.stringify(info).slice(0, 1500))); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 15000, step = 100) { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn().catch(() => null); if (v) return v; await sleep(step); } return v; }
+async function ctl(p, body) { const r = await fetch(CTL + p, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return r.json(); }
+
+const ALLE = ['abspielen', 'pausieren', 'naechste', 'vorherige', 'lauter', 'leiser'];
+const KANN = ['zurueck', 'weiter', 'spulen', 'zufall', 'wiederholen', 'lautstaerke'];
+const M = (id, name, zustand, o) => Object.assign({ id, name, erreichbar: true, zustand, titel: '', kuenstler: '', album: '', serie: '', staffel: null, folge: null, app: '',
+  funktionen: ALLE.slice(), lautstaerke: null, stumm: false, position: null, dauer: null, cover: '', kann: null, zufall: null, wiederholen: null,
+  position_zeit: null, deckel: null, als_naechstes: [] }, o || {});
+const LID = 'm0e1f2a3', TID = 'm5e6f7a8', AID = 'ma1a2a3a4', BID = 'mb1b2b3b4', XID = 'mc1c2c3c4', WID = 'md1d2d3d4';
+const LOKAL = (z, o) => M(LID, 'Küche', z, Object.assign({ eigen: true, titel: 'Sternenlied', kuenstler: 'Die Beispielband', app: 'Music Assistant',
+  lautstaerke: 0.17, cover: 'abcdef012345', kann: KANN.slice(), zufall: false, wiederholen: 'aus' }, o || {}));
+const TV = (z, o) => M(TID, 'Apple TV', z, Object.assign({ eigen: false, titel: 'Folge Eins', serie: 'Die Serie', staffel: 2, folge: 5, app: 'Netflix',
+  funktionen: ['abspielen', 'pausieren', 'naechste', 'vorherige'], cover: '0123456789ab' }, o || {}));
+const A = (z) => M(AID, 'Wohnzimmer', z, { titel: 'Lied A', kuenstler: 'Band A', lautstaerke: 0.4 });
+const B = (z) => M(BID, 'Bad', z, { titel: 'Lied B', kuenstler: 'Band B', lautstaerke: 0.3 });
+const AKT = [{ id: 'a1b2c3d4', name: 'Küchenlicht', wirkung: 'umschalten', art: 'light', zustand: 'on', erreichbar: true }];
+const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri', 'dark', 'sayuri'], ['pergament', 'light', 'pergament']];
+
+(async () => {
+  const browser = await pw[BROWSER].launch(BROWSER === 'chromium' ? { channel: E.PW_CHANNEL || undefined } : {});
+  const ctx = await browser.newContext({ viewport: { width: 1800, height: 1200 }, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  const page = await ctx.newPage();
+  // gefaelschte Uhr: laeuft normal weiter, bis der Test sie vorstellt (fastForward) - nur die Seite, nicht Dienst und Attrappe
+  await page.clock.install();
+  const fehler = [];
+  page.on('pageerror', (e) => fehler.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) fehler.push(m.text()); });
+  page.on('response', (r) => { if (r.status() >= 400 && !/favicon/.test(r.url())) fehler.push(r.status() + ' ' + r.url()); });
+  const shot = async (name) => { if (!SHOTS) return; await page.screenshot({ path: path.join(SHOTS, name) }); console.log('Bild ' + name); };
+  const ansicht = () => page.getAttribute('#seite', 'data-ansicht');
+  const thema = (th) => until(async () => (await page.evaluate(() => document.documentElement.dataset.theme || '')) === th);
+  const stand = () => page.evaluate(() => window.RaumPlayer.stand());
+  const vor = async (ms) => { await page.clock.fastForward(ms); await sleep(1300); };   // Uhr vorstellen, dann einen Takt (1 s) abwarten
+  const ablaufen = () => vor(31000);                                                     // eigene Wahl sicher abgelaufen
+  // Ids der Karten (Reihenfolge) und die eine sichtbare
+  const bahn = () => page.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].map((f) => f.dataset.id));
+  const sichtbare = () => page.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].filter((f) => getComputedStyle(f).visibility !== 'hidden'
+    && (() => { const a = f.getBoundingClientRect(), b = f.closest('.p-fenster').getBoundingClientRect(); return a.right > b.left + 2 && a.left < b.right - 2; })()).map((f) => f.dataset.id));
+  const vorne = async () => { await sleep(450); const s = await sichtbare(), st = await stand(); return s.length === 1 && s[0] === st.sichtbar ? s[0] : 'uneins:' + JSON.stringify([s, st.sichtbar]); };
+  const setze = async (medien, warte = true) => {
+    await ctl('/medien', { medien, covers: { [LID]: [200, 80, 110], [TID]: [60, 110, 200] } });
+    const soll = JSON.stringify(medien.map((m) => [m.id, m.zustand]));
+    await until(() => page.evaluate((s) => JSON.stringify(((window.RaumApp.zustand() || {}).zustand || {}).medien.map((m) => [m.id, m.zustand])) === s, soll), 8000);
+    if (warte) await sleep(500);
+  };
+  const offen = async () => (await stand()).offen && (await page.isVisible('#player-voll'));
+  const sichtbarSel = (sel) => '#medien .p-folie:not(.p-aus) ' + sel;
+  const tippCover = async () => { await page.click(sichtbarSel('.m-cover.p-oeffnen')); return until(offen, 3000); };
+  const zu = async () => { if (await offen()) { await page.click('#player-voll .p-zu'); await until(async () => !(await offen()), 3000); } };
+  const befehle = async () => (await ctl('/status')).medien_befehle || [];
+  const sprich = async (aktion, text) => {
+    await ctl('/sprache_antwort', { sagen: 'Okay.', client_actions: [{ art: 'player', aktion }], weiter_zuhoeren: false });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await ctl('/rechner_ev', { ev: 'text', text, t_satzende: 0 });
+    await until(async () => (await page.textContent('#sprache-sagen')).length > 0, 5000);
+    await page.click('#sprache-zu');
+    await until(() => page.isHidden('#sprache'), 4000);
+  };
+  const ziehen = async (dxAnteil) => {                       // Zug quer ueber das Fenster (Maus = Zeiger wie ein Finger)
+    const b = await page.locator('#medien .p-fenster').boundingBox();
+    const y = b.y + b.height * 0.12, x0 = b.x + b.width * (dxAnteil < 0 ? 0.8 : 0.2);
+    await page.mouse.move(x0, y);
+    await page.mouse.down();
+    await page.mouse.move(x0 + b.width * dxAnteil, y + 4, { steps: 12 });
+    await page.mouse.up();
+  };
+  const kontrast = (sel) => page.evaluate((s) => {
+    const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+    const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+    const misch = (v, u) => ({ r: v.r * v.a + u.r * (1 - v.a), g: v.g * v.a + u.g * (1 - v.a), b: v.b * v.a + u.b * (1 - v.a), a: 1 });
+    const grund = (e) => { const kette = []; for (let p = e; p; p = p.parentElement) kette.push(rgb(getComputedStyle(p).backgroundColor)); let g = { r: 255, g: 255, b: 255, a: 1 };
+      for (const c of kette.reverse()) g = c.a > 0 ? misch(c, g) : g; return g; };
+    const k = (e) => { const g = grund(e); const f = misch(rgb(getComputedStyle(e).color), g); const a = lum(f), b = lum(g); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+    const l = [...document.querySelectorAll(s)].filter((e) => e.offsetParent !== null && getComputedStyle(e).visibility !== 'hidden' && (e.textContent.trim() || e.tagName === 'BUTTON'));
+    return l.length ? Math.min(...l.map(k)) : 99;
+  }, sel);
+  const drin = () => page.evaluate(() => {                    // nichts Sichtbares ragt aus der Kachel; Pfeile mind. 48 px
+    const box = document.getElementById('medien'), kb = box.closest('.kachel').getBoundingClientRect(), out = [];
+    box.querySelectorAll('*').forEach((e) => {
+      const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || e.closest('[hidden]') || e.closest('svg')) return;
+      const q = e.getBoundingClientRect(); if (!q.width || !q.height) return;
+      if (e.classList.contains('p-bahn')) return;            // die Bahn selbst ist breiter verschoben, das Fenster schneidet sie ab
+      if (q.left < kb.left - 1 || q.right > kb.right + 1 || q.top < kb.top - 1 || q.bottom > kb.bottom + 1) out.push([String(e.className), Math.round(q.bottom - kb.bottom), Math.round(q.right - kb.right)]);
+      if (e.classList.contains('p-pfeil') && (q.width < 48 || q.height < 48)) out.push(['pfeil klein', q.width, q.height]);
+    });
+    return out;
+  });
+
+  try {
+    await page.goto(UI + '/');
+    await until(async () => (await ansicht()) === 'einrichten');
+    await page.evaluate((a) => fetch('/api/einrichtung', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresse: '127.0.0.1:' + a }) }), ATT);
+    await until(async () => (await ansicht()) === 'koppeln');
+    await until(async () => /^[2-9A-HJKMNP-Z]{3}-[2-9A-HJKMNP-Z]{3}$/.test(await page.textContent('#code')));
+    await ctl('/einloesen', {});
+    await until(async () => (await ansicht()) === 'gekoppelt');
+    await page.click('#gekoppelt-weiter');
+    ok('Ruhezustand', await until(async () => (await ansicht()) === 'ruhe'));
+    await ctl('/ha', { aktionen: AKT, anzeigen: [] });
+
+    // --- A: Reihenfolge stabil -------------------------------------------------------------------------------------------------
+    await setze([TV('playing'), LOKAL('idle'), A('paused')]);
+    ok('Reihenfolge: eigener Lautsprecher zuerst, dann wie Saga liefert (nicht nach Zustand)', JSON.stringify(await bahn()) === JSON.stringify([LID, TID, AID]), await bahn());
+    await setze([A('playing'), TV('paused'), LOKAL('idle')]);
+    ok('... auch wenn sich die Zustaende aendern (spielt/pausiert sortiert nichts um)', JSON.stringify(await bahn()) === JSON.stringify([LID, AID, TID]), await bahn());
+    await setze([TV('off', { eigen: undefined }), A('paused')]);
+    ok('aelterer Server ohne "eigen": Reihenfolge wie geliefert', JSON.stringify(await bahn()) === JSON.stringify([TID, AID]), await bahn());
+
+    // --- B: Vorrang-Tabelle --------------------------------------------------------------------------------------------------------
+    await setze([TV('idle', { titel: '' }), LOKAL('idle')]);
+    ok('Vorrang 1 - keiner spielt: der eigene Lautsprecher vorne', (await vorne()) === LID, await stand());
+    ok('... mit letztem Stand: vollwertige Karte mit Titel, Interpret und Cover', (await page.textContent(sichtbarSel('.p-kachel .m-titel'))) === 'Sternenlied'
+      && (await page.textContent(sichtbarSel('.p-kachel .m-unter'))) === 'Die Beispielband' && (await page.locator(sichtbarSel('.p-kachel.ruhig')).count()) === 1
+      && await until(() => page.evaluate(() => { const i = document.querySelector('#medien .p-folie:not(.p-aus) .m-bild'); return !!i && i.complete && i.naturalWidth > 0; }), 5000));
+    ok('... Play-Knopf "Abspielen"', (await page.getAttribute(sichtbarSel('.p-kachel .p-pp'), 'aria-label')) === 'Abspielen');
+    await page.click(sichtbarSel('.p-kachel .p-pp'));
+    ok('... Play schickt "abspielen" an den eigenen Lautsprecher (Saga setzt fort)', await until(async () => (await befehle()).some((b) => b[0] === LID && b[1] === 'abspielen'), 4000),
+      await befehle());
+    await sleep(800);                                            // Antwort des Dienstes da (erst dann setzt die Seite den erwarteten Zustand)
+    await ablaufen();                                            // Tipp = Beruehrung (30 s) und erwarteter Zustand (8 s) vorbei
+    await setze([TV('idle', { titel: '' }), LOKAL('idle', { titel: '', kuenstler: '', cover: '' })]);
+    ok('... ohne letzten Stand (Saga meldet keinen Titel): "Nichts läuft" mit Abspielen', (await vorne()) === LID
+      && (await page.textContent(sichtbarSel('.p-kachel .m-titel'))) === 'Nichts läuft' && (await page.getAttribute(sichtbarSel('.p-kachel .p-pp'), 'aria-label')) === 'Abspielen',
+      [await stand(), await page.textContent(sichtbarSel('.p-kachel .m-titel')).catch(String), await page.getAttribute(sichtbarSel('.p-kachel .p-pp'), 'aria-label').catch(String)]);
+    await setze([TV('idle'), LOKAL('playing')]);
+    ok('Vorrang 2 - nur der lokale spielt: lokal vorne', (await vorne()) === LID, await stand());
+    ok('... kein Hinweis "laeuft auch"', await page.isHidden('#medien .p-hinweis'));
+    await setze([TV('playing'), LOKAL('idle')]);
+    ok('Vorrang 3 - nur ein anderer spielt: der andere vorne (Apple TV)', (await vorne()) === TID, await stand());
+    ok('... Reihenfolge bleibt (lokal zuerst), der zweite Punkt ist an', JSON.stringify(await bahn()) === JSON.stringify([LID, TID])
+      && JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .p-punkt')].map((p) => p.classList.contains('an')))) === '[false,true]');
+    await setze([TV('playing'), LOKAL('playing')]);
+    ok('Vorrang 4 - lokal und anderer spielen: lokal vorne', (await vorne()) === LID, await stand());
+    ok('... Hinweis neben den Punkten: "Apple TV läuft auch"', (await page.textContent('#medien .p-hinweis')) === 'Apple TV läuft auch' && await page.isVisible('#medien .p-hinweis'));
+    await setze([TV('playing'), LOKAL('paused')]);
+    ok('lokal pausiert, Apple TV spielt: Apple TV vorne (nur ein anderer spielt)', (await vorne()) === TID, await stand());
+    await setze([TV('paused'), LOKAL('idle')]);
+    ok('Apple TV pausiert, lokal bereit: lokal vorne (keiner spielt)', (await vorne()) === LID, await stand());
+    await setze([LOKAL('idle', { geduckt: false }), TV('paused', { geduckt: true })]);
+    ok('von Saga fuers Ducking pausiert (geduckt) zaehlt wie spielend: Apple TV vorne', (await vorne()) === TID, await stand());
+    await setze([LOKAL('playing', { erreichbar: false, zustand: '' }), TV('idle')]);
+    ok('eigener nicht erreichbar: der naechste erreichbare vorne', (await vorne()) === TID, await stand());
+    // aeltere Saga ohne "eigen": spielt vor pausiert vor dem ersten
+    await setze([M(XID, 'Flur', 'paused', { titel: 'Pause' }), A('idle'), B('playing')].map((m) => Object.assign(m, { eigen: undefined })));
+    ok('ohne "eigen": der spielende vorne', (await vorne()) === BID, await stand());
+    await setze([A('idle'), M(XID, 'Flur', 'paused', { titel: 'Pause' })]);
+    ok('ohne "eigen", keiner spielt: der pausierte vor dem bereiten', (await vorne()) === XID, await stand());
+
+    // --- C: eigene Wahl haelt 30 s nach der letzten Beruehrung (gefaelschte Uhr) --------------------------------------------------
+    await setze([TV('playing'), LOKAL('playing')]);
+    ok('Ausgang: lokal vorne', (await vorne()) === LID);
+    await page.click('#medien .p-pfeil[data-richtung="1"]');
+    ok('Pfeil ›: Apple TV vorne, als eigene Wahl', (await vorne()) === TID && (await stand()).wahl === TID, await stand());
+    ok('Pfeile tragen den Namen des Ziels', (await page.getAttribute('#medien .p-pfeil[data-richtung="1"]', 'aria-label')) === 'Nächster Player: Küche'
+      && (await page.getAttribute('#medien .p-pfeil[data-richtung="-1"]', 'aria-label')) === 'Vorheriger Player: Küche'
+      && (await page.getAttribute('#medien .p-punkte', 'aria-label')) === 'Player 2 von 2: Apple TV');
+    await vor(27000);
+    ok('nach gut 27 s (Uhr vorgestellt): Apple TV bleibt vorne', (await vorne()) === TID && (await stand()).halten > 0, await stand());
+    await vor(4000);
+    ok('nach gut 31 s: wieder der Vorrang (lokal vorne)', (await vorne()) === LID && (await stand()).wahl === '', await stand());
+    await page.click('#medien .p-pfeil[data-richtung="-1"]');
+    ok('Pfeil ‹ (rundum): Apple TV vorne', (await vorne()) === TID);
+    await vor(20000);
+    await page.mouse.click((await page.locator('#medien .p-punkte').boundingBox()).x + 2, (await page.locator('#medien .p-punkte').boundingBox()).y + 2);
+    await vor(20000);
+    ok('Beruehrung nach 20 s verlaengert: 40 s nach dem Pfeil noch Apple TV', (await vorne()) === TID, await stand());
+    await vor(11000);
+    ok('... 31 s nach der letzten Beruehrung: wieder lokal', (await vorne()) === LID, await stand());
+    // Wischen
+    await ziehen(-0.45);
+    ok('Wischen nach links: der naechste Player (Apple TV) vorne, als eigene Wahl', (await vorne()) === TID && (await stand()).wahl === TID, await stand());
+    ok('... nach dem Wischen oeffnet sich kein Vollbild (kein Klick)', !(await offen()));
+    await ziehen(0.45);
+    ok('Wischen nach rechts: zurueck zu Küche', (await vorne()) === LID);
+    await ziehen(-0.02);
+    ok('zu kurzer Zug: bleibt stehen', (await vorne()) === LID);
+    await ablaufen();
+
+    // --- D: Vollbild zeigt den sichtbaren Player ---------------------------------------------------------------------------------
+    ok('Ausgang: lokal vorne', (await vorne()) === LID);
+    await ziehen(-0.45);
+    ok('zum zweiten Player gewischt (Apple TV)', (await vorne()) === TID);
+    ok('Tipp aufs Cover: Vollbild oeffnet sich', await tippCover());
+    ok('... und zeigt genau Apple TV (Ort, Titel, Bausteine)', (await stand()).vollbild === TID && (await page.textContent('#player-voll .pv-ort')).startsWith('Apple TV')
+      && (await page.textContent('#player-voll .pv-titel')) === 'Folge Eins', [await stand(), await page.textContent('#player-voll .pv-ort')]);
+    await vor(40000);
+    ok('offenes Vollbild zaehlt wie Beruehrung: nach 40 s noch Apple TV (Kachel und Vollbild), obwohl lokal Vorrang hat',
+      (await offen()) && (await stand()).vollbild === TID && (await stand()).sichtbar === TID, await stand());
+    await zu();
+    await vor(27000);
+    ok('nach dem Schliessen noch gut 27 s Apple TV vorne', (await vorne()) === TID, await stand());
+    await vor(4000);
+    ok('... dann wieder der Vorrang', (await vorne()) === LID, await stand());
+    // Vollbild offen, waehrend sich der Vorrang aendert: nichts springt
+    ok('Tipp oeffnet das Vollbild mit Küche', (await tippCover()) && (await stand()).vollbild === LID);
+    await setze([TV('playing'), LOKAL('paused')]);
+    ok('lokal pausiert (Vorrang waere Apple TV): das Vollbild bleibt bei Küche, die Kachel dahinter auch', (await offen()) && (await stand()).vollbild === LID
+      && (await stand()).sichtbar === LID, await stand());
+    await zu();
+    await ablaufen();
+    ok('nach Schliessen und Haltezeit: Apple TV vorne (Vorrang)', (await vorne()) === TID);
+    // Sprache: "zeig den Player" oeffnet den sichtbaren
+    await setze([TV('playing'), LOKAL('playing')]);
+    await ablaufen();
+    await page.click('#medien .p-pfeil[data-richtung="1"]');
+    ok('Apple TV per Pfeil vorne', (await vorne()) === TID);
+    await sprich('zeigen', 'zeig den player');
+    ok('Sprache "zeig den Player": Vollbild mit dem sichtbaren Player (Apple TV)', (await offen()) && (await stand()).vollbild === TID, await stand());
+    await sprich('schliessen', 'player schliessen');
+    await ablaufen();
+    await sprich('festhalten', 'vollbild lassen');
+    ok('Sprache "Vollbild lassen" ohne eigene Wahl: Vollbild mit dem Vorrang-Player (Küche), festgehalten', (await offen()) && (await stand()).fest && (await stand()).vollbild === LID, await stand());
+    await sprich('schliessen', 'player schliessen');
+    await ablaufen();
+
+    // --- E: Abfolge A spielt -> B startet -> A stoppt -> Tipp oeffnet B -----------------------------------------------------------
+    await setze([A('playing'), B('idle')]);
+    ok('A spielt: A vorne', (await vorne()) === AID, await stand());
+    await setze([A('playing'), B('playing')]);
+    ok('B startet: A bleibt vorne (erster spielender in der Reihenfolge)', (await vorne()) === AID, await stand());
+    await setze([A('idle'), B('playing')]);
+    ok('A stoppt: B vorne', (await vorne()) === BID, await stand());
+    ok('Tipp auf die Karte oeffnet das Vollbild mit B', (await tippCover()) && (await stand()).vollbild === BID && (await page.textContent('#player-voll .pv-titel')) === 'Lied B',
+      [await stand(), await page.textContent('#player-voll .pv-titel')]);
+    await zu();
+    // ... auch ueber den Titel (zweite Tippflaeche der Karte)
+    await page.click(sichtbarSel('.p-texte'));
+    ok('Tipp auf den Titel: ebenfalls B', (await until(offen, 3000)) && (await stand()).vollbild === BID, await stand());
+    await zu();
+    await ablaufen();
+
+    // --- F: ruhige und ausgegraute Karten ---------------------------------------------------------------------------------------
+    await setze([A('playing'), M(XID, 'Schlafzimmer', 'off'), M(WID, 'Keller', 'unavailable', { funktionen: [] })]);
+    ok('drei Player: drei Punkte, der erste an', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .p-punkt')].map((p) => p.classList.contains('an')))) === '[true,false,false]');
+    await page.click('#medien .p-pfeil[data-richtung="1"]');
+    ok('ruhige Karte (aus) vorne: Name und "Aus", ohne Knoepfe', (await vorne()) === XID && (await page.textContent(sichtbarSel('.medium.ruhig .m-unter'))) === 'Aus'
+      && (await page.locator(sichtbarSel('.m-knopf')).count()) === 0);
+    await page.click(sichtbarSel('.medium.ruhig'));
+    ok('... Tipp oeffnet das Vollbild mit genau diesem Player', (await until(offen, 3000)) && (await stand()).vollbild === XID, await stand());
+    await zu();
+    await page.click('#medien .p-pfeil[data-richtung="1"]');
+    ok('ausgegraute Karte (nicht verfuegbar) vorne', (await vorne()) === WID && (await page.locator(sichtbarSel('.medium.weg')).count()) === 1);
+    await page.click(sichtbarSel('.medium.weg'));
+    await sleep(600);
+    ok('... Tipp oeffnet kein Vollbild (nichts zu bedienen)', !(await offen()));
+    await page.click('#medien .p-pfeil[data-richtung="1"]');
+    ok('Pfeil › am Ende: rundum zum ersten', (await vorne()) === AID);
+    ok('verdeckte Karten sind unsichtbar (nicht fokussierbar): genau eine Karte sichtbar', (await sichtbare()).length === 1);
+    await ablaufen();
+
+    // --- G: ein Player: keine Punkte, keine Pfeile ------------------------------------------------------------------------------------
+    await setze([LOKAL('playing')]);
+    ok('ein Player: keine Punkte, keine Pfeile, kein Hinweis', (await page.locator('#medien .p-nav, #medien .p-punkt, #medien .p-pfeil').count()) === 0);
+    ok('... Tipp aufs Cover oeffnet ihn', (await tippCover()) && (await stand()).vollbild === LID);
+    await zu();
+    ok('... kein Wischen (ein Zug bewegt nichts)', await (async () => { await ziehen(-0.45); return (await vorne()) === LID && !(await offen()); })());
+
+    // --- H: weniger Bewegung ------------------------------------------------------------------------------------------------------
+    await setze([TV('playing'), LOKAL('playing')]);
+    ok('Gleiten dezent (Uebergang 0,2-0,4 s)', await page.evaluate(() => { const d = parseFloat(getComputedStyle(document.querySelector('#medien .p-bahn')).transitionDuration); return d >= 0.2 && d <= 0.4; }));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    ok('prefers-reduced-motion: Bahn ohne Uebergang', (await page.evaluate(() => getComputedStyle(document.querySelector('#medien .p-bahn')).transitionDuration)) === '0s');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await ctl('/zustand_extra', { ruhig: true });
+    ok('Display-Einstellung "ruhig": Bahn ohne Uebergang', await until(async () => (await page.evaluate(() => getComputedStyle(document.querySelector('#medien .p-bahn')).transitionDuration)) === '0s', 3000));
+    await ctl('/zustand_extra', { ruhig: false });
+
+    // --- I: Themes: Kachel mit zwei Playern (Punkte), Vollbild nach dem Wischen auf Player 2 -----------------------------------------
+    for (const [th, cs, attr] of THEMEN) {
+      await page.emulateMedia({ colorScheme: cs });
+      await ctl('/zustand_extra', { theme: attr });
+      await thema(attr);
+      await setze([TV('playing'), LOKAL('playing')]);
+      await ablaufen();
+      ok(`Theme ${th}: lokal vorne, zwei Punkte, Pfeile sichtbar`, (await vorne()) === LID && (await page.locator('#medien .p-punkt').count()) === 2
+        && (await page.locator('#medien .p-pfeil:visible').count()) === 2);
+      const kk = await kontrast('#medien .p-hinweis, #medien .p-folie:not(.p-aus) .m-titel, #medien .p-folie:not(.p-aus) .m-unter');
+      ok(`Theme ${th}: Hinweis und Texte mind. 4,5:1`, kk >= 4.5, kk);
+      const pk = await kontrast('#medien .p-pfeil');
+      ok(`Theme ${th}: Pfeile (Symbolfarbe) mind. 3:1`, pk >= 3, pk);
+      ok(`Theme ${th}: nichts ragt aus der Kachel, Pfeile mind. 48 px`, (await drin()).length === 0, await drin());
+      await shot(`karussell-${th}-kachel.png`);
+      await ziehen(-0.45);
+      ok(`Theme ${th}: gewischt auf Player 2 (Apple TV)`, (await vorne()) === TID);
+      ok(`Theme ${th}: Vollbild zeigt Apple TV`, (await tippCover()) && (await stand()).vollbild === TID);
+      await sleep(400);
+      await shot(`karussell-${th}-voll2.png`);
+      await zu();
+    }
+    await ctl('/zustand_extra', { theme: 'hell' });
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // --- J: kleines Fenster ---------------------------------------------------------------------------------------------------------
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setze([TV('playing'), LOKAL('playing'), A('paused')]);
+    ok('1280x800: nichts ragt aus der Kachel, kein waagerechtes Scrollen', (await drin()).length === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= 1280), await drin());
+    await shot('karussell-1280x800.png');
+    await page.setViewportSize({ width: 1800, height: 1200 });
+
+    await ctl('/medien', { medien: [] });
+    await sleep(800);
+    ok('keine Player: Kachel verborgen', await page.isHidden('#medien'));
+    ok('keine Skript-Fehler im Browser', fehler.length === 0, fehler);
+  } catch (e) {
+    ok('Test ohne Ausnahme', false, String(e && e.stack || e));
+  }
+  await browser.close();
+  await ctl('/ende', {});
+  console.log(`\nKARUSSELL ${res.filter(Boolean).length}/${res.length}`, res.every(Boolean) ? '- ALLES GRUEN' : '- FEHLER');
+  process.exit(res.every(Boolean) ? 0 : 1);
+})();

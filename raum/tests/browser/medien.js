@@ -1,6 +1,7 @@
 // Jetzt laeuft (3051): Kachel fuer freigegebene media_player im Ruhezustand - gross mit Cover, Titel, Fortschritt und Knoepfen,
-// klein (Titel + Abspielen/Pause), ruhig (aus), ausgegraut (nicht verfuegbar); Knoepfe nur fuer gemeldete Funktionen; Zustand nach
-// Abspielen/Pause sofort erwartet; Raster waechst, wenn ein Player spielt; alle Themes (Kontrast), Bilder in SHOTS.
+// ruhig (aus), ausgegraut (nicht verfuegbar); Knoepfe nur fuer gemeldete Funktionen; Zustand nach Abspielen/Pause sofort erwartet;
+// Raster waechst, wenn ein Player spielt; alle Themes (Kontrast), Bilder in SHOTS. 3191: EINE Karte je Player im Karussell (Pfeile,
+// Punkte), Reihenfolge wie geliefert; Vorrang, Haltezeit und Vollbild prueft karussell.js.
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/medien.js   (ueber lauf.sh: SKRIPT=medien.js)
 'use strict';
 const pw = require(process.env.PLAYWRIGHT || 'playwright-core');
@@ -59,7 +60,7 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
   const drin = () => page.evaluate(() => {
     const box = document.getElementById('medien'), kb = box.closest('.kachel').getBoundingClientRect(), out = [];
     box.querySelectorAll('.medium, .medium *').forEach((e) => {
-      const cs = getComputedStyle(e); if (cs.display === 'none' || e.closest('[hidden]') || e.tagName === 'path') return;
+      const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || e.closest('[hidden]') || e.tagName === 'path') return;
       const q = e.getBoundingClientRect(); if (!q.width || !q.height) return;
       const sc = (() => { for (let p = e.parentElement; p && p !== box.parentElement; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight + 2) return true; } return false; })();
       if (!sc && (q.left < kb.left - 1 || q.right > kb.right + 1 || q.top < kb.top - 1 || q.bottom > kb.bottom + 1)) out.push([e.className.baseVal === undefined ? e.className : 'svg', Math.round(q.bottom - kb.bottom)]);
@@ -67,8 +68,11 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     });
     return out;
   });
-  const sichtbar = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => !e.closest('[hidden]') && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width).length, sel);
-  const text = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.textContent), sel);
+  const sichtbar = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => !e.closest('[hidden]') && getComputedStyle(e).display !== 'none'
+    && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width).length, sel);
+  const text = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden').map((e) => e.textContent), sel);
+  const vorne = async () => { await sleep(450); return page.evaluate(() => [...document.querySelectorAll('#medien .p-folie:not(.p-aus)')].map((f) => f.dataset.id).join()); };
+  const weiter = async () => { await page.click('#medien .p-pfeil[data-richtung="1"]'); return vorne(); };
   const kontrast = (sel) => page.evaluate((s) => {
     const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
     const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
@@ -94,29 +98,31 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     await setze([MUSIK, TV, AUS, WEG]);
     let la = await lage();
     ok('spielender Player: Zuhause waechst auf zwei Felder (Liste gibt eines ab)', la.zuhause === '2,1,2,2' && la.liste === '2,0,2,1', la);
-    ok('Karten: eine grosse, eine kleine, eine ruhige, eine ausgegraute', (await sichtbar('#medien .medium.gross')) === 1 && (await sichtbar('#medien .medium.klein')) === 1
-      && (await sichtbar('#medien .medium.ruhig')) === 1 && (await sichtbar('#medien .medium.weg')) === 1, await page.evaluate(() => [...document.querySelectorAll('#medien .medium')].map((e) => e.className)));
-    ok('Reihenfolge: spielt vor pausiert vor aus vor nicht verfuegbar', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .medium')].map((e) => e.dataset.id)))
+    ok('3191: Karussell - vier Karten auf einer Bahn, genau eine sichtbar (die spielende), dazu vier Punkte und zwei Pfeile',
+      (await page.locator('#medien .p-folie').count()) === 4 && (await vorne()) === 'm1a2b3c4' && (await page.locator('#medien .p-punkt').count()) === 4
+      && (await sichtbar('#medien .p-pfeil')) === 2, await page.evaluate(() => [...document.querySelectorAll('#medien .medium')].map((e) => e.className)));
+    ok('3191: Reihenfolge wie geliefert (nicht nach Zustand)', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .p-folie')].map((e) => e.dataset.id)))
       === JSON.stringify(['m1a2b3c4', 'm5e6f7a8', 'm9a8b7c6', 'mfedcba98']));
     ok('gross: Titel, Kuenstler, App, Name',
       (await text('.medium.gross .m-titel')).join() === 'I Wanna Be A Hippy' && (await text('.medium.gross .m-unter')).join() === 'Technohead' && (await text('.medium.gross .m-app')).join() === 'Navidrome'
       && (await text('.medium.gross .m-kopf .m-name')).join() === 'Wohnzimmer', await text('.medium.gross *'));
     ok('gross: Cover geladen (ueber den lokalen Dienst, nie direkt von HA)', await until(() => page.evaluate(() => { const i = document.querySelector('.medium.gross .m-bild'); return !!i && i.complete && i.naturalWidth > 0 && /^\/api\/medien\/m1a2b3c4\/cover\?v=abcdef012345$/.test(i.getAttribute('src')); }), 5000));
-    ok('gross: Zurueck, Pause, Weiter als Knoepfe (3128: Lautstaerke ist ein Regler, Zufall/Wiederholen nur im Vollbild)', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.medium.gross .m-knopf')].map((b) => b.getAttribute('aria-label'))))
+    ok('gross: Zurueck, Pause, Weiter als Knoepfe (3128: Lautstaerke ist ein Regler, Zufall/Wiederholen nur im Vollbild)', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .p-folie:not(.p-aus) .medium.gross .m-knopf')].map((b) => b.getAttribute('aria-label'))))
       === JSON.stringify(['Vorheriger Titel', 'Pause', 'Nächster Titel']));
     ok('gross: Lautstaerke 40 % (Regler) und Fortschritt', (await text('.medium.gross .p-lautwert')).join() === '40 %' && /^0:5\d$/.test((await text('.medium.gross .p-zeit.links'))[0]) && (await text('.medium.gross .p-zeit.rechts'))[0] === '3:33', await text('.medium.gross .p-zeit'));
     const z1 = (await text('.medium.gross .p-zeit.links'))[0];
     const proben = [z1];                                      // die Attrappe liefert immer 0:50; weiter zaehlt der Client bis zur naechsten Antwort
     for (let i = 0; i < 6; i++) { await sleep(250); proben.push((await text('.medium.gross .p-zeit.links'))[0]); }
     ok('Fortschritt laeuft am Client weiter, solange es spielt', proben.some((x) => x !== z1), proben);
-    ok('klein (pausiert): Titel, Serie/Staffel/Folge, Abspielen - ohne Cover, Fortschritt, Lautstaerke, Vor/Zurueck',
-      (await text('.medium.klein .m-titel')).join() === 'Folge Eins' && (await text('.medium.klein .m-unter')).join() === 'Die Serie · Staffel 2, Folge 5'
-      && JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.medium.klein .m-knopf')].map((b) => b.getAttribute('aria-label')))) === JSON.stringify(['Abspielen'])
-      && !(await sichtbar('.medium.klein .m-cover, .medium.klein .m-balken, .medium.klein .m-laut')));
-    ok('ruhig (aus): nur Name und "Aus", keine Knoepfe', (await text('.medium.ruhig .m-name')).join() === 'Schlafzimmer' && (await text('.medium.ruhig .m-unter')).join() === 'Aus'
-      && (await sichtbar('.medium.ruhig .m-knopf')) === 0);
-    ok('nicht verfuegbar: ausgegraut, Name, "Nicht verfügbar", keine Knoepfe', (await text('.medium.weg .m-unter')).join() === 'Nicht verfügbar' && (await sichtbar('.medium.weg .m-knopf')) === 0
-      && (await page.evaluate(() => getComputedStyle(document.querySelector('.medium.weg')).opacity)) < 0.7);
+    ok('Pfeil ›: der pausierte Fernseher als ganze Karte - Titel, Serie/Staffel/Folge, Zurueck/Abspielen/Weiter (nach "funktionen")',
+      (await weiter()) === 'm5e6f7a8' && (await text('.medium.gross .m-titel')).join() === 'Folge Eins' && (await text('.medium.gross .m-unter')).join() === 'Die Serie · Staffel 2, Folge 5'
+      && JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#medien .p-folie:not(.p-aus) .m-knopf')].filter((b) => !b.hidden).map((b) => b.getAttribute('aria-label'))))
+        === JSON.stringify(['Vorheriger Titel', 'Abspielen', 'Nächster Titel']), await text('.medium.gross .m-titel'));
+    ok('ruhig (aus): nur Name und "Aus", keine Knoepfe', (await weiter()) === 'm9a8b7c6' && (await text('.medium.ruhig .m-name')).join() === 'Schlafzimmer'
+      && (await text('.medium.ruhig .m-unter')).join() === 'Aus' && (await sichtbar('.medium.ruhig .m-knopf')) === 0);
+    ok('nicht verfuegbar: ausgegraut, Name, "Nicht verfügbar", keine Knoepfe', (await weiter()) === 'mfedcba98' && (await text('.medium.weg .m-unter')).join() === 'Nicht verfügbar'
+      && (await sichtbar('.medium.weg .m-knopf')) === 0 && (await page.evaluate(() => getComputedStyle(document.querySelector('.medium.weg')).opacity)) < 0.7);
+    ok('Pfeil › am Ende: rundum wieder die spielende Karte', (await weiter()) === 'm1a2b3c4');
     ok('Kachel "Zuhause" behaelt ihre HA-Kacheln darunter', (await sichtbar('#ha-raster .ha-kachel')) >= 2 && (await text('#ha-titel')).join() === 'Zuhause');
     ok('nichts ragt aus der Kachel, Knoepfe mind. 44 px', (await drin()).length === 0, await drin());
     ok('keine Kachel "Aus-Player" mit Entitaet im DOM', !/media_player\./.test(await page.content()));
@@ -126,13 +132,13 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     await page.click('.medium.gross .m-knopf[data-befehl="pausieren"]');
     ok('Pause: Befehl an Saga (nur id und Befehl)', await until(async () => JSON.stringify((await ctl('/status')).medien_befehle) === JSON.stringify([['m1a2b3c4', 'pausieren']]), 4000), (await ctl('/status')).medien_befehle);
     ok('Pause: Karte zeigt sofort "Abspielen" (erwarteter Zustand), bis Home Assistant ihn meldet', await until(() => page.evaluate(() =>
-      !!document.querySelector('.medium.gross.pausiert .m-knopf[aria-label="Abspielen"]')), 3000));
+      !!document.querySelector('.medium.gross.pausiert[data-id="m1a2b3c4"] .m-knopf[aria-label="Abspielen"]')), 3000));
     await shot('jetzt-hell-pausiert.png');
-    { const sp = await page.locator('.medium.gross .p-lautregler .p-spur').boundingBox(); await page.mouse.click(sp.x + sp.width * 0.7, sp.y + sp.height / 2); }
+    { const sp = await page.locator('#medien .p-folie:not(.p-aus) .medium.gross .p-lautregler .p-spur').boundingBox(); await page.mouse.click(sp.x + sp.width * 0.7, sp.y + sp.height / 2); }
     ok('Lautstaerke-Regler: Befehl lautstaerke an Saga', await until(async () => (await ctl('/status')).medien_befehle.some((b) => b[1] === 'lautstaerke'), 4000));
 
     ok('nach Ablauf der erwarteten Zeit zeigt die Karte wieder den Zustand von Saga (spielt, Pause-Symbol)', await until(() => page.evaluate(() =>
-      !!document.querySelector('.medium.gross.spielt .m-knopf[aria-label="Pause"]')), 14000));
+      !!document.querySelector('.medium.gross.spielt[data-id="m1a2b3c4"] .m-knopf[aria-label="Pause"]')), 14000));
     // --- Themes
     for (const [th, cs, attr] of THEMEN) {
       await page.emulateMedia({ colorScheme: cs });
@@ -160,6 +166,7 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     await ctl('/ha', { aktionen: [], anzeigen: [] });
     await setze([MUSIK]);
     ok('nur ein Player: Titel der Kachel "Jetzt läuft", gross', (await text('#ha-titel')).join() === 'Jetzt läuft' && (await sichtbar('#medien .medium.gross')) === 1);
+    ok('3191: nur ein Player - keine Punkte, keine Pfeile', (await page.locator('#medien .p-nav, #medien .p-punkt, #medien .p-pfeil').count()) === 0);
     la = await lage();
     ok('... Zuhause (2x2) bleibt sichtbar, kein Hinweis "Keine Geräte freigegeben"', la.zuhause === '2,1,2,2' && await page.isHidden('#ha-leer'), la);
     ok('nichts ragt heraus', (await drin()).length === 0, await drin());
@@ -172,8 +179,9 @@ const L = (zuhause, rest) => ({ version: 1, spalten: 4, zeilen: 3, standard: fal
     await sleep(10600);
     la = await lage();
     ok('nichts spielt: kein Wachstum (Zuhause bleibt 2,2,2,1), alle Karten ruhig bzw. ausgegraut, ohne Knoepfe',
-      la.zuhause === '2,2,2,1' && (await sichtbar('#medien .medium.gross, #medien .medium.klein')) === 0 && (await sichtbar('#medien .m-knopf')) === 0
-      && (await text('.medium.ruhig .m-unter')).join() === 'Nichts läuft,Aus', [la, await text('.medium.ruhig .m-unter')]);
+      la.zuhause === '2,2,2,1' && (await page.locator('#medien .medium.gross').count()) === 0 && (await page.locator('#medien .m-knopf').count()) === 0
+      && (await page.evaluate(() => [...document.querySelectorAll('#medien .medium.ruhig .m-unter')].map((e) => e.textContent).join())) === 'Aus,Nichts läuft',
+      [la, await page.evaluate(() => [...document.querySelectorAll('#medien .medium .m-unter')].map((e) => e.textContent))]);
     await shot('jetzt-hell-ruhig.png');
 
     // pausiert allein (spielt nichts): keine zusaetzliche Zeile; Saga hat ihn fuers Ducking pausiert (geduckt): wie spielend

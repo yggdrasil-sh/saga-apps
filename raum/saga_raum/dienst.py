@@ -240,6 +240,8 @@ def _medien(roh):
                     "wiederholen": m["wiederholen"] if m.get("wiederholen") in MEDIEN_WIEDERHOLEN else None,
                     "position_zeit": _zahl(m.get("position_zeit"), 0, 1e11),
                     "deckel": _zahl(m.get("deckel"), 0, 1, 2),
+                    # 3191: eigener Lautsprecher dieses Displays (Vorrang im Karussell); aeltere Server: fehlt -> False
+                    "eigen": m.get("eigen") is True,
                     "als_naechstes": [{"titel": _s(x.get("titel"), 120), "kuenstler": _s(x.get("kuenstler"), 120)}
                                       for x in (m.get("als_naechstes") if isinstance(m.get("als_naechstes"), list) else [])
                                       if isinstance(x, dict) and _s(x.get("titel"), 120)][:NAECHSTES_MAX]})

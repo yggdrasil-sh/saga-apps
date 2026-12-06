@@ -48,6 +48,12 @@ Vollwertiger Player (3128, `ui/player.js`): `kann` (zurueck, weiter, spulen, zuf
 `als_naechstes` aus `/zustand`; Befehle mit Wert über `POST /api/medien_befehl {id, befehl, wert}` (spulen: Sekunden, zufall: bool,
 wiederholen: aus|alle|titel, lautstaerke: 0..1; nur, was `kann` nennt). Sprache („Zeig den Player“, „Player schließen“, „Vollbild lassen“)
 kommt als `client_actions` `{art: "player", aktion}` und steht im Schnappschuss als `player_befehl {n, aktion}`.
+Player-Karussell (3191): EINE Player-Kachel, durch die man nach links/rechts wischt (dazu Pfeile ‹ › und Punkte, mit einem Player
+keins davon). Reihenfolge stabil: der eigene Lautsprecher (`eigen: true` aus `/zustand`) zuerst, dann wie Saga liefert. Vorne steht
+nach Vorrang: spielt der eigene, er; sonst ein anderer, der spielt; sonst der eigene (letzter Stand, soweit Saga ihn meldet; Play
+setzt fort). Nach eigenem Wischen/Tippen gilt die Wahl 30 s nach der letzten Berührung, ein offenes Vollbild hält den Player fest.
+Vollbild und „Zeig den Player“ zeigen immer den Player, der in der Kachel sichtbar ist (`player.js` `sichtbarId`/`aktuell`).
+Ältere Server ohne `eigen`: ohne eigenen Vorrang (spielt vor pausiert vor dem ersten).
 Ducking: Wake Word und Mikro-Tipp melden `POST /ducking` an Saga (`Sprachkette`, nicht blockierend); Saga stellt Player im Raum
 leiser bzw. pausiert sie und setzt sie zurück. Der Haken `Sprachkette.lokales_ducking(an)` ist für die spätere lokale Wiedergabe.
 
@@ -443,6 +449,7 @@ cd raum
 python3 -m pytest tests/                          # gegen die Server-Attrappe tests/attrappe.py (Sprache: numpy)
 RAUM_MODELLE=/var/lib/saga-raum-modelle RAUM_WAKE_WAV=<16-kHz-wav> python3 -m pytest tests/test_sprache.py -k openwakeword
 sh tests/browser/lauf.sh                           # Playwright (Tastatur, Ansichten); SHOTS=<ordner> für Screenshots
+SKRIPT=karussell.js sh tests/browser/lauf.sh      # Player-Karussell (3191), mit gefälschter Uhr (page.clock)
 RAUM_BRUECKE=1 SKRIPT=wiedergabe.js sh tests/browser/lauf.sh    # <audio> in einem echten Browser (3128); ohne Audiogerät: SKIP
 ```
 
