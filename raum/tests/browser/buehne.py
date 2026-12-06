@@ -115,7 +115,9 @@ async def main():
                                   "entkoppeln": att.zahl("/entkoppeln"), "oeffnen": att.zahl("/oeffnen"), "geraete": len(att.geraete),
                                   "ha_ausgeloest": att.ha_ausgeloest, "zustand_kann": att.zustand_kann[-1:],
                                   "ha_zustaende": {a["id"]: a.get("zustand") for a in att.ha_aktionen},
-                                  "listen": att.listen, "medien_befehle": att.medien_befehle, "medien_befehle_daten": att.medien_befehle_daten, "ducking": att.ducking})
+                                  "listen": att.listen, "medien_befehle": att.medien_befehle, "medien_befehle_daten": att.medien_befehle_daten, "ducking": att.ducking,
+                                  "bib_abrufe": att.bib_abrufe, "bib_suchen": att.bib_suchen, "bib_spielen": att.bib_spielen,
+                                  "bib_bilder": len(att.bib_bilder_abrufe)})
 
     async def einloesen(request):
         b = await request.json() if request.can_read_body else {}
@@ -215,6 +217,24 @@ async def main():
         d.jetzt_abfragen()
         return web.json_response({"ok": True})
 
+    async def bib(request):
+        # 3192: Bibliothek wie Saga: "an" (False = aelterer Server ohne die Endpunkte), "bauen" {albums, titel, ...}, "fehler" {liste|spielen|bild: [status, code]},
+        # "warten" (Sekunden je Liste), "leeren" (Abrufe der Attrappe zuruecksetzen)
+        b = await request.json()
+        if b.get("an") is False:
+            att.bib = None
+        if "bauen" in b:
+            att.bib_bauen(**{k: v for k, v in b["bauen"].items() if k in ("albums", "titel", "kuenstler", "playlists", "mit_ordner")})
+        for k, v in (b.get("fehler") or {}).items():
+            att.bib_fehler[k] = tuple(v)
+        if "warten" in b:
+            att.bib_warten = float(b["warten"])
+        if b.get("leeren"):
+            for l in (att.bib_abrufe, att.bib_suchen, att.bib_spielen, att.bib_bilder_abrufe):
+                l.clear()
+        return web.json_response({"ok": True, "abrufe": att.bib_abrufe, "suchen": att.bib_suchen, "spielen": att.bib_spielen,
+                                  "bilder": len(att.bib_bilder_abrufe)})
+
     async def bruecke(request):
         # 3128: Saga-Bruecke: "an" (False = aelterer Server), "deckel", "strom" {sid, sekunden} (WAV mit bekannter Laenge) und
         # "befehl" {art, ...} wie ihn die HA-Integration ueber Saga schickt
@@ -301,6 +321,7 @@ async def main():
     app.router.add_post("/erledigt", erledigt_setzen)
     app.router.add_post("/ha", ha)
     app.router.add_post("/medien", medien)
+    app.router.add_post("/bib", bib)
     app.router.add_post("/version", version)
     app.router.add_post("/bruecke", bruecke)
     app.router.add_get("/bruecke_stand", bruecke_stand)

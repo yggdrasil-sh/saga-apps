@@ -54,6 +54,15 @@ nach Vorrang: spielt der eigene, er; sonst ein anderer, der spielt; sonst der ei
 setzt fort). Nach eigenem Wischen/Tippen gilt die Wahl 30 s nach der letzten Berührung, ein offenes Vollbild hält den Player fest.
 Vollbild und „Zeig den Player“ zeigen immer den Player, der in der Kachel sichtbar ist (`player.js` `sichtbarId`/`aktuell`).
 Ältere Server ohne `eigen`: ohne eigenen Vorrang (spielt vor pausiert vor dem ersten).
+Bibliothek (3192, `ui/bibliothek.js`): In der Vollansicht steht links „Jetzt läuft“, rechts die Bibliothek (Reiter Playlists · Alben · Künstler ·
+Titel · Als Nächstes, Suche über die Bildschirmtastatur, Künstler → Alben → Titel mit Zurück). Nur mit `bibliothek: true` im Player aus
+`/zustand?kann=…,bibliothek`; ohne (älterer Server, Player ohne Music Assistant) bleibt das Vollbild mit der Spalte „Als Nächstes“. Die Seite kennt nur
+Kennungen (`k`, 16 Hex) aus Antworten von Saga; der lokale Dienst reicht nur durch: `POST /api/bibliothek {id, k?}`, `POST /api/bibliothek_suche {id, q}`,
+`POST /api/bibliothek_spielen {id, k, enqueue: play|next}` (alle mit Origin, nur id und `k` der letzten Antworten) und `GET /api/bibliothek/<id>/bild?k=`
+(ohne Origin wie ein `<img>`, Bilder nur im Arbeitsspeicher: 90 Stück, 12 MiB). Lange Listen: nur die sichtbaren Zeilen im DOM (virtuell), Cover
+erst nach 120 ms und nur, wenn die Zeile noch da ist. Echter Touch: die Liste scrollt der Browser (`touch-action: pan-y`, kein Pointer-Capture); gespielt
+wird nur über `click` nach einem sauberen Tipp (Finger höchstens 12 px gewandert, Liste nicht gescrollt, nicht länger als 1,5 s, kein Tipp, der eine
+auslaufende Scrollbewegung anhält); `contextmenu` wird verhindert. Beim Blättern gilt `Z.stoebern` (2 Minuten) statt 60 bzw. 20 s bis zur Rückkehr.
 Ducking: Wake Word und Mikro-Tipp melden `POST /ducking` an Saga (`Sprachkette`, nicht blockierend); Saga stellt Player im Raum
 leiser bzw. pausiert sie und setzt sie zurück. Der Haken `Sprachkette.lokales_ducking(an)` ist für die spätere lokale Wiedergabe.
 

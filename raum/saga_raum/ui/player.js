@@ -12,6 +12,7 @@
   const Z = {
     spielt: 60000,      // ohne Beruehrung zurueck, wenn Musik laeuft
     ruhe: 20000,        // ... wenn nichts laeuft
+    stoebern: 120000,   // 3192: wer in der Bibliothek blaettert, hat so lange Zeit bis zur Rueckkehr (statt spielt/ruhe)
     dimm: 600000,       // festgehalten: nach so langer Ruhe auf 50 % abdunkeln
     versatz: 60000,     // festgehalten: so oft ein Schritt gegen das Einbrennen
     ende: 8000,         // festgehalten: so lange darf nichts spielen (Wechsel zwischen Titeln), dann endet das Festhalten
@@ -415,6 +416,7 @@
   const P = {
     offen: false, fest: false, id: "", beruehrt: Date.now(), gedimmt: false, versatz: [0, 0], richtung: [1, 1], naechster: 0,
     befehlN: null, inaktivSeit: 0, pauseSeit: 0, wischen: null, listeBewegt: 0, nadelLang: false, nadelTimer: 0, liste: "",
+    stoebert: false, mitBib: false,
   };
   let V = null;     // DOM des Vollbilds
 
@@ -466,13 +468,20 @@
     liste.appendChild(el("div", "titel pv-liste-titel", "Als Nächstes"));
     const zeilen = el("ul", "pv-zeilen");
     liste.appendChild(zeilen);
-    haupt.appendChild(cv.el);
-    haupt.appendChild(mitte);
+    // 3192: links "Jetzt laeuft" (Cover, Titel, Regler), rechts die Bibliothek; ohne Bibliothek (aelterer Server, Player ohne Music Assistant)
+    // bleibt es bei Cover | Mitte | "Als Naechstes" (.pv-links ist dann display: contents)
+    const links = el("div", "pv-links");
+    links.appendChild(cv.el);
+    links.appendChild(mitte);
+    haupt.appendChild(links);
     haupt.appendChild(liste);
+    const bib = window.RaumBib ? window.RaumBib.bauen() : null;
+    if (bib) haupt.appendChild(bib.el);
     innen.appendChild(haupt);
     w.appendChild(innen);
     document.body.appendChild(w);
-    V = { w, innen, ort, timer, mikro, nadel, zu, cv, titel, kuenstler, album, mitte, liste, zeilen, sp, tr, la, bausteine: null };
+    if (bib) bib.bereit();                                                   // 3192: Suchfeld bei der Bildschirmtastatur anmelden (erst jetzt im Dokument)
+    V = { w, innen, ort, timer, mikro, nadel, zu, cv, titel, kuenstler, album, mitte, liste, zeilen, sp, tr, la, bib, bausteine: null };
     // die Bausteine tragen die id des Players, den das Vollbild gerade zeigt: neu bauen, wenn sie wechselt
     V.bausteine = { id: "" };
     zu.addEventListener("click", () => schliessen("knopf"));
@@ -508,7 +517,7 @@
   // Wischen nach unten schliesst (nicht auf Reglern und nicht in der Liste, die selbst scrollt)
   function wischenBinden(innen) {
     innen.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest(".p-regler, .pv-liste, button")) { P.wischen = null; return; }
+      if (e.button > 0 || e.target.closest(".p-regler, .pv-liste, .pv-bib, button")) { P.wischen = null; return; }
       P.wischen = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
     });
     innen.addEventListener("pointerup", (e) => {
@@ -543,7 +552,7 @@
     if (id && letzte.some((m) => m.id === id)) { K.wahl = id; K.bis = Date.now() + Z.halten; }
     const m = aktuell();
     if (!m || !ansichtOk()) return false;                  // nichts zu zeigen: nicht oeffnen (und nichts festhalten)
-    if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; P.pauseSeit = 0; }
+    if (!P.offen) { P.offen = true; P.beruehrt = Date.now(); P.inaktivSeit = 0; P.pauseSeit = 0; P.stoebert = false; }
     K.wahl = m.id;                                         // offenes Vollbild haelt den Player fest (zaehlt wie Beruehrung)
     K.bis = Date.now() + Z.halten;
     anwenden();
@@ -553,6 +562,8 @@
   function schliessen(grund) {
     const war = P.offen;
     P.offen = false;
+    P.stoebert = false;
+    if (window.RaumBib) window.RaumBib.zuruecksetzen();                     // 3192: Suche, Tastatur und Listen weg
     if (war && K.wahl) K.bis = Date.now() + Z.halten;      // danach noch Z.halten wie nach einer Beruehrung
     festSetzen(false);
     P.gedimmt = false;
@@ -644,6 +655,8 @@
     V.la.update(m);
     V.w.classList.toggle("pausiert", z === "paused");
     V.w.classList.toggle("leer", !AKTIV.includes(z));
+    P.mitBib = !!(V.bib && window.RaumBib && window.RaumBib.zeigen(m));      // 3192: Bibliothek statt der "Als Naechstes"-Spalte
+    V.w.classList.toggle("mit-bib", P.mitBib);
     listeZeichnen(m);
     timerZeichnen();
   }
@@ -651,7 +664,7 @@
   // "Als Naechstes": nur lesen (kein Sprung - ueber Home Assistant gibt es ihn nicht); leer -> ganze Spalte weg
   function listeZeichnen(m) {
     const l = Array.isArray(m.als_naechstes) ? m.als_naechstes : [];
-    V.liste.hidden = !l.length;
+    V.liste.hidden = !l.length || P.mitBib;
     V.w.classList.toggle("ohne-liste", !l.length);
     const marke = JSON.stringify(l);
     if (marke === P.liste || Date.now() - P.listeBewegt < 600) return;      // nicht unter dem Finger neu bauen
@@ -685,6 +698,7 @@
     karussellAnwenden();                                          // Haltezeit abgelaufen: wieder nach Vorrang
     if (!V || !P.offen) return;
     if (V.sp) V.sp.tick();
+    if (window.RaumBib) window.RaumBib.tick();
     const jetzt = Date.now(), m = aktuell();
     const bedeckt = R().nachlesen() || R().sprachePhase() !== "ruhe" || R().ueberlagert();
     const gescrollt = jetzt - P.listeBewegt < 600;
@@ -694,7 +708,9 @@
     if (!m || !ansichtOk()) { schliessen("ansicht"); return; }
     const spielt = AKTIV.includes(R().zustandVon(m));
     if (!P.fest) {
-      if (jetzt - P.beruehrt > (SPIELT.includes(R().zustandVon(m)) ? Z.spielt : Z.ruhe)) schliessen("zeit");
+      // 3192: wer in der Bibliothek blaettert (Tippen, Scrollen, Suchen), hat mehr Zeit; ohne Blaettern gilt wie bisher spielt/ruhe
+      const grenze = SPIELT.includes(R().zustandVon(m)) ? Z.spielt : Z.ruhe;
+      if (jetzt - P.beruehrt > (P.stoebert ? Math.max(grenze, Z.stoebern) : grenze)) schliessen("zeit");
       return;
     }
     // festgehalten: endet, wenn die Musik endet (weder spielt noch pausiert, laenger als Z.ende)
@@ -936,8 +952,11 @@
     kachel, karussell, patch, zeichnen, tick, vorrang,
     oeffnen: (id) => oeffnen("tipp", id),
     haelt: () => zuege > 0 || K.wischt,
+    // 3192: die Bibliothek wird bedient (Tippen, Scrollen, Suchen): Zeit bis zur Rueckkehr verlaengern, Abdunkeln aufheben
+    stoebern: () => { P.stoebert = true; beruehrt(); },
+    neuZeichnen: () => { if (P.offen) anwenden(); },
     zeiten: Z,
-    stand: () => ({ offen: P.offen, fest: P.fest, gedimmt: P.gedimmt, versatz: P.versatz.slice(), zuege, sichtbar: K.sichtbar,
+    stand: () => ({ offen: P.offen, mitBib: P.mitBib, stoebert: P.stoebert, fest: P.fest, gedimmt: P.gedimmt, versatz: P.versatz.slice(), zuege, sichtbar: K.sichtbar,
       wahl: K.wahl, halten: K.wahl ? Math.max(0, K.bis - Date.now()) : 0, vollbild: P.offen && V ? V.bausteine.id : "" }),
   };
 })();

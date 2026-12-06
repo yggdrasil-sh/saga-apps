@@ -207,6 +207,19 @@ MEDIEN_TAKT_S = 10.0            # /zustand so oft, solange ein Player spielt ode
 MEDIEN_SPERRE_S = 0.3           # derselbe Befehl an denselben Player nach einer Anfrage so lange nicht erneut (Doppeltipp)
 MEDIEN_NACHFRAGE_S = 1.2        # HA meldet den neuen Zustand oft erst spaeter: nach einem Befehl noch einmal /zustand
 COVER_CACHE_MAX = 6
+# 3192: Bibliothek in der Vollansicht (Saga: saga/raum_bibliothek.py). Nur Kennungen (16 Hex) aus Antworten von Saga, nie eine Adresse.
+BIB_K_RX = re.compile(r"[0-9a-f]{16}")
+BIB_ARTEN = ("playlist", "album", "artist", "track")
+BIB_ORDNER = ("playlists", "albums", "artists", "tracks")
+BIB_LISTE_MAX = 500             # Eintraege je Liste (Saga kuerzt ebenfalls)
+BIB_SUCHE_MIN, BIB_SUCHE_LAENGE = 2, 80
+BIB_ENQUEUE = ("play", "next")
+BIB_SPERRE_S = 0.6              # derselbe Eintrag nach einem Tipp so lange nicht erneut (Doppeltipp)
+BIB_BILD_N = 90                 # Bilder im Arbeitsspeicher (hoechstens) ...
+BIB_BILD_BYTES = 12 * 1024 * 1024   # ... und so viele Bytes
+BIB_BILD_PARALLEL = 3           # gleichzeitige Bildabrufe bei Saga
+BIB_BILD_FEHL_S = 60.0          # ein Bild, das Saga nicht liefert, so lange nicht erneut fragen
+TEXT_BIB_ABGELAUFEN = "Diese Liste ist abgelaufen – bitte noch einmal öffnen."
 
 
 def _zahl(v, lo, hi, stellen=1):
@@ -242,6 +255,8 @@ def _medien(roh):
                     "deckel": _zahl(m.get("deckel"), 0, 1, 2),
                     # 3191: eigener Lautsprecher dieses Displays (Vorrang im Karussell); aeltere Server: fehlt -> False
                     "eigen": m.get("eigen") is True,
+                    # 3192: der Player hat eine Bibliothek (nur mit kann=bibliothek und neuem Saga; sonst False)
+                    "bibliothek": m.get("bibliothek") is True,
                     "als_naechstes": [{"titel": _s(x.get("titel"), 120), "kuenstler": _s(x.get("kuenstler"), 120)}
                                       for x in (m.get("als_naechstes") if isinstance(m.get("als_naechstes"), list) else [])
                                       if isinstance(x, dict) and _s(x.get("titel"), 120)][:NAECHSTES_MAX]})
@@ -406,6 +421,12 @@ class Dienst:
         self.medien_nachfrage_s = MEDIEN_NACHFRAGE_S
         self._medien_nachfrage = None
         self._cover = {}              # 3051: (id, Kennung) -> (Typ, Bytes), die letzten COVER_CACHE_MAX (Saga hat es auch zwischengespeichert)
+        self._bib_bilder = {}         # 3192: (id, k) -> (Typ, Bytes), in Reihenfolge des Abrufs (aelteste zuerst raus)
+        self._bib_bytes = 0
+        self._bib_fehl = {}           # (id, k) -> Zeitpunkt (monotonic) des letzten Fehlschlags
+        self._bib_sem = asyncio.Semaphore(BIB_BILD_PARALLEL)
+        self._bib_laeuft = {}         # (id, k, enqueue) -> gesperrt bis (monotonic; inf solange die Anfrage laeuft)
+        self._bib_nachfrage = None
         self.client = None
         self.zaehler = {"hallo": 0}
         self._hallo_ok = None         # Token, fuer das hallo zuletzt geklappt hat (danach nicht bei jeder Runde)
@@ -900,6 +921,9 @@ class Dienst:
             jetzt_cover = {(m["id"], m["cover"]) for m in self.zustand["medien"] if m["cover"]}
             for k in [k for k in self._cover if k not in jetzt_cover]:
                 del self._cover[k]                              # 3051: nur die Bilder der gerade gezeigten Player behalten
+            ids = {m["id"] for m in self.zustand["medien"] if m["bibliothek"]}
+            for k in [k for k in self._bib_bilder if k[0] not in ids]:
+                self._bib_bytes -= len(self._bib_bilder.pop(k)[1])      # 3192: Bilder eines Players ohne Bibliothek weg
             self._darstellung_merken(self.zustand)
             self._licht_merken(self.zustand)
             self.sprachkette.server_sprache(self.zustand["sprache"])
@@ -1187,6 +1211,125 @@ class Dienst:
         while len(self._cover) >= COVER_CACHE_MAX:
             del self._cover[next(iter(self._cover))]
         self._cover[key] = (typ, roh)
+        return typ, roh
+
+    # --- Bibliothek (3192) ---------------------------------------------------------------------------------------------
+    def _bib_spieler(self, mid):
+        """Nur ein Player des letzten /zustand, der laut Saga eine Bibliothek hat."""
+        if not isinstance(mid, str):
+            return None
+        return next((x for x in (self.zustand or {}).get("medien") or [] if x["id"] == mid and x["bibliothek"]), None)
+
+    async def _bib(self, fn):
+        """Aufruf bei Saga -> (Status, Daten). Abgelaufene Kennung -> 410 (neu: true), kein Player/keine Bibliothek (auch ein
+        aelterer Saga-Server ohne die Endpunkte) -> 404 (keine: true) - die Oberflaeche blendet das ohne Meldung aus."""
+        st, d = await self._mit_token(fn)
+        if st != 400:
+            return st, d
+        code = d.get("code") or ""
+        if code == "raum_bibliothek_unbekannt":
+            return 410, {"fehler": TEXT_BIB_ABGELAUFEN, "neu": True}
+        if code in ("raum_keine_bibliothek", "raum_nicht_gefunden", ""):
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT, "keine": True}
+        return 400, {"fehler": d.get("fehler") or "Nicht möglich."}
+
+    @staticmethod
+    def _bib_eintraege(roh):
+        out, ks = [], set()
+        for e in roh if isinstance(roh, list) else []:
+            if len(out) >= BIB_LISTE_MAX:
+                break
+            if not isinstance(e, dict) or not isinstance(e.get("k"), str) or not BIB_K_RX.fullmatch(e["k"]) or e["k"] in ks \
+                    or e.get("art") not in BIB_ARTEN or not _s(e.get("titel"), 120):
+                continue
+            ks.add(e["k"])
+            out.append({"k": e["k"], "titel": _s(e.get("titel"), 120), "unter": _s(e.get("unter"), 80), "art": e["art"],
+                        "spielbar": e.get("spielbar") is True, "oeffnen": e.get("oeffnen") is True, "bild": e.get("bild") is True})
+        return out
+
+    async def bibliothek(self, mid, k=None):
+        """Ordner der Bibliothek (ohne k: die Reiter) bzw. Inhalt eines Eintrags (k aus einer frueheren Antwort) -> (Status, Daten)."""
+        if self._bib_spieler(mid) is None:
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT, "keine": True}
+        if k is not None and not (isinstance(k, str) and BIB_K_RX.fullmatch(k)):
+            return 400, {"fehler": "ungültige Anfrage"}
+        st, d = await self._bib(lambda api, t: api.bibliothek(t, mid, k))
+        if st != 200:
+            return st, d
+        if k is None:
+            ordner, arten = [], set()
+            for o in d.get("ordner") if isinstance(d.get("ordner"), list) else []:
+                if isinstance(o, dict) and o.get("art") in BIB_ORDNER and o["art"] not in arten and isinstance(o.get("k"), str) \
+                        and BIB_K_RX.fullmatch(o["k"]) and _s(o.get("titel"), 40):
+                    arten.add(o["art"])
+                    ordner.append({"k": o["k"], "art": o["art"], "titel": _s(o["titel"], 40)})
+            return 200, {"ordner": ordner}
+        return 200, {"titel": _s(d.get("titel"), 120), "art": d.get("art") if d.get("art") in BIB_ARTEN else "",
+                     "eintraege": self._bib_eintraege(d.get("eintraege")), "gekappt": d.get("gekappt") is True}
+
+    async def bibliothek_suche(self, mid, q):
+        if self._bib_spieler(mid) is None:
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT, "keine": True}
+        q = " ".join(q.split()) if isinstance(q, str) else ""
+        if not BIB_SUCHE_MIN <= len(q) <= BIB_SUCHE_LAENGE or not q.isprintable():
+            return 400, {"fehler": "ungültige Anfrage"}
+        st, d = await self._bib(lambda api, t: api.bibliothek_suche(t, mid, q))
+        if st != 200:
+            return st, d
+        return 200, {"eintraege": self._bib_eintraege(d.get("eintraege")), "gekappt": d.get("gekappt") is True}
+
+    async def bibliothek_spielen(self, mid, k, enqueue):
+        """Einen Eintrag der Bibliothek spielen (play = jetzt, next = als Naechstes). Nur eine Kennung aus einer Antwort von Saga
+        (Saga prueft sie erneut gegen die Erlaubnisliste dieses Displays). Derselbe Eintrag ist danach kurz gesperrt (Doppeltipp)."""
+        if self._bib_spieler(mid) is None:
+            return 404, {"fehler": TEXT_MEDIEN_UNBEKANNT, "keine": True}
+        if not (isinstance(k, str) and BIB_K_RX.fullmatch(k)) or enqueue not in BIB_ENQUEUE:
+            return 400, {"fehler": "ungültige Anfrage"}
+        key, jetzt = (mid, k, enqueue), time.monotonic()
+        for x in [x for x, bis in self._bib_laeuft.items() if bis <= jetzt]:
+            del self._bib_laeuft[x]
+        if key in self._bib_laeuft:
+            return 409, {"fehler": "Läuft schon."}
+        self._bib_laeuft[key] = float("inf")
+        try:
+            st, d = await self._bib(lambda api, t: api.bibliothek_spielen(t, mid, k, enqueue))
+        finally:
+            self._bib_laeuft[key] = time.monotonic() + BIB_SPERRE_S
+        if st != 200:
+            return st, d
+        self.jetzt_abfragen()
+        if self._bib_nachfrage is not None:
+            self._bib_nachfrage.cancel()
+        self._bib_nachfrage = asyncio.get_running_loop().call_later(self.medien_nachfrage_s, self.jetzt_abfragen)
+        return 200, {"ok": True}
+
+    async def bibliothek_bild(self, mid, k):
+        """Cover eines Eintrags -> (Typ, Bytes) oder None. Saga holt das Bild vom Music-Assistant-Rechner des Kontos; hier landet es nur
+        im Arbeitsspeicher (BIB_BILD_N Bilder, BIB_BILD_BYTES gesamt, hoechstens BIB_BILD_PARALLEL Abrufe gleichzeitig)."""
+        if self._bib_spieler(mid) is None or not (isinstance(k, str) and BIB_K_RX.fullmatch(k)):
+            return None
+        key = (mid, k)
+        if key in self._bib_bilder:
+            return self._bib_bilder[key]
+        if time.monotonic() - self._bib_fehl.get(key, -1e9) < BIB_BILD_FEHL_S:
+            return None
+        async with self._bib_sem:
+            if key in self._bib_bilder:
+                return self._bib_bilder[key]
+            try:
+                token = await asyncio.to_thread(self._token)
+                if token is None or self.phase != "betrieb":
+                    return None
+                typ, roh = await self._client().bibliothek_bild(token, mid, k)
+            except (SagaFehler, ValueError, geheim.Unlesbar):
+                if len(self._bib_fehl) > 500:
+                    self._bib_fehl.clear()
+                self._bib_fehl[key] = time.monotonic()
+                return None
+        self._bib_bilder[key] = (typ, roh)
+        self._bib_bytes += len(roh)
+        while self._bib_bilder and (len(self._bib_bilder) > BIB_BILD_N or self._bib_bytes > BIB_BILD_BYTES):
+            self._bib_bytes -= len(self._bib_bilder.pop(next(iter(self._bib_bilder)))[1])
         return typ, roh
 
     async def wlan(self, ssid, passwort):

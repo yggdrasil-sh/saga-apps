@@ -201,3 +201,15 @@ html[data-theme="pergament"] .player-voll { background: radial-gradient(ellipse 
 html[data-theme="pergament"] .pv-titel { font-weight: 400; }
 html[data-theme="pergament"] .pv-liste { background: rgba(243, 231, 203, .8); border: 1px solid var(--linie); }
 html[data-theme="pergament"] .p-spur { background: rgba(58, 42, 26, .18); }
+
+/* 3192: Bibliothek in der Vollansicht - Farben kommen aus den Variablen des Themes, hier nur Schrift, Rand und Grund */
+html[data-theme="saga"] .pv-bib, html[data-theme="sayuri"] .pv-bib { border: 1px solid var(--linie); }
+html[data-theme="saga"] .pb-ueber { color: var(--akzent); }
+html[data-theme="saga"] .pb-kachel .pb-titel, html[data-theme="saga"] .pb-zeile .pb-titel { font-family: "Fraunces", Georgia, serif; font-weight: 600; }
+html[data-theme="sayuri"] .pb-kachel .pb-titel, html[data-theme="sayuri"] .pb-zeile .pb-titel, html[data-theme="sayuri"] .pb-ueber { font-family: "Cormorant Garamond", Georgia, serif; font-weight: 700; }
+html[data-theme="sayuri"] .pb-kachel .pb-titel, html[data-theme="sayuri"] .pb-zeile .pb-titel { font-size: max(19px, 2.4vh); }
+html[data-theme="pergament"] .pv-bib { background: rgba(243, 231, 203, .8); border: 1px solid var(--linie); }
+html[data-theme="pergament"] .pb-tab, html[data-theme="pergament"] .pb-suche.feld, html[data-theme="pergament"] .pb-text-knopf, html[data-theme="pergament"] .pb-zurueck { font-family: "IM Fell English", Georgia, serif; }
+html[data-theme="pergament"] .pb-tab.an { background: rgba(214, 191, 143, .55); }
+html[data-theme="pergament"] .pb-cover, html[data-theme="pergament"] .pb-rund { background: rgba(214, 191, 143, .55); }
+html[data-theme="pergament"] .pb-kachel .pb-titel, html[data-theme="pergament"] .pb-zeile .pb-titel { font-weight: 400; }

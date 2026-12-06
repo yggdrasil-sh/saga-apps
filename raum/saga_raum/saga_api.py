@@ -31,7 +31,8 @@ KANN = ("nachlesen", "player")  # 3053/3128: was diese Oberflaeche kann (Karten,
 # 3051: "medien" - die Kachel "Jetzt laeuft": Saga liefert dann "medien" (Player dieses Displays) und laesst die Medien-Knoepfe und
 # Player-Anzeigen aus "aktionen"/"ha_anzeigen" weg; aeltere Server kennen es nicht und liefern wie bisher
 # 3172: "stimme" - Saga liefert dann "stimme" {anbieter, raten} (Cloud-Stimme je Display); aeltere Server ignorieren es
-KANN_ZUSTAND = ("ha", "medien", "stimme")
+# 3192: "bibliothek" - Saga nennt je Player, ob er eine Bibliothek hat (Playlists, Alben, Kuenstler, Titel); aeltere Server ignorieren es
+KANN_ZUSTAND = ("ha", "medien", "stimme", "bibliothek")
 COVER_MAX = 1024 * 1024 + 64 * 1024     # Saga liefert hoechstens 1 MiB
 COVER_TYPEN = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 DUCKING_TIMEOUT_S = 3
@@ -271,7 +272,9 @@ class SagaClient:
     async def medien_cover(self, token, mid, v):
         """GET /medien/{id}/cover?v= -> (typ, bytes) oder SagaFehler. Nur Bildtypen aus COVER_TYPEN, hoechstens COVER_MAX Byte,
         keine Weiterleitung (wie alle Aufrufe hier)."""
-        url = self.url(BASIS + f"medien/{_mid(mid)}/cover") + "?v=" + urllib.parse.quote(str(v)[:20], safe="")
+        return await self._bild(self.url(BASIS + f"medien/{_mid(mid)}/cover") + "?v=" + urllib.parse.quote(str(v)[:20], safe=""), token)
+
+    async def _bild(self, url, token):
         s = await self._sitzung()
         try:
             async with s.get(url, headers={"Authorization": "Bearer " + token, "Accept": "image/*"}, allow_redirects=False) as r:
@@ -293,6 +296,24 @@ class SagaClient:
         except (UnicodeDecodeError, ValueError):
             d = {}
         raise einordnen(status, d if isinstance(d, dict) else {}, retry) or Offline(status, "unbekannt")
+
+    # --- Bibliothek (3192) ---------------------------------------------------------------------------------------------
+    async def bibliothek(self, token, mid, k=None):
+        """GET /medien/{id}/bibliothek[?k=] -> {ordner} (ohne k) bzw. {titel, art, eintraege, gekappt}; k ist eine Kennung aus einer
+        frueheren Antwort (16 Hex, der Dienst hat sie schon geprueft)."""
+        pfad = BASIS + f"medien/{_mid(mid)}/bibliothek" + ("?k=" + urllib.parse.quote(str(k), safe="") if k else "")
+        return await self.anfrage("GET", pfad, None, token)
+
+    async def bibliothek_suche(self, token, mid, q):
+        return await self.anfrage("GET", BASIS + f"medien/{_mid(mid)}/bibliothek/suche?q=" + urllib.parse.quote(str(q), safe=""), None, token)
+
+    async def bibliothek_spielen(self, token, mid, k, enqueue):
+        """POST /medien/{id}/bibliothek/spielen {k, enqueue: play|next} -> {ok}"""
+        return await self.anfrage("POST", BASIS + f"medien/{_mid(mid)}/bibliothek/spielen", {"k": k, "enqueue": enqueue}, token)
+
+    async def bibliothek_bild(self, token, mid, k):
+        """GET /medien/{id}/bibliothek/bild?k= -> (typ, bytes) oder SagaFehler (wie medien_cover)."""
+        return await self._bild(self.url(BASIS + f"medien/{_mid(mid)}/bibliothek/bild") + "?k=" + urllib.parse.quote(str(k)[:20], safe=""), token)
 
     async def ducking(self, token, an):
         """POST /ducking {an} - Wake Word bzw. Ende der Antwort; Saga antwortet sofort, die Frist ist kurz."""

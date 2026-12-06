@@ -720,6 +720,9 @@
     links: ["M15 5l-7 7 7 7"], rechts: ["M9 5l7 7-7 7"],
     mikro: ["M9 3h6v11H9z", "M6 11a6 6 0 0 0 12 0", "M12 17v4", "M9 21h6"],
     nadel: ["M15 4l5 5-3 1-3 3 .5 4.5-1.5 1.5-4-4-5 5", "M14 4l-3 3-4 1 9 9 1-4 3-3z"],
+    // 3192: Bibliothek
+    liste: ["M8 6h12", "M8 12h12", "M8 18h12", "M4 6h.01", "M4 12h.01", "M4 18h.01"],
+    suche: ["M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0", "M16 16l5 5"],
   };
   const M_ERWARTET_MS = 8000;
   const mErwartet = new Map();   // id -> { z, bis }: nach Abspielen/Pause der erwartete Zustand, bis Home Assistant ihn meldet

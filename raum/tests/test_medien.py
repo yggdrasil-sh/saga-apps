@@ -48,7 +48,7 @@ def test_bereinigen_medien_grenzen_und_typen():
     assert len(m[0]["name"]) == 60 and len(m[0]["titel"]) == 120 and len(m[0]["kuenstler"]) == 120 and len(m[0]["app"]) == 60
     assert set(m[0]) == {"id", "name", "erreichbar", "zustand", "titel", "kuenstler", "album", "serie", "staffel", "folge", "app",
                          "funktionen", "lautstaerke", "stumm", "geduckt", "position", "dauer", "cover",
-                         "kann", "zufall", "wiederholen", "position_zeit", "deckel", "als_naechstes", "eigen"}
+                         "kann", "zufall", "wiederholen", "position_zeit", "deckel", "als_naechstes", "eigen", "bibliothek"}
     assert "entity_id" not in str(m)
     # 3191: eigen nur bei echtem true; aeltere Server ohne das Feld -> False
     assert m[0]["eigen"] is False and zustand_bereinigen({"medien": [medium(eigen=True)]})["medien"][0]["eigen"] is True
@@ -77,7 +77,7 @@ def test_zustand_meldet_kann_medien_und_uebernimmt_player():
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
             await _betrieb(att, d, sp)
-            assert att.zustand_kann and all(set(k.split(",")) == {"ha", "medien", "stimme"} for k in att.zustand_kann)
+            assert att.zustand_kann and all(set(k.split(",")) == {"ha", "medien", "stimme", "bibliothek"} for k in att.zustand_kann)
             m = d.zustand["medien"]
             assert [x["name"] for x in m] == ["Musik", "Fernseher", "Aus-Player"] and m[0]["funktionen"] == ALLE
             assert m[1]["serie"] == "Die Serie" and m[1]["staffel"] == 2 and m[1]["folge"] == 5 and m[2]["zustand"] == "off"

@@ -8,6 +8,17 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Bibliothek in der Player-Vollansicht (3192):** In der Vollansicht steht links wie bisher „Jetzt läuft“, rechts die
+  Bibliothek des eigenen Lautsprechers (Music Assistant über Saga und Home Assistant) mit den Reitern Playlists · Alben · Künstler ·
+  Titel · Als Nächstes und einer Suche mit der Bildschirmtastatur. Künstler → Alben → Titel mit „Zurück“ (der Scrollstand bleibt).
+  Tippen auf eine Playlist oder ein Album spielt sofort, ein Knopf auf der Kachel zeigt die Titel; ein Titel hat „Als Nächstes“ und
+  „Jetzt“. Lange Listen (122 Alben, 500 Titel) zeichnen nur die sichtbaren Zeilen, Cover werden erst bei Bedarf geholt (Saga holt sie
+  vom Music-Assistant-Rechner, das Display kennt nur Kennungen). Echter Touch: Scrollen spielt nie (nur ein sauberer Tipp zählt:
+  Finger nicht gewandert, Liste nicht gescrollt, keine auslaufende Scrollbewegung angehalten), kein Menü nach 0,5 s (`contextmenu`),
+  kein Pointer-Capture. Beim Blättern verlängert sich die Rückkehrzeit des Vollbilds auf 2 Minuten; der Einbrennschutz beim
+  Festhalten gilt unverändert. Ohne Bibliothek (älterer Server, Player ohne Music Assistant) bleibt das Vollbild wie bisher, ohne
+  Meldung. Saga ab dem Stand mit `bibliothek` in `/zustand`; Browser-Reihe `raum/tests/browser/bibliothek.js`.
+
 - **Raumdisplay: Kopfzeile mit Noten-Schalter und Mikrofon aus (3193):** Neben Konto, Mikrofon und Zahnrad steht ein Noten-Symbol:
   Tippen blendet die Player-Karte in „Zuhause“ aus bzw. wieder ein (gedrückt = sichtbar, in der Akzentfarbe des Themes hinterlegt,
   `aria-pressed`). Ausgeblendet zählen die Player für das Raster nicht: ohne Home-Assistant-Kacheln verschwindet „Zuhause“ und die

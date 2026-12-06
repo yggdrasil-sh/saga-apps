@@ -6,12 +6,15 @@ Nur fuer Tests (HTTPS mit selbst erzeugtem Zertifikat auf 127.0.0.1)."""
 import asyncio
 import base64
 import datetime
+import hashlib
 import ipaddress
 import os
 import secrets
 import ssl
+import struct
 import tempfile
 import time
+import zlib
 
 from aiohttp import web
 from cryptography import x509
@@ -24,6 +27,15 @@ from cryptography.x509.oid import NameOID
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 SIG_PREFIX = "saga-raum-koppeln|v1|"
 BODY = web.RequestKey("body", dict)
+
+
+def _png(n, farbe):
+    """Einfarbiges PNG (n x n) - nur fuer die Bilder der Bibliothek-Tests."""
+    zeile = b"\x00" + bytes(farbe) * n
+
+    def chunk(t, b):
+        return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(zeile * n)) + chunk(b"IEND", b"")
 
 
 def zertifikat(ordner):
@@ -93,6 +105,14 @@ class Attrappe:
         self.medien_befehle_daten = []    # 3128: dieselben Befehle mit allen Feldern (sek, an, modus, wert)
         self.medien_covers = {}           # id -> (content-type, bytes) fuer GET /medien/{id}/cover
         self.medien_cover_abrufe = []     # (id, v)
+        # Bibliothek (3192): None = aelterer Server (die Endpunkte gibt es nicht: 404 wie FastAPI); sonst bib_bauen()
+        self.bib = None
+        self.bib_abrufe = []              # (id, k oder None) je GET .../bibliothek
+        self.bib_suchen = []              # (id, q)
+        self.bib_spielen = []             # (id, k, enqueue)
+        self.bib_bilder_abrufe = []       # (id, k)
+        self.bib_fehler = {}              # "spielen" | "liste" | "bild" -> (Status, Code): der naechste Aufruf scheitert so (einmal)
+        self.bib_warten = 0.0             # so lange braucht "Saga" je Liste (Sekunden)
         # Wiedergabe auf dem Display (3128): Bruecke wie saga/raum_bruecke.py - bruecke=False spielt einen aelteren Server (404)
         self.bruecke = False
         self.br_epoche = "ab12cd34"
@@ -173,6 +193,10 @@ class Attrappe:
         r.add_get("/api/raum/v1/medien/strom/{sid}", self.h_br_strom)
         r.add_post("/api/raum/v1/medien/{mid}/befehl", self.h_medien_befehl)
         r.add_get("/api/raum/v1/medien/{mid}/cover", self.h_medien_cover)
+        r.add_get("/api/raum/v1/medien/{mid}/bibliothek", self.h_bib)
+        r.add_get("/api/raum/v1/medien/{mid}/bibliothek/suche", self.h_bib_suche)
+        r.add_post("/api/raum/v1/medien/{mid}/bibliothek/spielen", self.h_bib_spielen)
+        r.add_get("/api/raum/v1/medien/{mid}/bibliothek/bild", self.h_bib_bild)
         r.add_post("/api/raum/v1/ducking", self.h_ducking)
         r.add_post("/api/raum/v1/sprache", self.h_sprache)
         r.add_post("/api/raum/v1/stimme", self.h_stimme)
@@ -447,6 +471,106 @@ class Attrappe:
             return web.json_response({"error": "Kein Bild.", "code": "raum_kein_cover"}, status=404)
         typ, roh = self.medien_covers[mid]
         return web.Response(body=roh, content_type=typ)
+
+    # --- Bibliothek (3192): wie saga/raum_bibliothek.py ------------------------------------------------------------------
+    @staticmethod
+    def _k(*teile):
+        return hashlib.sha256("|".join(map(str, teile)).encode()).hexdigest()[:16]
+
+    def bib_bauen(self, albums=122, titel=500, kuenstler=33, playlists=11, mit_ordner=("playlists", "albums", "artists", "tracks")):
+        """Eine Bibliothek wie die des Betreibers (122 Alben, 500 Titel, 33 Kuenstler, 11 Playlists); Namen erfunden."""
+        k = self._k
+        e = lambda kk, t, art, unter="", sp=True, auf=False, bild=True: {"k": kk, "titel": t, "unter": unter, "art": art, "spielbar": sp,  # noqa: E731
+                                                                          "oeffnen": auf, "bild": bild}
+        listen, namen = {}, {"playlists": "Playlists", "albums": "Alben", "artists": "Künstler", "tracks": "Titel"}
+        pl = [e(k("pl", i), f"Playlist {i + 1:02d}", "playlist", "Playlist", auf=True, bild=i % 3 != 2) for i in range(playlists)]
+        al = [e(k("al", i), f"Album {i + 1:03d}", "album", f"Künstler {i % kuenstler + 1:02d}", auf=True, bild=i % 7 != 3) for i in range(albums)]
+        ku = [e(k("ku", i), f"Künstler {i + 1:02d}", "artist", "Künstler", sp=True, auf=True, bild=i % 2 == 0) for i in range(kuenstler)]
+        ti = [e(k("ti", i), f"Titel {i + 1:03d}", "track", f"Künstler {i % kuenstler + 1:02d}", bild=False) for i in range(titel)]
+        listen[k("ordner", "playlists")] = ("Playlists", "ordner", pl, False)
+        listen[k("ordner", "albums")] = ("Alben", "ordner", al, False)
+        listen[k("ordner", "artists")] = ("Künstler", "ordner", ku, False)
+        listen[k("ordner", "tracks")] = ("Titel", "ordner", ti, titel >= 500)
+        for i in range(playlists):
+            listen[k("pl", i)] = (f"Playlist {i + 1:02d}", "playlist", [e(k("pt", i, j), f"Playlist {i + 1:02d} Lied {j + 1}", "track", "Gemischt", bild=False) for j in range(6)], False)
+        for i in range(albums):
+            listen[k("al", i)] = (f"Album {i + 1:03d}", "album", [e(k("at", i, j), f"Album {i + 1:03d} Titel {j + 1}", "track", f"Künstler {i % kuenstler + 1:02d}", bild=False) for j in range(8)], False)
+        for i in range(kuenstler):
+            listen[k("ku", i)] = (f"Künstler {i + 1:02d}", "artist", [x for x in al if x["unter"] == f"Künstler {i + 1:02d}"], False)
+        self.bib = {"ordner": [{"k": k("ordner", n), "art": n, "titel": namen[n]} for n in mit_ordner], "listen": listen,
+                    "alle": pl + al + ku + ti}
+        self.bib_ks = {x["k"]: x for l in listen.values() for x in l[2]}
+        for n in mit_ordner:
+            self.bib_ks[k("ordner", n)] = {"k": k("ordner", n), "spielbar": False}
+
+    def _bib_pruefen(self, request, art):
+        g, err = self._geraet(request)
+        if err:
+            return err
+        if self.bib is None:                                      # aelterer Server: die Route gibt es nicht
+            return web.json_response({"detail": "Not Found"}, status=404)
+        m = next((x for x in self.medien if x["id"] == request.match_info["mid"]), None)
+        if m is None:
+            return web.json_response({"error": "not found", "code": "raum_nicht_gefunden"}, status=404)
+        if not m.get("bibliothek"):
+            return web.json_response({"error": "keine Bibliothek", "code": "raum_keine_bibliothek"}, status=404)
+        f = self.bib_fehler.pop(art, None)
+        if f:
+            return web.json_response({"error": "Fehler (Test)", "code": f[1]}, status=f[0])
+        return None
+
+    async def h_bib(self, request):
+        err = self._bib_pruefen(request, "liste")
+        if err:
+            return err
+        mid, k = request.match_info["mid"], request.query.get("k")
+        self.bib_abrufe.append((mid, k))
+        if self.bib_warten:
+            await asyncio.sleep(self.bib_warten)
+        if k is None:
+            return web.json_response({"ordner": self.bib["ordner"]})
+        if k not in self.bib["listen"]:
+            return web.json_response({"error": "Diesen Eintrag gibt es nicht mehr.", "code": "raum_bibliothek_unbekannt"}, status=403)
+        titel, art, eintraege, gekappt = self.bib["listen"][k]
+        return web.json_response({"titel": titel, "art": art, "eintraege": eintraege, "gekappt": gekappt})
+
+    async def h_bib_suche(self, request):
+        err = self._bib_pruefen(request, "liste")
+        if err:
+            return err
+        q = request.query.get("q", "").strip()
+        self.bib_suchen.append((request.match_info["mid"], q))
+        if len(q) < 2:
+            return web.json_response({"error": "ungueltig", "code": "raum_anfrage"}, status=400)
+        treffer = [x for x in self.bib["alle"] if q.lower() in x["titel"].lower() or q.lower() in x["unter"].lower()]
+        return web.json_response({"eintraege": treffer[:60], "gekappt": len(treffer) > 60})
+
+    async def h_bib_spielen(self, request):
+        err = self._bib_pruefen(request, "spielen")
+        if err:
+            return err
+        b = request[BODY]
+        x = self.bib_ks.get(b.get("k"))
+        if x is None:
+            return web.json_response({"error": "Diesen Eintrag gibt es nicht mehr.", "code": "raum_bibliothek_unbekannt"}, status=403)
+        if not x.get("spielbar") or b.get("enqueue") not in ("play", "next"):
+            return web.json_response({"error": "ungueltig", "code": "raum_anfrage"}, status=400)
+        self.bib_spielen.append((request.match_info["mid"], b["k"], b["enqueue"]))
+        return web.json_response({"ok": True})
+
+    async def h_bib_bild(self, request):
+        err = self._bib_pruefen(request, "bild")
+        if err:
+            return err
+        k = request.query.get("k", "")
+        self.bib_bilder_abrufe.append((request.match_info["mid"], k))
+        x = self.bib_ks.get(k)
+        if x is None:
+            return web.json_response({"error": "unbekannt", "code": "raum_bibliothek_unbekannt"}, status=403)
+        if not x.get("bild"):
+            return web.json_response({"error": "Kein Bild.", "code": "raum_kein_cover"}, status=404)
+        h = hashlib.sha256(k.encode()).digest()
+        return web.Response(body=_png(64, (60 + h[0] % 160, 60 + h[1] % 160, 60 + h[2] % 160)), content_type="image/png")
 
     async def h_ducking(self, request):
         g, err = self._geraet(request)

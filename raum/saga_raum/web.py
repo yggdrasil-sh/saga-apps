@@ -2,7 +2,7 @@
 
 Schutz gegen fremde Webseiten im selben Browser und DNS-Rebinding:
   - Host-Kopf muss genau 127.0.0.1:<port> oder localhost:<port> sein (sonst 421/403)
-  - Ausnahme vom Origin-Zwang: nur GET /api/medien/<id>/cover (Bild fuer <img>, 3051) und GET /strom/<kennung> (<audio>, 3128: nur die
+  - Ausnahme vom Origin-Zwang: nur GET /api/medien/<id>/cover und GET /api/bibliothek/<id>/bild (Bilder fuer <img>, 3051/3192) und GET /strom/<kennung> (<audio>, 3128: nur die
     aktuelle, zufaellige Kennung; der Dienst holt den Strom mit seinem Token von Saga, Firefox sieht weder Token noch Saga-Adresse)
   - POST und WebSocket nur mit Origin http://127.0.0.1:<port> bzw. http://localhost:<port>, POST nur als JSON
   - keine CORS-Koepfe, CSP ohne fremde Quellen, Rahmen verboten
@@ -74,7 +74,8 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
         ws = request.headers.get("Upgrade", "").lower() == "websocket"
         # 3051: Bilder (<img>) schickt der Browser bei gleichem Ursprung ohne Origin-Kopf; das Cover ist nur lesbar fuer die eigene
         # Seite (Cross-Origin-Resource-Policy same-origin, Host-Pruefung gegen DNS-Rebinding) und kennt nur Kennungen des letzten /zustand
-        bild = request.method == "GET" and request.path.startswith("/api/medien/") and request.path.endswith("/cover")
+        bild = request.method == "GET" and ((request.path.startswith("/api/medien/") and request.path.endswith("/cover"))
+                                            or (request.path.startswith("/api/bibliothek/") and request.path.endswith("/bild")))
         if schreibend or ws or (request.path.startswith("/api/") and not bild):
             if request.headers.get("Origin", "") not in origins:
                 return web.Response(status=403, text="falscher Ursprung")
@@ -166,6 +167,16 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
         return web.Response(body=roh, content_type=typ, headers={"Cache-Control": "private, max-age=3600",
                                                                   "X-Content-Type-Options": "nosniff"})
 
+    async def bibliothek_bild(request):
+        """3192: Cover eines Eintrags der Bibliothek - Saga holt es vom Music-Assistant-Rechner; hier nur aus dem Arbeitsspeicher. Die Seite
+        fragt nur Kennungen aus Antworten von Saga (der Dienst prueft sie); alles andere 404."""
+        r = await dienst.bibliothek_bild(request.match_info.get("mid", ""), request.query.get("k", ""))
+        if r is None:
+            return web.Response(status=404, text="kein Bild")
+        typ, roh = r
+        return web.Response(body=roh, content_type=typ, headers={"Cache-Control": "private, max-age=3600",
+                                                                  "X-Content-Type-Options": "nosniff"})
+
     async def helligkeit(request):
         """3054: Zielwert fuer saga-raum-licht (lokaler Prozess, schickt Origin mit). ?stand=<n>: lange Anfrage, kehrt
         zurueck, sobald sich der Stand aendert (hoechstens HELL_WARTEN_S)."""
@@ -203,6 +214,10 @@ def app_bauen(dienst, port, ui_dir=UI_DIR):
     r.add_post("/api/beruehrt", aktion(lambda b: dienst.beruehrt()))
     r.add_post("/api/medien_befehl", aktion(lambda b: dienst.medien_befehl(b.get("id"), b.get("befehl"), b.get("wert"))))
     r.add_get("/api/medien/{mid}/cover", medien_cover)
+    r.add_post("/api/bibliothek", aktion(lambda b: dienst.bibliothek(b.get("id"), b.get("k"))))               # 3192: Ordner/Inhalt (k aus Saga)
+    r.add_post("/api/bibliothek_suche", aktion(lambda b: dienst.bibliothek_suche(b.get("id"), b.get("q"))))
+    r.add_post("/api/bibliothek_spielen", aktion(lambda b: dienst.bibliothek_spielen(b.get("id"), b.get("k"), b.get("enqueue"))))
+    r.add_get("/api/bibliothek/{mid}/bild", bibliothek_bild)
     r.add_get("/api/helligkeit", helligkeit)
     r.add_get("/strom/{kennung}", dienst.wiedergabe.strom)      # 3128: der Strom von Saga (zufaelliger, kurzlebiger Pfad)
     for pfad in dateien:

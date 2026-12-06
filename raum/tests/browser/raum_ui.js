@@ -71,7 +71,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     const attrs = await page.evaluate(() => [...document.querySelectorAll('.feld')].map((f) => ({ id: f.id, ac: f.getAttribute('autocomplete'),
       sp: f.getAttribute('spellcheck'), cap: f.getAttribute('autocapitalize'), cor: f.getAttribute('autocorrect'), im: f.getAttribute('inputmode') })));
     ok('alle Felder ohne Vorschlaege/Autokorrektur', attrs.length >= 4 && attrs.every((a) => a.ac === 'off' && a.sp === 'false' && a.cap === 'off' && a.cor === 'off' && a.im === 'none'), attrs);
-    const alleFelder = attrs.map((a) => a.id).sort();
+    const alleFelder = attrs.map((a) => a.id).filter((i) => i !== 'pb-suche').sort();      // 3192: das Suchfeld der Bibliothek prueft bibliothek.js
     const getestet = new Set();
 
     // --- Barrierefreiheit (Ticket 3005): Rollen, Labels, Bedienung per Tastatur, Fokusring, Kontraste, 44 px ---
@@ -858,7 +858,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
         && (await page.locator('#ha-raster .ha-anzeige').count()) === 3));
       ok('3086: alte Karte "Zuhause" oben rechts entfaellt', (await page.locator('#ha-karte, #listen .ha-kachel').count()) === 0);
       ok('3086: Leiste ist nav "Zuhause"', await page.evaluate(() => { const n = document.getElementById('ha-leiste'); return n.tagName === 'NAV' && n.getAttribute('aria-label') === 'Zuhause'; }));
-      ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha,medien,stimme"]');      // 3172: stimme
+      ok('3082: Dienst meldet kann=ha', JSON.stringify((await ctl('/status')).zustand_kann) === '["ha,medien,stimme,bibliothek"]');      // 3172: stimme, 3192: bibliothek
       // Lage (3089, Raster 3027): Kachel "Zuhause" im Standard rechts unten, halbe Breite, buendig mit dem Raster; so viele
       // HA-Kacheln je Reihe wie die Kachel Felder breit ist (2), mind. 72 px; darunter scrollt nur das Kachel-Raster
       const lage = () => page.evaluate(() => {
