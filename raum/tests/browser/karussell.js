@@ -214,14 +214,21 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     await ziehen(-0.02);
     ok('zu kurzer Zug: bleibt stehen', (await vorne()) === LID);
     // zweiter Finger mitten im Wischen (auch auf einem Regler): danach steht die Bahn wieder genau auf einer Karte, nichts haengt
+    // Jeder Durchgang beginnt mit Küche vorne (der Zug davor kann ein gueltiges Wischen auf Apple TV sein, das keinen Regler hat);
+    // der zweite Finger trifft den sichtbaren Lautstaerke-Regler der Küche (der Spulbalken ist ohne Dauer verborgen).
     for (const regler of [false, true]) {
+      await ablaufen();
+      ok('zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ': Ausgang Küche vorne', (await vorne()) === LID, await stand());
       const fb = await page.locator('#medien .p-fenster').boundingBox(), y0 = fb.y + fb.height * 0.12, x0 = fb.x + fb.width * 0.7;
-      const rb = await page.locator(sichtbarSel('.p-regler')).first().boundingBox();
+      const rb = await page.locator(sichtbarSel('.p-lautregler')).boundingBox();
+      if (regler) ok('Lautstaerke-Regler der vorderen Karte sichtbar', !!rb && rb.width > 0 && rb.height > 0, rb);
+      if (regler && !rb) continue;
       const ptr = (type, id, x, y, prim, knopf) => page.evaluate(([type, id, x, y, prim, knopf]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type,
         { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: prim, button: 0, buttons: knopf })), [type, id, x, y, prim, knopf]);
       await ptr('pointerdown', 11, x0, y0, true, 1);
       for (let i = 1; i <= 6; i++) await ptr('pointermove', 11, x0 - 20 * i, y0, true, 1);
       const x2 = regler ? rb.x + rb.width / 2 : x0 - 300, y2 = regler ? rb.y + rb.height / 2 : y0 + 40;
+      if (regler) ok('zweiter Finger trifft wirklich den Regler', await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('.p-lautregler'), [x2, y2]));
       await ptr('pointerdown', 12, x2, y2, false, 1);
       await ptr('pointerup', 12, x2, y2, false, 0);
       await ptr('pointerup', 11, x0 - 120, y0, true, 0);
