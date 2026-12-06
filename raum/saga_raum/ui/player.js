@@ -799,13 +799,15 @@
   function karussellAnwenden(sofort) {
     const d = K.dom;
     if (!d || !d.fenster.isConnected) return;
-    if (K.wischt && !K.zug) K.wischt = false;                // Zug ohne Ende (Fenster neu gebaut): nie dauerhaft "wischt"
+    // Zug ohne Ende (Fenster neu gebaut, Loslassen verpasst): nie dauerhaft "wischt" - und die Bahn zurueck an ihre Stelle
+    const zurueck = K.wischt && !K.zug;
+    if (zurueck) K.wischt = false;
     const id = sichtbarId();
     let i = d.ids.indexOf(id);
     if (i < 0) i = Math.max(0, d.ids.indexOf(K.sichtbar));
     K.sichtbar = d.ids[i] || "";
     if (K.wischt) return;                                    // unter dem Finger: erst nach dem Loslassen
-    if (i !== d.index || sofort) {
+    if (i !== d.index || sofort || zurueck) {
       const ohne = sofort || d.index < 0;
       d.index = i;
       bahnSetzen(d, i, 0, ohne);
@@ -830,6 +832,7 @@
   function wischBinden(d) {
     const f = d.fenster;
     f.addEventListener("pointerdown", (e) => {
+      if (K.zug && K.zug.quer && !e.isPrimary) return;       // zweiter Finger waehrend des Wischens: es zaehlt der erste Zug
       if (e.button > 0 || e.target.closest(".p-regler")) { K.zug = null; return; }
       K.zug = { x: e.clientX, y: e.clientY, id: e.pointerId, quer: false, dx: 0 };
     });

@@ -190,6 +190,23 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     ok('Wischen nach rechts: zurueck zu Küche', (await vorne()) === LID);
     await ziehen(-0.02);
     ok('zu kurzer Zug: bleibt stehen', (await vorne()) === LID);
+    // zweiter Finger mitten im Wischen (auch auf einem Regler): danach steht die Bahn wieder genau auf einer Karte, nichts haengt
+    for (const regler of [false, true]) {
+      const fb = await page.locator('#medien .p-fenster').boundingBox(), y0 = fb.y + fb.height * 0.12, x0 = fb.x + fb.width * 0.7;
+      const rb = await page.locator(sichtbarSel('.p-regler')).first().boundingBox();
+      const ptr = (type, id, x, y, prim, knopf) => page.evaluate(([type, id, x, y, prim, knopf]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type,
+        { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: prim, button: 0, buttons: knopf })), [type, id, x, y, prim, knopf]);
+      await ptr('pointerdown', 11, x0, y0, true, 1);
+      for (let i = 1; i <= 6; i++) await ptr('pointermove', 11, x0 - 20 * i, y0, true, 1);
+      const x2 = regler ? rb.x + rb.width / 2 : x0 - 300, y2 = regler ? rb.y + rb.height / 2 : y0 + 40;
+      await ptr('pointerdown', 12, x2, y2, false, 1);
+      await ptr('pointerup', 12, x2, y2, false, 0);
+      await ptr('pointerup', 11, x0 - 120, y0, true, 0);
+      await sleep(1500);
+      const rest = await page.evaluate(() => ({ tf: document.querySelector('#medien .p-bahn').style.transform, haelt: window.RaumPlayer.haelt() }));
+      ok('zweiter Finger ' + (regler ? 'auf dem Regler' : 'im Fenster') + ' waehrend des Wischens: Bahn ohne Versatz, genau eine Karte, nichts haelt',
+        (await sichtbare()).length === 1 && !/px/.test(rest.tf) && !rest.haelt, [rest, await sichtbare()]);
+    }
     await ablaufen();
 
     // --- D: Vollbild zeigt den sichtbaren Player ---------------------------------------------------------------------------------
