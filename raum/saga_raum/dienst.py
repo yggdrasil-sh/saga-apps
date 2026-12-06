@@ -262,7 +262,6 @@ def stimme_bereinigen(roh):
     return {"anbieter": "elevenlabs" if d.get("anbieter") == "elevenlabs" else "lokal", "raten": raten}
 
 
-
 def _stellwert(befehl, wert):
     """Wert eines Stell-Befehls (3128) -> Zusatzdaten fuer Saga oder None (ungueltig): spulen {sek}, zufall {an}, wiederholen {modus},
     lautstaerke {wert} (0..1)."""
