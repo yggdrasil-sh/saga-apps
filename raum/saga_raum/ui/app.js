@@ -445,22 +445,27 @@
   // 3089: In der Kachel "Zuhause" sind nur ganze Reihen sichtbar - kein angeschnittener Streifen der naechsten Reihe.
   // Die Reihenhoehe wird so gesetzt, dass die Reihen, die bei mind. 72 px passen, den Platz genau fuellen (passt alles,
   // bleibt die Hoehe aus style.css). Was darunter liegt, steht als "+N weitere" im Kopf (genaue Zahl, ruhig, und keine
-  // halb ausgeblendete Kachel, die wie gesperrt aussieht). Gemessen nur bei anderer Lage, Anzahl oder Fenstergroesse.
+  // halb ausgeblendete Kachel, die wie gesperrt aussieht). Gemessen nur bei anderer Lage, Anzahl, Fenstergroesse oder Hoehe
+  // des Rasters (3216: die Player-Karte darueber nimmt ihm Platz, ohne dass sich die Lage aendert). Passt nicht einmal eine
+  // Reihe (kleine Kachel mit Player), ist das Raster ganz ausgeblendet (.ha-nichts) und alle Kacheln zaehlen zu "+N weitere" -
+  // nie ein angeschnittener Knopf.
   const HA_MIN_PX = 72;
   let haReihenMarke = "";
   function haReihenAnpassen(neu) {
     const g = $("ha-raster");
     const n = g.children.length, cs = getComputedStyle(g);
     const sp = Math.max(1, parseInt(cs.getPropertyValue("--ha-spalten"), 10) || 2);
-    const marke = [n, sp, rasterMarke, innerWidth, innerHeight].join("|");
+    const marke = [n, sp, rasterMarke, innerWidth, innerHeight, g.clientHeight].join("|");
     if (!neu && marke === haReihenMarke) return;
     g.style.removeProperty("--kachel-h");
+    g.classList.remove("ha-nichts");
     if (!g.clientHeight || !n || cs.overflowY !== "auto") { haReihenMarke = g.clientHeight || !n ? marke : ""; return haMehrZeigen(); }
     const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), gap = parseFloat(cs.rowGap) || 0;
     const platz = g.clientHeight - pad, reihen = Math.ceil(n / sp);
     if (g.scrollHeight - pad > platz + 1) {                          // passt nicht alles: ganze Reihen, Platz genau fuellen
-      const ganze = Math.max(1, Math.min(reihen, Math.floor((platz + gap) / (HA_MIN_PX + gap))));
-      g.style.setProperty("--kachel-h", Math.max(HA_MIN_PX, Math.floor((platz - (ganze - 1) * gap) / ganze)) + "px");
+      const ganze = Math.min(reihen, Math.floor((platz + gap) / (HA_MIN_PX + gap)));
+      if (ganze < 1) g.classList.add("ha-nichts");
+      else g.style.setProperty("--kachel-h", Math.max(HA_MIN_PX, Math.floor((platz - (ganze - 1) * gap) / ganze)) + "px");
     }
     haReihenMarke = marke;
     haMehrZeigen();
@@ -468,7 +473,8 @@
   function haMehrZeigen() {
     const g = $("ha-raster"), unten = g.getBoundingClientRect().bottom;
     let weitere = 0;
-    if (g.clientHeight) for (const k of g.children) if (k.getBoundingClientRect().bottom > unten + 1) weitere++;
+    if (g.classList.contains("ha-nichts")) weitere = g.children.length;
+    else if (g.clientHeight) for (const k of g.children) if (k.getBoundingClientRect().bottom > unten + 1) weitere++;
     const t = weitere ? "+" + weitere + " weitere" : "";
     setText("ha-mehr", t);
     zeigen("ha-mehr", !!t);

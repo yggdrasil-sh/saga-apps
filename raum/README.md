@@ -22,7 +22,8 @@ freigegebenen Aktionen und Anzeigen (nie Token, Adresse oder Entität); ältere 
 alles wie bisher. Aktionen und Anzeigen stehen in der Kachel „Zuhause“ des Rasters (3086, Lage seit 3089/3027 aus dem
 Layout, Standard rechts unten): sichtbare Überschrift „Zuhause“ wie die anderen Karten, so viele HA-Kacheln je Reihe, wie
 die Kachel Felder breit ist (2 Felder: zwei, 4 Felder: vier), darüber scrollt nur die Kachel. Sichtbar sind nur ganze
-Reihen (die Reihenhöhe füllt den Platz, mind. 72 px), was darunter liegt, steht als „+N weitere“ im Kopf; Name, Zustand und Wert
+Reihen (die Reihenhöhe füllt den Platz, mind. 72 px), was darunter liegt, steht als „+N weitere“ im Kopf
+(3216: passt unter dem Player keine ganze Reihe, ist das Raster ausgeblendet und alle Kacheln zählen dazu); Name, Zustand und Wert
 stehen in derselben Schrift (Grundschrift des Themes). Ohne Einträge siehe „Leere Zuhause-Kachel“ unten. Aktionen sind Knöpfe mit Symbol je Domain (`art`: Licht, Szene, Musik, Schalter, sonst neutral) und Name;
 mit Zustand aus HA (`zustand`) zeigen sie „An“/„Aus“ bzw. „Spielt“/„Pausiert“, „an“ leuchtet im Akzent des Themes.
 Anzeigen sind keine Knöpfe: Symbol, Name und Wert (mit dem Zustand-Takt aktualisiert; `media_player` ehrlich: „Aus“,

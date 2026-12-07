@@ -548,6 +548,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: keine angeschnittene HA-Kachel unter dem Player (3216):** In einer kleinen Kachel „Zuhause“ (2×1, 1×1) mit
+  Player stand die erste Home-Assistant-Kachel darunter nur zum Teil da (gemessen 12–67 % sichtbar, Text halb abgeschnitten), obwohl
+  der Kopf schon „+1 weitere“ zeigte. Ursache: Die Reihenhöhe hielt immer mindestens eine Reihe (72 px), auch wenn der Platz unter dem
+  Player kleiner war, und vermessen wurde nur bei anderer Lage, Anzahl oder Fenstergröße, nicht wenn der Player dem Raster Platz
+  nimmt. Jetzt zählt auch die Höhe des Rasters; passt keine ganze Reihe, ist das Raster unsichtbar (nicht antippbar, nicht im
+  Fokus) und alle Kacheln stehen in „+N weitere“. Browser-Reihe `karussell.js` misst den sichtbaren Anteil jeder HA-Kachel (nur 0
+  oder 100 %) für 2×1 und 1×1, mit einem und fünf Aktoren, mit und ohne Player, in allen Themes und bei 1280×800.
 - **Raumdisplay: Bibliothek – Beschriftung der Kacheln ganz sichtbar, Albumname statt „Künstler -“ (3245):** In den Reitern
   Playlists und Alben brach ein langer Titel auf eine zweite Zeile um, die unter dem Untertitel verschwand; der Untertitel war
   unten abgeschnitten. Weil Music Assistant Alben als „Künstler - Album“ liefert, sah man vom Albumnamen fast nichts, und

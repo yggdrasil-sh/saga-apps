@@ -3,6 +3,7 @@
 // 30 s nach der letzten Beruehrung (gefaelschte Uhr: page.clock), offenes Vollbild haelt den Player fest, das Vollbild zeigt immer den
 // sichtbaren Player (auch nach Wischen und ueber Sprache), Abfolge "A spielt -> B startet -> A stoppt -> Tipp oeffnet B", ruhige Karten
 // oeffnen das Vollbild, ausgegraute nicht, ein Player = keine Punkte/Pfeile, Pfeile mit Namen, Wischen per Zug, weniger Bewegung.
+// 3216: HA-Kacheln unter dem Player in kleiner Kachel Zuhause (2x1, 1x1) ganz oder gar nicht sichtbar, Rest in "+N weitere" (Abschnitt K).
 // 3219: Wischen mit echtem Touch (Chromium: CDP Input.dispatchTouchEvent; Firefox: Tipps per Touch, das Wischen prueft die cage-Buehne).
 // Bilder: SHOTS=<ordner> (je Theme Kachel mit zwei Playern und Vollbild nach dem Wischen auf Player 2).
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/karussell.js   (ueber lauf.sh: SKRIPT=karussell.js)
@@ -130,6 +131,21 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     });
     return out;
   });
+  // 3216: HA-Kacheln der Kachel "Zuhause" ganz oder gar nicht - sichtbarer Anteil jeder Kachel in Prozent (Schnitt mit dem
+  // Raster, das sie abschneidet, und der Kachel; unsichtbar = 0) und der Text "+N weitere" im Kopf
+  const haSicht = () => page.evaluate(() => {
+    const g = document.getElementById('ha-raster'), gb = g.getBoundingClientRect(), kb = g.closest('.kachel').getBoundingClientRect();
+    const anteile = [...g.children].map((k) => {
+      const cs = getComputedStyle(k); if (cs.display === 'none' || cs.visibility === 'hidden' || k.closest('[hidden]')) return 0;
+      const q = k.getBoundingClientRect(); if (!q.height) return 0;
+      const oben = Math.max(q.top, gb.top, kb.top), unten = Math.min(q.bottom, gb.bottom, kb.bottom);
+      return Math.round(Math.max(0, unten - oben) / q.height * 100);
+    });
+    const m = document.getElementById('ha-mehr');
+    return { anteile, mehr: m.hidden ? '' : m.textContent };
+  });
+  const haGanz = (x) => !!x && x.anteile.length > 0 && x.anteile.every((a) => a <= 1 || a >= 99)
+    && x.mehr === (x.anteile.filter((a) => a <= 1).length ? '+' + x.anteile.filter((a) => a <= 1).length + ' weitere' : '');
 
   try {
     await page.goto(UI + '/');
@@ -575,6 +591,7 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       const pk = await kontrast('#medien .p-pfeil');
       ok(`Theme ${th}: Pfeile (Symbolfarbe) mind. 3:1`, pk >= 3, pk);
       ok(`Theme ${th}: nichts ragt aus der Kachel, Pfeile mind. 48 px`, (await drin()).length === 0, await drin());
+      { const x = await haSicht(); ok(`Theme ${th}: HA-Kachel unter dem Player ganz oder gar nicht (sichtbar ${x.anteile.join('/')} %)`, haGanz(x), x); }
       ok(`Theme ${th}: Name des Players sichtbar ("Küche · Dieses Display"), ohne Ueberlappung`, kopfOk(await kopf(), 'Küche · Dieses Display'), await kopf());
       const nk = await kontrast('#medien .p-folie:not(.p-aus) .m-kopf .m-name');
       ok(`Theme ${th}: Name mind. 4,5:1`, nk >= 4.5, nk);
@@ -592,6 +609,7 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
         await sleep(900);
         ok(`Theme ${th}, Kachel ${art}: Name sichtbar ("Apple TV"), ohne Ueberlappung, nichts ragt heraus`, kopfOk(await kopf(), 'Apple TV') && (await drin()).length === 0,
           [await kopf(), await drin()]);
+        { const x = await haSicht(); ok(`Theme ${th}, Kachel ${art}: HA-Kachel unter dem Player ganz oder gar nicht (sichtbar ${x.anteile.join('/')} %), Rest in "+N weitere"`, haGanz(x), x); }
         await shot(`karussell-${th}-klein-${art}.png`);
       }
       await ctl('/zustand_extra', { layout: null });
@@ -605,8 +623,34 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     await setze([TV('playing'), LOKAL('playing'), A('paused')]);
     ok('1280x800: nichts ragt aus der Kachel, kein waagerechtes Scrollen', (await drin()).length === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= 1280), await drin());
     { const x = await kopf(); ok('1280x800: Name des sichtbaren Players sichtbar, ohne Ueberlappung', !!x.name && kopfOk(x, x.name), x); }
+    { const x = await haSicht(); ok(`1280x800: HA-Kacheln ganz oder gar nicht (sichtbar ${x.anteile.join('/')} %)`, haGanz(x), x); }
     await shot('karussell-1280x800.png');
     await page.setViewportSize({ width: 1800, height: 1200 });
+
+    // --- K: 3216 - kleine Kachel "Zuhause" (2x1, 1x1) mit Player: keine angeschnittene HA-Kachel, auch mit mehreren Aktoren und
+    // nach dem Wechsel Player an/aus bei gleicher Lage (das Raster wird neu vermessen, wenn ihm der Player Platz nimmt)
+    const AKT5 = AKT.concat([2, 3, 4, 5].map((i) => ({ id: 'b0c0d0e' + i, name: 'Licht ' + i, wirkung: 'umschalten', art: 'light', zustand: 'off', erreichbar: true })));
+    for (const [art, lage] of KLEIN) {
+      await ctl('/zustand_extra', { layout: lage });
+      for (const akt of [AKT, AKT5]) {
+        await ctl('/ha', { aktionen: akt, anzeigen: [] });
+        await setze([]);
+        await sleep(700);
+        { const x = await haSicht(); ok(`Kachel ${art}, ${akt.length} Aktor(en), ohne Player: HA-Kacheln ganz oder gar nicht (sichtbar ${x.anteile.join('/')} %), erste ganz`,
+          haGanz(x) && x.anteile[0] >= 99, x); }
+        await setze([TV('playing'), LOKAL('playing')]);
+        await sleep(700);
+        { const x = await haSicht(); ok(`Kachel ${art}, ${akt.length} Aktor(en), zwei Player: HA-Kacheln ganz oder gar nicht (sichtbar ${x.anteile.join('/')} %), Rest in "+N weitere"`, haGanz(x), x);
+          const hit = await page.evaluate(() => { const g = document.getElementById('ha-raster'); if (!g.classList.contains('ha-nichts')) return true;
+            const q = g.firstElementChild.getBoundingClientRect(), e = document.elementFromPoint(q.left + q.width / 2, Math.min(q.top + 5, innerHeight - 1));
+            return !e || !e.closest('#ha-raster'); });
+          ok(`Kachel ${art}, ${akt.length} Aktor(en), zwei Player: ausgeblendete HA-Kacheln sind nicht antippbar`, hit); }
+        await shot(`karussell-zuhause-${art}-${akt.length}.png`);
+      }
+    }
+    await ctl('/ha', { aktionen: AKT, anzeigen: [] });
+    await ctl('/zustand_extra', { layout: null });
+    await sleep(600);
 
     await ctl('/medien', { medien: [] });
     await sleep(800);
