@@ -184,6 +184,14 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     // Kontextmenue
     const cm = await page.evaluate(() => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); document.querySelector('.pb-kachel .pb-kachel-knopf').dispatchEvent(e); return e.defaultPrevented; });
     ok('Kein Kontextmenue (contextmenu wird verhindert)', cm === true);
+    // Wischen nach unten, das in der Bibliothek beginnt (hier auf der Ueberschrift, kein Knopf), schliesst das Vollbild nicht
+    const ub = await box('.pb-ueber');
+    await page.mouse.move(ub.x + 20, ub.y + ub.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(ub.x + 20, ub.y + ub.height / 2 + 400, { steps: 10 });
+    await page.mouse.up();
+    await sleep(400);
+    ok('Wischen nach unten in der Bibliothek schliesst das Vollbild nicht', (await offen()) && (await spielen()).length === 0, await stand());
     if (BROWSER === 'chromium') {                                     // echte Touch-Gesten (Chromium), Firefox: Buehne mit uinput
       const cdp = await ctx.newCDPSession(page);
       await page.evaluate(() => { document.querySelector('.pb-fenster').scrollTop = 0; });
