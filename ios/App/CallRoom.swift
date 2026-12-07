@@ -385,6 +385,8 @@ extension CallManager {
         for L in links where L.dev != nil && !now.contains(L.dev!) && L.established && (roomMode || kind == "group") { dropLink(L, nil) }
         if !ch.added.isEmpty || !ch.removed.isEmpty { relimitAll() }
         for x in legs where pend[x.device] != nil && link(x.device) == nil { admit(x.device) }   // Angebot kam vor der Liste
+        // Bugs-DB 3141: ueber einen Knoten endet das Freizeichen, sobald jemand anderes beigetreten ist
+        if horn != nil, CallTones.shared.playing == .ringback, CallRoom.othersIn(legs, me: me) { CallTones.shared.stop() }
         syncPrimary()
     }
     /// Verbindung zu einem Geraet trennen (hat den Anruf verlassen bzw. Fehler nur auf dieser Verbindung)

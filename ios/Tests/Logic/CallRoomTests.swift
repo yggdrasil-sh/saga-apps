@@ -15,6 +15,19 @@ func callRoomTests() {
     roomGroupTests()
     roomBodyTests()
     rateRetryTests()
+    roomRingbackTests()
+}
+
+// Bugs-DB 3141: Freizeichen ueber einen Knoten endet erst, wenn jemand anderes im Raum ist (nicht schon mit der eigenen
+// Verbindung zum Knoten, vorher nach einem Ton still); eigene Geraete (Begleitgeraet) zaehlen nicht
+private func roomRingbackTests() {
+    let alone = CallRoom.legs([leg("anna", "0e32")])
+    let own = CallRoom.legs([leg("anna", "0e32"), leg("anna", "a130", role: "companion")])
+    let both = CallRoom.legs([leg("anna", "0e32"), leg("bert", "5cbb")])
+    check(!CallRoom.othersIn(alone, me: "anna"), "3141: allein im Raum - Freizeichen laeuft weiter")
+    check(!CallRoom.othersIn(own, me: "anna"), "3141: nur eigene Geraete - Freizeichen laeuft weiter")
+    check(CallRoom.othersIn(both, me: "anna"), "3141: Gegenueber beigetreten - Freizeichen aus")
+    check(!CallRoom.othersIn([], me: "anna"), "3141: leere Liste - niemand da")
 }
 
 private func leg(_ who: String, _ dev: String, role: String = "member", name: String? = nil, devName: String = "", caps: [String] = ["reneg", "want", "bye", "screen2", "multi"]) -> [String: Any] {

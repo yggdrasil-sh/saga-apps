@@ -26,6 +26,17 @@ class CallRoomTest {
     private fun leg(dev: String, who: String = "anna", role: String = "member", name: String = "Anna", devName: String = "iPhone") =
         CallLeg(who = who, name = name, device = dev, devName = devName, role = role, caps = listOf("reneg", "want", "bye", "multi"))
 
+    // ---------------------------------------------------------------- Bugs-DB 3141: Freizeichen ueber Knoten
+
+    @Test
+    fun ringbackEndsOnlyWhenSomeoneElseJoined() {
+        assertFalse("allein im Raum: Freizeichen laeuft weiter", CallRoom.othersIn(listOf(leg("0e32")), "anna"))
+        assertFalse("nur eigene Geraete (Begleitgeraet): Freizeichen laeuft weiter",
+            CallRoom.othersIn(listOf(leg("0e32"), leg("a130", role = "companion")), "anna"))
+        assertTrue("Gegenueber beigetreten: Freizeichen aus", CallRoom.othersIn(listOf(leg("0e32"), leg("5cbb", who = "bert", name = "Bert")), "anna"))
+        assertFalse("leere Liste", CallRoom.othersIn(emptyList(), "anna"))
+    }
+
     // ---------------------------------------------------------------- Faehigkeiten
 
     @Test

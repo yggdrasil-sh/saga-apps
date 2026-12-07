@@ -4360,10 +4360,12 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         val anyConn = ls.any { it.connected } || horn?.connected == true
         if (horn?.connected == true && c.t0 == 0L) {
             c.t0 = System.currentTimeMillis()
-            stopTone()
             watchNetwork(c)
             CallTelecom.active()
         }
+        // Bugs-DB 3141: mit dem Knoten ist das eigene Geraet schon waehrend des Klingelns verbunden - das Freizeichen endet
+        // erst, wenn jemand anderes beigetreten ist (rosterIn -> update), vorher verstummte es mit der Verbindung zum Knoten
+        if (horn != null && ringback && CallRoom.othersIn(c.rs.roster.legs, myUser())) stopTone()
         val group = c.rs.kind == CallRoom.KIND_GROUP
         val phase = when {
             anyConn -> CallPhase.CONNECTED
@@ -5490,10 +5492,14 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         stopTone()
         try {
             tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 60).also { it.startTone(kind, ms) }
+            ringback = kind == ToneGenerator.TONE_SUP_RINGTONE
         } catch (_: Exception) {
             tone = null
         }
     }
+
+    /** Bugs-DB 3141: laeuft gerade das Freizeichen (Anrufer)? */
+    private var ringback = false
 
     private fun stopTone() {
         try {
@@ -5502,6 +5508,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         } catch (_: Exception) {
         }
         tone = null
+        ringback = false
     }
 
     // ---- 2.5 Anruf-Diagnose (Server-Feature calldiag1, CallDiag) ---------------------------------------------------

@@ -573,6 +573,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   nimmt. Jetzt zählt auch die Höhe des Rasters; passt keine ganze Reihe, ist das Raster unsichtbar (nicht antippbar, nicht im
   Fokus) und alle Kacheln stehen in „+N weitere“. Browser-Reihe `karussell.js` misst den sichtbaren Anteil jeder HA-Kachel (nur 0
   oder 100 %) für 2×1 und 1×1, mit einem und fünf Aktoren, mit und ohne Player, in allen Themes und bei 1280×800.
+- **Anrufe: Freizeichen verstummte nach einem Ton (iOS, Android, 3141):** Bei einem 1:1 über einen Knoten (Server ab Werk)
+  ist das eigene Gerät schon beim Klingeln mit dem Knoten verbunden; das beendete das Freizeichen. Jetzt endet es erst,
+  wenn jemand anderes beigetreten ist (Teilnehmerliste), beim Abbrechen oder Ende. Gleicher Fix im Web (Server-Repo).
 - **Raumdisplay: Bibliothek – Beschriftung der Kacheln ganz sichtbar, Albumname statt „Künstler -“ (3245):** In den Reitern
   Playlists und Alben brach ein langer Titel auf eine zweite Zeile um, die unter dem Untertitel verschwand; der Untertitel war
   unten abgeschnitten. Weil Music Assistant Alben als „Künstler - Album“ liefert, sah man vom Albumnamen fast nichts, und

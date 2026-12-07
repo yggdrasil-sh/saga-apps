@@ -782,7 +782,9 @@ extension CallManager {
         H.note(""); H.node = conn.node; H.path = conn.path; H.moving = !H.olds.isEmpty
         if !connected {
             connected = true; connectedAt = Date(); phase = .active; status = ""
-            CallTones.shared.stop()
+            // Bugs-DB 3141: mit dem Knoten ist das eigene Geraet schon waehrend des Klingelns verbunden - das Freizeichen
+            // endet erst, wenn jemand anderes beigetreten ist (rosterIn), vorher verstummte es nach einem Ton
+            if CallRoom.othersIn(roster.legs, me: me) { CallTones.shared.stop() }
             CallSystem.shared.connected(self)
             screenOn()
         } else { status = "" }

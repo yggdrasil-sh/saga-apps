@@ -398,14 +398,17 @@ final class CallTones {
     static let shared = CallTones()
     private var player: AVAudioPlayer?
     enum Kind { case ringback, ring, knock }
+    /// Bugs-DB 3141: was gerade in Schleife laeuft (auch in Tests mit fakeMedia gesetzt) - Freizeichen gezielt beenden
+    private(set) var playing: Kind?
     func play(_ k: Kind) {
         stop()
+        playing = k
         guard !CallEnv.fakeMedia else { return }                     // Tests: still
         guard let p = try? AVAudioPlayer(data: Self.wav(k)) else { return }
         p.numberOfLoops = -1; p.volume = k == .ring ? 0.8 : 0.35
         p.play(); player = p
     }
-    func stop() { player?.stop(); player = nil }
+    func stop() { player?.stop(); player = nil; playing = nil }
     /// 2.6 (2029-6): Anklopfen im laufenden Gespraech - dezenter Doppelton, einmal (eigener Spieler: stoppt nichts)
     private var knockPlayer: AVAudioPlayer?
     func knock() {

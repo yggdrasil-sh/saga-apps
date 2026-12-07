@@ -327,6 +327,9 @@ object CallRoom {
         return top.key
     }
 
+    /** Bugs-DB 3141: Ist ausser mir (eigene Geraete zaehlen nicht) schon jemand im Raum? Dann endet das Freizeichen. */
+    fun othersIn(legs: List<CallLeg>, me: String): Boolean = legs.any { it.who != me && (it.state.isEmpty() || it.state == "active") }
+
     /** Hoert ein eigenes Geraet auf zu klingeln? Ja, sobald die Teilnehmerliste ein EIGENES Geraet zeigt */
     fun stopRinging(legs: List<CallLeg>, me: String): Boolean = legs.any { it.who == me }
 
