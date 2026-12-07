@@ -415,7 +415,9 @@
     clearTimeout(mWachsTimer);
     if (!spielt && wachsen) mWachsTimer = setTimeout(() => { if (S && S.zustand && S.ansicht === "ruhe") rasterAnwenden(S.zustand); }, mWachsBis - Date.now() + 50);
     const kacheln = wachsen && medien.length ? rasterMitMedien(ohne.kacheln) : ohne.kacheln;
-    const marke = JSON.stringify([l.spalten, l.zeilen, kacheln, hinweis && leer]);
+    // 3227 (Nebenpunkt): leer nur, weil der Nutzer die Player ausgeblendet hat - das sagen, nicht "Keine Geraete freigegeben"
+    const leerText = playerAus() && (z.medien || []).length ? "Player ausgeblendet" : "Keine Geräte freigegeben";
+    const marke = JSON.stringify([l.spalten, l.zeilen, kacheln, hinweis && leer, leerText]);
     if (marke === rasterMarke) return;
     rasterMarke = marke;
     const r = $("raster");
@@ -431,6 +433,7 @@
     // HA-Kacheln je Reihe = Breite der Kachel in Feldern (bei 1 Feld 1, bei 2 zwei, bei 4 vier)
     const zh = nach.get("zuhause");
     $("ha-raster").style.setProperty("--ha-spalten", String(zh ? zh.w : 2));
+    setText("ha-leer", leerText);
     zeigen("ha-leer", !!zh && leer);
     haReihenMarke = "";
     // Timer: eigene Kachel, sonst oben in der Liste, sonst bei der Uhr (laufende Timer verschwinden nie)
@@ -1075,7 +1078,11 @@
     const mk = $("mikro-knopf");
     zeigen("mikro-knopf", kopfOk && (mikro === "bereit" || stumm || MK.id !== null || Date.now() < MK.nachBis));
     mk.classList.toggle("stumm", stumm);
-    mk.setAttribute("aria-label", stumm ? "Mikrofon ist aus. 3 Sekunden halten schaltet es ein." : "Sprechen. 3 Sekunden halten schaltet das Mikrofon aus.");
+    // 3227: aus, aber nicht in einstellungen.json gelandet - nach einem Neustart kann es wieder an sein
+    const ungemerkt = stumm && !!(S.anzeige && Array.isArray(S.anzeige.nicht_gemerkt) && S.anzeige.nicht_gemerkt.includes("mikro_aus"));
+    mk.setAttribute("aria-label", stumm ? "Mikrofon ist aus" + (ungemerkt ? ", aber nicht dauerhaft gespeichert" : "") + ". 3 Sekunden halten schaltet es ein."
+      : "Sprechen. 3 Sekunden halten schaltet das Mikrofon aus.");
+    setText("mikro-aus-text", ungemerkt ? "Mikrofon aus – nicht dauerhaft gespeichert" : "Mikrofon aus");
     zeigen("mikro-aus-text", kopfOk && stumm);
     zeigen("m-mikro", kopfOk && (stumm || sp.grund !== "aus"));
     setText("m-mikro", stumm ? "Mikrofon einschalten" : "Mikrofon ausschalten");
@@ -1359,6 +1366,7 @@
       if (S) zeichnen(S);
       const r = await post("/api/player_anzeige", { aus: neu });
       if (!r.ok) { playerAusLokal = null; if (S) zeichnen(S); toast(r.d.fehler || "Nicht möglich."); }
+      else if (r.d.gemerkt === false) toast("Nicht dauerhaft gespeichert – nach einem Neustart gilt wieder der alte Stand.");
     });
     $("sprache-zu").addEventListener("click", () => post("/api/sprache_zu", {}));
     $("nl-zu").addEventListener("click", () => post("/api/nachlesen_zu", { id: $("v-nachlesen").dataset.id || "" }));
@@ -1445,7 +1453,10 @@
     setTimeout(() => { if (S) kopfZeichnen(); }, NACH_MS + 50);
     const r = await post("/api/mikro", { aus });
     if (!r.ok) { toast(r.d.fehler || "Nicht möglich."); return r; }
-    toast(aus ? "Mikrofon aus – das Display hört nicht mehr zu." : "Mikrofon an.");
+    // 3227: Schreiben gescheitert - der Wert gilt nur bis zum naechsten Neustart; das sagt die Oberflaeche ehrlich
+    if (r.d.gemerkt === false) toast(aus ? "Mikrofon aus – aber nicht dauerhaft gespeichert. Nach einem Neustart kann es wieder an sein."
+      : "Mikrofon an – aber nicht dauerhaft gespeichert.");
+    else toast(aus ? "Mikrofon aus – das Display hört nicht mehr zu." : "Mikrofon an.");
     return r;
   }
   async function mikroTippen() {

@@ -289,6 +289,17 @@ async def main():
         d.starten()
         return web.json_response({"ok": True})
 
+    async def schreibfehler(request):
+        # 3227: einstellungen.json nicht schreibbar machen - ein Ordner an der Stelle der Zwischendatei laesst os.open scheitern
+        # (auch fuer root, ohne den Dienst zu veraendern); {an: false} raeumt ihn wieder weg
+        b = await request.json()
+        neu = os.path.join(k.zustand_dir, "einstellungen.json.neu")
+        if b.get("an"):
+            os.makedirs(neu, exist_ok=True)
+        elif os.path.isdir(neu):
+            os.rmdir(neu)
+        return web.json_response({"ok": True})
+
     async def version(request):
         # 3086: Update des Dienstes nachstellen (neue Version im Zustand und in der ausgelieferten index.html); "ws" meldet
         # im Zustand eine andere Version als die ausgelieferte Seite (Dienst liefert noch die alte Seite)
@@ -327,6 +338,7 @@ async def main():
     app.router.add_get("/bruecke_stand", bruecke_stand)
     app.router.add_post("/duck", duck)
     app.router.add_post("/neustart", neustart)
+    app.router.add_post("/schreibfehler", schreibfehler)
     app.router.add_post("/listen", listen)
     ctl = web.AppRunner(app, access_log=None)
     await ctl.setup()

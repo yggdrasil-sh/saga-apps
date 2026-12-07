@@ -175,6 +175,11 @@ ausschalten“. `saga-raum` meldet dem Rechner dann `aktiv=false`; der Rechner s
 endet. Es läuft keine Wake-Word-Auswertung, kein Pegel, nichts geht an Saga. Kurz tippen zeigt nur einen Hinweis,
 `POST /api/zuhoeren` antwortet 409. Der Zustand steht in `<zustand>/einstellungen.json` (`mikro_aus`) und gilt beim nächsten
 Start von `saga-raum` sofort. Timer klingeln weiter (der Rechner spricht auch inaktiv). Wieder ein: 3 s halten oder Menü.
+Ist die Datei vorhanden, aber unlesbar (kaputtes JSON, kein Objekt, keine Rechte) oder `mikro_aus` kein Wahrheitswert, startet
+das Mikrofon aus (3227, Datenschutz: es kann ausgeschaltet gewesen sein; Logeintrag), das nächste Schreiben merkt das dauerhaft.
+Fehlt die Datei ganz (erster Start), ist es an. Scheitert das Schreiben, gilt der Schalter nur bis zum nächsten Neustart: Die
+Antwort meldet `gemerkt:false`, der Zustand `anzeige.nicht_gemerkt`, und die Kopfzeile zeigt „Mikrofon aus – nicht dauerhaft
+gespeichert“ (dazu ein Hinweis), bis ein Schreiben wieder gelingt.
 
 **Datenschutz:** Audio und erkannter Text bleiben im Arbeitsspeicher; keine Dateien, kein Mitschnitt. Ins Journal
 kommen nur Zustände, Fehlertypen und die Antwortzeit (`Sprachantwort 3.66 s nach Satzende (Stille …, Erkennung …,

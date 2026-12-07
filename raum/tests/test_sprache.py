@@ -589,13 +589,16 @@ async def hoert(ra, d):
 
 
 @contextlib.asynccontextmanager
-async def kette(ui=False, rechner_da=True, vorher=None):
+async def kette(ui=False, rechner_da=True, vorher=None, roh=None):
     att = await Attrappe(P_ATT).starten()
     tmp = tempfile.mkdtemp(prefix="raum-sprache-")
     pfad = os.path.join(tmp, "steuer.sock")
     logs = []
     if vorher:                                   # gemerkte Einstellungen vom letzten Lauf (z. B. 3193 mikro_aus)
         Einstellungen(tmp).setzen(**vorher)
+    if roh is not None:                          # 3227: einstellungen.json mit genau diesem Inhalt (z. B. kaputt)
+        with open(os.path.join(tmp, "einstellungen.json"), "wb") as f:
+            f.write(roh)
     k = Konfig(saga_adresse=att.adresse, port=P_UI, zustand_dir=tmp, sprache_socket=pfad)
     d = Dienst(k, geheim.Speicher(tmp, "datei", log=logs.append), Einstellungen(tmp), "raum/9.9.9-test",
                ssl_kontext=att.client_ssl(), log=logs.append, rng=random.Random(5))
@@ -615,7 +618,7 @@ async def kette(ui=False, rechner_da=True, vorher=None):
             await asyncio.wait_for(ra.verbunden.wait(), 10)
             ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True,
                        "stimmen": ["de"], "zustand": "lauschen"})
-            if not (vorher or {}).get("mikro_aus"):
+            if not (vorher or {}).get("mikro_aus") and roh is None:
                 await warte_bis(lambda: ra.letzte("einstellen") and ra.letzte("einstellen")[-1]["aktiv"], was="aktiv")
             await warte_bis(lambda: d.sprachkette.rechner, was="Status")
         yield att, d, ra, logs
@@ -1609,6 +1612,46 @@ def test_kette_mikro_aus_gilt_ab_dem_start():
     run(t())
 
 
+def test_kette_unlesbare_einstellungen_mikro_aus():
+    """3227: einstellungen.json vorhanden, aber unlesbar -> Mikrofon aus ab dem Start (fail-closed), der Rechner wird nie aktiv;
+    Logeintrag. Einschalten am Display geht und wird gemerkt (die Datei ist danach wieder lesbar)."""
+    async def t():
+        async with kette(roh=b'{"mikro_aus": true, "theme": "dun') as (att, d, ra, logs):
+            await warte_bis(lambda: ra.letzte("einstellen"), was="einstellen")
+            await asyncio.sleep(0.5)                                  # mehrere /zustand-Runden
+            assert all(e["aktiv"] is False for e in ra.letzte("einstellen"))
+            sp = d.schnappschuss()["sprache"]
+            assert sp["stumm"] is True and sp["grund"] == "stumm"
+            assert any("einstellungen.json unlesbar" in z for z in logs)
+            assert (await d.mikro_schalten(False))[1]["gemerkt"] is True
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is True, was="aktiv")
+            assert json.load(open(os.path.join(d.k.zustand_dir, "einstellungen.json")))["mikro_aus"] is False
+    run(t())
+
+
+def test_kette_mikro_aus_schreibfehler_wird_gemeldet():
+    """3227: Schreiben von einstellungen.json scheitert -> Mikrofon trotzdem aus (im Speicher), Antwort gemerkt:false und
+    anzeige.nicht_gemerkt = ["mikro_aus"] im Zustand; das naechste gelungene Schreiben merkt den Wert, der Hinweis verschwindet."""
+    async def t():
+        async with kette(ui=True) as (att, d, ra, logs):
+            o = {"Origin": UI, "Content-Type": "application/json"}
+            neu = os.path.join(d.k.zustand_dir, "einstellungen.json.neu")
+            os.mkdir(neu)                                             # os.open der Zwischendatei scheitert (auch fuer root)
+            async with aiohttp.ClientSession() as s:
+                async with s.post(UI + "/api/mikro", data='{"aus": true}', headers=o) as r:
+                    assert r.status == 200 and (await r.json()) == {"ok": True, "aus": True, "gemerkt": False}
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["aktiv"] is False, was="inaktiv")
+            assert d.schnappschuss()["anzeige"]["nicht_gemerkt"] == ["mikro_aus"]
+            assert "mikro_aus" not in json.load(open(os.path.join(d.k.zustand_dir, "einstellungen.json")))
+            assert any("mikro_aus nicht gemerkt" in z for z in logs)
+            os.rmdir(neu)
+            assert (await d.player_anzeigen(False))[1]["gemerkt"] is True       # anderes Schreiben gelingt: alles gemerkt
+            assert d.schnappschuss()["anzeige"]["nicht_gemerkt"] == []
+            assert json.load(open(os.path.join(d.k.zustand_dir, "einstellungen.json")))["mikro_aus"] is True
+            assert d.sprachkette.stumm is True
+    run(t())
+
+
 def test_kette_mikro_aus_behaelt_karte_zum_nachlesen():
     """3193: Mikrofon aus ist kein Sperren: die Karte zum Nachlesen bleibt stehen."""
     async def t():
@@ -1625,7 +1668,7 @@ def test_player_anzeige_gemerkt_und_im_zustand():
     """3193: Noten-Schalter - player_aus im Schnappschuss (anzeige), gemerkt fuer den naechsten Start, Unsinn -> 400."""
     async def t():
         async with kette(ui=True) as (att, d, ra, logs):
-            assert d.schnappschuss()["anzeige"] == {"player_aus": False}
+            assert d.schnappschuss()["anzeige"] == {"player_aus": False, "nicht_gemerkt": []}
             o = {"Origin": UI, "Content-Type": "application/json"}
             async with aiohttp.ClientSession() as s:
                 async with s.post(UI + "/api/player_anzeige", data='{"aus": 1}', headers=o) as r:
@@ -1634,11 +1677,11 @@ def test_player_anzeige_gemerkt_und_im_zustand():
                     assert r.status == 200
                 async with s.post(UI + "/api/player_anzeige", data='{"aus": true}', headers={"Content-Type": "application/json"}) as r:
                     assert r.status == 403                             # ohne Origin (fremde Seite): nie
-            assert d.schnappschuss()["anzeige"] == {"player_aus": True}
+            assert d.schnappschuss()["anzeige"] == {"player_aus": True, "nicht_gemerkt": []}
             tmp = d.k.zustand_dir
         d2 = Dienst(Konfig(saga_adresse="", port=P_UI, zustand_dir=tmp), geheim.Speicher(tmp, "datei", log=lambda m: None),
                     Einstellungen(tmp), "raum/9.9.9-test", log=lambda m: None)
-        assert d2.anzeige() == {"player_aus": True} and d2.sprachkette.stumm is False
+        assert d2.anzeige() == {"player_aus": True, "nicht_gemerkt": []} and d2.sprachkette.stumm is False
     run(t())
 
 

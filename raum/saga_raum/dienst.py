@@ -435,6 +435,8 @@ class Dienst:
         self.sprachkette = Sprachkette(self, getattr(konfig, "sprache_socket", ""), getattr(konfig, "sprache", "de"),
                                        an=bool(getattr(konfig, "sprache_an", False)), log=log,
                                        stumm=self.einst.get("mikro_aus") is True)     # 3193: gilt ab dem Start
+        if getattr(self.einst, "unlesbar", False):
+            self.log("saga-raum: einstellungen.json unlesbar - Mikrofon bleibt aus, bis es am Display eingeschaltet wird")
         # 3128: Wiedergabe auf dem Display selbst (Saga-Bruecke); das Ducking der Sprachkette senkt dort die Lautstaerke lokal
         self.wiedergabe = Wiedergabe(self, log=log, rng=rng)
         self.sprachkette.lokales_ducking = self.wiedergabe.ducking
@@ -489,8 +491,11 @@ class Dienst:
             self.log(f"saga-raum: Darstellung nicht gemerkt ({type(ex).__name__})")
 
     def anzeige(self):
-        """3193: Schalter am Display selbst (einstellungen.json, auch ohne Saga): player_aus = Player-Karte ausgeblendet."""
-        return {"player_aus": self.einst.get("player_aus") is True}
+        """3193: Schalter am Display selbst (einstellungen.json, auch ohne Saga): player_aus = Player-Karte ausgeblendet.
+        3227: nicht_gemerkt = Schalter, deren Wert nur im Speicher steht (Schreiben gescheitert, nach einem Neustart weg)."""
+        offen = getattr(self.einst, "ungespeichert", ())
+        return {"player_aus": self.einst.get("player_aus") is True,
+                "nicht_gemerkt": [n for n in ("mikro_aus", "player_aus") if n in offen]}
 
     def _schalter_merken(self, name, wert):
         """3193: Schalter am Display (mikro_aus, player_aus) in einstellungen.json. Der Wert gilt sofort (auch wenn das

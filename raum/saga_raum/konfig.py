@@ -110,24 +110,38 @@ def laden(pfad=STANDARD_KONFIG):
 
 
 class Einstellungen:
-    """Vom Assistenten gesetzte Werte (keine Geheimnisse). Datei wird atomar ersetzt."""
+    """Vom Assistenten gesetzte Werte (keine Geheimnisse). Datei wird atomar ersetzt.
+
+    3227: Ist die Datei vorhanden, aber unlesbar (kaputtes JSON, kein Objekt, keine Rechte), gilt das Mikrofon als aus
+    (unlesbar=True, mikro_aus=True im Speicher; das naechste Schreiben merkt es dauerhaft) - fail-closed, denn der Nutzer kann
+    es ausgeschaltet haben. Fehlt die Datei ganz (erster Start, frisch eingerichtet), bleibt der Standard: Mikrofon an.
+    ungespeichert: Schluessel, deren letzter Wert nur im Speicher steht (Schreiben gescheitert), bis ein Schreiben gelingt."""
 
     def __init__(self, zustand_dir):
         self.pfad = os.path.join(zustand_dir, "einstellungen.json")
         self.werte = {}
+        self.unlesbar = False
+        self.ungespeichert = set()
         try:
             with open(self.pfad, encoding="utf-8") as f:
                 d = json.load(f)
             if isinstance(d, dict):
                 self.werte = d
+            else:
+                self.unlesbar = True
             a = self.werte.get("saga_adresse")
             if a is not None:                # von Hand veraendert oder alt: wie eine Eingabe pruefen, sonst verwerfen
                 try:
                     self.werte["saga_adresse"] = adresse_pruefen(a)
                 except KonfigFehler:
                     del self.werte["saga_adresse"]
+        except FileNotFoundError:
+            self.werte = {}
         except (OSError, ValueError):
             self.werte = {}
+            self.unlesbar = True
+        if self.unlesbar or ("mikro_aus" in self.werte and not isinstance(self.werte["mikro_aus"], bool)):
+            self.werte["mikro_aus"] = True       # 3227: unlesbar oder unsinniger Wert -> aus (fail-closed)
 
     def get(self, k, default=None):
         return self.werte.get(k, default)
@@ -135,9 +149,14 @@ class Einstellungen:
     def setzen(self, **kw):
         self.werte.update(kw)
         tmp = self.pfad + ".neu"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(self.werte, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.pfad)
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.werte, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.pfad)
+        except OSError:
+            self.ungespeichert.update(kw)
+            raise
+        self.ungespeichert.clear()               # alle Werte stehen jetzt in der Datei

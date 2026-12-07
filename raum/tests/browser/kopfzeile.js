@@ -5,7 +5,8 @@
 // Mikrofon: kurz tippen = Zuhoeren, halten fuellt einen Ring, vorher loslassen = nichts, 3 s halten = aus (Rechner inaktiv, rot mit
 // Strich, "Mikrofon aus"), Tipp im Aus-Zustand = Hinweis ohne Zuhoeren, Neuladen und Neustart bleiben aus (Rechner nie aktiv),
 // Tastatur und Menue, "Bewegung reduzieren" = Ring in Stufen, wieder an = Rechner aktiv. Jedes Ziel wird vor dem Benutzen auf
-// Sichtbarkeit geprueft. Bilder (SHOTS) je Theme: Kopfzeile normal, Ring halb, Mikrofon aus, Player aus mit grosser Liste.
+// Sichtbarkeit geprueft. 3227: scheitert das Schreiben von einstellungen.json, sagen Hinweis und Kopfzeile "nicht dauerhaft gespeichert".
+// Bilder (SHOTS) je Theme: Kopfzeile normal, Ring halb, Mikrofon aus, Player aus mit grosser Liste.
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/kopfzeile.js   (ueber lauf.sh: SKRIPT=kopfzeile.js)
 'use strict';
 const pw = require(process.env.PLAYWRIGHT || 'playwright-core');
@@ -178,6 +179,18 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
       && !!(await sichtbar('#ha-raster .ha-aktion')) && (await page.textContent('#ha-titel')) === 'Zuhause', zh);
     await ctl('/ha', { aktionen: [], anzeigen: [] });
     await until(async () => (await kachel('zuhause')) === null, 5000);
+    // 3227 (Nebenpunkt): eigenes Layout, in das kein Nachbar hineinwachsen kann - Zuhause bleibt stehen und sagt ehrlich
+    // "Player ausgeblendet" statt "Keine Geraete freigegeben" (es sind ja Player freigegeben)
+    await ctl('/zustand_extra', { layout: { version: 1, spalten: 4, zeilen: 3, standard: false, kacheln: [{ typ: 'zuhause', x: 0, y: 0, w: 1, h: 1 },
+      { typ: 'liste', x: 1, y: 0, w: 2, h: 2 }, { typ: 'uhr', x: 3, y: 0, w: 1, h: 3 }, { typ: 'termine', x: 1, y: 2, w: 2, h: 1 }] } });
+    ok('Layout ohne Nachbarn, Player aus: Zuhause sagt "Player ausgeblendet"', await until(async () => !!(await kachel('zuhause')) && !!(await sichtbar('#ha-leer'))
+      && (await page.textContent('#ha-leer')) === 'Player ausgeblendet', 5000), await page.textContent('#ha-leer'));
+    await setze([]);
+    ok('... ohne Player wirklich nichts freigegeben: "Keine Geräte freigegeben"', await until(async () => (await page.textContent('#ha-leer')) === 'Keine Geräte freigegeben'
+      && !!(await sichtbar('#ha-leer')), 5000), await page.textContent('#ha-leer'));
+    await setze([LOKAL('playing'), TV('playing')]);
+    await ctl('/zustand_extra', { layout: null });
+    await until(async () => (await kachel('zuhause')) === null, 5000);
     // Neuladen und Neustart des Dienstes
     await neuLaden();
     ok('nach Neuladen: Player bleibt aus, Liste ueber alle Zeilen', (await gedrueckt()) === 'false' && await page.isHidden('#medien') && (await kachel('liste')).gh === '3');
@@ -261,6 +274,29 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     await halten(3400);
     ok('nochmal 3 s halten: wieder an, Rechner aktiv', await until(async () => !(await stumm()) && (await letzteEinstellung()).aktiv === true, 4000));
     ok('... Mikrofon-Knopf bleibt sichtbar', !!(await sichtbar('#mikro-knopf')));
+    // 3227: Schreiben von einstellungen.json scheitert - die Oberflaeche sagt "nicht dauerhaft gespeichert" (Hinweis und Kopfzeile)
+    await ctl('/schreibfehler', { an: true });
+    await toastWeg();
+    await halten(3400);
+    ok('Schreibfehler: 3 s halten schaltet trotzdem aus', await until(stumm, 4000));
+    ok('... Hinweis "nicht dauerhaft gespeichert"', await until(async () => /nicht dauerhaft gespeichert/.test(await toastText()), 3000), await toastText());
+    ok('... Kopfzeile: "Mikrofon aus – nicht dauerhaft gespeichert", auch fuer Vorleser', await until(async () => (await page.textContent('#mikro-aus-text')) === 'Mikrofon aus – nicht dauerhaft gespeichert'
+      && !!(await sichtbar('#mikro-aus-text')), 3000) && /nicht dauerhaft gespeichert/.test(await page.getAttribute('#mikro-knopf', 'aria-label')), await page.textContent('#mikro-aus-text'));
+    ok('... kein waagerechtes Scrollen (Kopfzeile passt)', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await shot('kopfzeile-mikro-aus-nicht-gemerkt.png');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await sleep(300);
+    ok('... auch bei 1280x800 kein waagerechtes Scrollen', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1800, height: 1200 });
+    await ctl('/schreibfehler', { an: false });
+    await toastWeg();
+    await klick('#noten-knopf', 'Noten (Schreiben klappt wieder)');
+    ok('Schreiben klappt wieder: kein Hinweis, Kopfzeile wieder "Mikrofon aus" (jetzt gemerkt)', await until(async () => (await page.textContent('#mikro-aus-text')) === 'Mikrofon aus', 3000)
+      && !/nicht dauerhaft/.test(await toastText()), [await page.textContent('#mikro-aus-text'), await toastText()]);
+    await klick('#noten-knopf', 'Noten');
+    await until(async () => (await gedrueckt()) === 'true', 4000);
+    await halten(3400);
+    ok('... wieder an, ohne Hinweis', await until(async () => !(await stumm()), 4000) && !/nicht dauerhaft/.test(await toastText()), await toastText());
 
     // --- C: Themes (Bilder: Kopfzeile normal, Ring halb, Mikrofon aus, Player aus mit grosser Liste) --------------------------------
     await page.evaluate(() => document.activeElement && document.activeElement.blur());     // kein Fokusring aus dem Tastatur-Test in den Bildern

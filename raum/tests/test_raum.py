@@ -1265,3 +1265,50 @@ def test_einstellungen_gueltige_adressen_bleiben_beim_laden():
             assert e.get("saga_adresse") == a and e.get("anderes") == 1, a
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_einstellungen_unlesbar_mikro_aus_fehlend_standard():
+    """3227: einstellungen.json fehlt -> Standard (Mikrofon an, nichts unlesbar). Vorhanden, aber unlesbar (kaputtes JSON, kein
+    Objekt, kein UTF-8, leer, ein Ordner) -> mikro_aus (fail-closed), das naechste Schreiben merkt es dauerhaft. Unsinniger Wert
+    fuer mikro_aus -> aus. Scheitert das Schreiben, steht der Schluessel in ungespeichert, bis ein Schreiben gelingt."""
+    tmp = tempfile.mkdtemp(prefix="raum-einst-")
+    try:
+        pfad = os.path.join(tmp, "einstellungen.json")
+        e = Einstellungen(tmp)
+        assert not e.unlesbar and e.get("mikro_aus") is None and e.werte == {}
+        for roh in (b'{"mikro_aus": true, "theme": "dun', b"[1, 2]", b'"aus"', b"\xff\xfe{}", b""):
+            with open(pfad, "wb") as f:
+                f.write(roh)
+            e = Einstellungen(tmp)
+            assert e.unlesbar and e.get("mikro_aus") is True, roh
+        os.remove(pfad)
+        os.mkdir(pfad)
+        e = Einstellungen(tmp)
+        assert e.unlesbar and e.get("mikro_aus") is True
+        os.rmdir(pfad)
+        for wert, soll in (("nein", True), (0, True), (None, True), (False, False), (True, True)):
+            with open(pfad, "w", encoding="utf-8") as f:
+                json.dump({"mikro_aus": wert, "theme": "dunkel"}, f)
+            e = Einstellungen(tmp)
+            assert not e.unlesbar and e.get("mikro_aus") is soll and e.get("theme") == "dunkel", wert
+        with open(pfad, "wb") as f:
+            f.write(b"{kaputt")
+        e = Einstellungen(tmp)
+        e.setzen(theme="hell")                                    # anderes Schreiben: aus bleibt jetzt auch nach Neustart
+        with open(pfad, encoding="utf-8") as f:
+            assert json.load(f) == {"mikro_aus": True, "theme": "hell"}
+        assert not Einstellungen(tmp).unlesbar and Einstellungen(tmp).get("mikro_aus") is True
+        os.mkdir(pfad + ".neu")                                   # Schreiben scheitert (auch fuer root)
+        with pytest.raises(OSError):
+            e.setzen(mikro_aus=False)
+        assert e.get("mikro_aus") is False and e.ungespeichert == {"mikro_aus"}
+        with pytest.raises(OSError):
+            e.setzen(player_aus=True)
+        assert e.ungespeichert == {"mikro_aus", "player_aus"}
+        os.rmdir(pfad + ".neu")
+        e.setzen(theme="dunkel")
+        assert e.ungespeichert == set()
+        with open(pfad, encoding="utf-8") as f:
+            assert json.load(f) == {"mikro_aus": False, "theme": "dunkel", "player_aus": True}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

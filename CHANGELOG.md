@@ -548,6 +548,14 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Mikrofon aus übersteht eine unlesbare Einstellungsdatei, Schreibfehler werden gemeldet (3227):** War
+  `<zustand>/einstellungen.json` vorhanden, aber kaputt, galten leere Werte – das Mikrofon war wieder an, obwohl es am Display
+  ausgeschaltet worden war (fail-open; mit fester Saga-Adresse in `raum.toml` hörte es tatsächlich zu). Jetzt startet es in
+  diesem Fall aus (auch bei einem unsinnigen Wert für `mikro_aus`), mit Logeintrag; fehlt die Datei ganz, bleibt es wie bisher an.
+  Scheiterte das Schreiben (Rechte), stand „Mikrofon aus“ in der Kopfzeile, nach einem Neustart war es aber wieder an. Jetzt
+  zeigen Hinweis und Kopfzeile „nicht dauerhaft gespeichert“ (auch beim Noten-Schalter ein Hinweis), bis ein Schreiben gelingt.
+  Nebenbei: In einem Layout ohne passenden Nachbarn steht bei ausgeblendeten Playern „Player ausgeblendet“ statt „Keine Geräte
+  freigegeben“. Tests: `test_raum.py`, `test_sprache.py`, Browser-Reihe `kopfzeile.js` (Schreibfehler über die Bühne).
 - **Raumdisplay: keine angeschnittene HA-Kachel unter dem Player (3216):** In einer kleinen Kachel „Zuhause“ (2×1, 1×1) mit
   Player stand die erste Home-Assistant-Kachel darunter nur zum Teil da (gemessen 12–67 % sichtbar, Text halb abgeschnitten), obwohl
   der Kopf schon „+1 weitere“ zeigte. Ursache: Die Reihenhöhe hielt immer mindestens eine Reihe (72 px), auch wenn der Platz unter dem
