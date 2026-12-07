@@ -979,8 +979,12 @@
     const tx = k.texte || {};
     v.lang = /^[a-z]{2}$/.test(k.lang || "") ? k.lang : "de";
     setText("nl-titel", k.titel || "");
-    setText("nl-hinweis", k.hinweis || "");
-    zeigen("nl-hinweis", !!k.hinweis);
+    // 3207: ohne Zutaten UND Schritte (aeltere Server) steht der Hinweis gross im Inhalt statt leise im Kopf ueber einem leeren Feld
+    const nurHinweis = !(k.zutaten || []).length && !(k.schritte || []).length && !!k.hinweis;
+    setText("nl-hinweis", nurHinweis ? "" : k.hinweis || "");
+    zeigen("nl-hinweis", !!k.hinweis && !nurHinweis);
+    setText("nl-hinweis-gross", nurHinweis ? k.hinweis : "");
+    zeigen("nl-hinweis-karte", nurHinweis);
     setText("nl-zu", tx.schliessen || "Schließen");
     setText("nl-zutaten-titel", tx.zutaten || "Zutaten");
     setText("nl-schritte-titel", tx.schritte || "Zubereitung");

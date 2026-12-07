@@ -340,6 +340,7 @@ html[data-ruhig] .ring::before, html[data-ruhig] .ring .kern, html[data-ruhig] .
 .nl-inhalt.eine-spalte { grid-template-columns: minmax(0, 1fr); }
 .nl-inhalt:focus-visible { outline: 3px solid var(--fokus); outline-offset: 3px; }
 .nl-spalte .titel { font-size: 2.4vh; }
+.nl-nur-hinweis p { margin: 0; font-size: 3.4vh; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-line; }   /* 3207 */
 .nl-zutaten, .nl-schritte { margin: 0; padding: 0; list-style: none; font-size: 3.4vh; line-height: 1.4; }
 .nl-zutaten li { padding: 1.1vh 0; border-bottom: 1px solid var(--linie); overflow-wrap: anywhere; }
 .nl-zutaten li:last-child { border-bottom: none; }

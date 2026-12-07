@@ -775,6 +775,32 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     ok('Karte: Modelltext nur als Text (kein Element, kein Skript)', xs.el === 0 && xs.xss === 0 && xs.titel.startsWith('<img')
       && xs.zutat === '<b>fett</b>' && xs.schritt.startsWith('<a href') && xs.hinweis.startsWith('<script>'), xs);
     await ctl('/rechner_ev', { ev: 'gesprochen' });
+    // 3207: Karte nur mit Hinweis (aeltere Server): Hinweis gross im Inhalt, kein leeres Feld, nichts leise im Kopf
+    await ctl('/sprache_antwort', { sagen: 'Bitte.', ki: false, karten: [{ art: 'nachlesen', rezept: false, titel: 'Waschmaschine entkalken',
+      hinweis: 'Dazu habe ich keine Schritte gefunden. Schau in die Anleitung des Herstellers.', zutaten: [], schritte: [] }] });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await ctl('/rechner_ev', { ev: 'text', text: 'waschmaschine entkalken', t_satzende: 0 });
+    await until(async () => (await page.textContent('#nl-titel')).includes('Waschmaschine'));
+    await sleep(300);
+    const nh = await page.evaluate(() => {
+      const g = document.getElementById('nl-hinweis-gross'), k = document.getElementById('nl-hinweis-karte'), r = k.getBoundingClientRect();
+      const sichtbar = (id) => { const e = document.getElementById(id); return !e.hidden && !e.closest('[hidden]') && e.getBoundingClientRect().height > 0; };
+      return { text: g.textContent, karte: sichtbar('nl-hinweis-karte'), kopf: sichtbar('nl-hinweis'), zutaten: sichtbar('nl-zutaten-karte'),
+        schritte: sichtbar('nl-schritte-karte'), px: parseFloat(getComputedStyle(g).fontSize), kopfPx: parseFloat(getComputedStyle(document.getElementById('nl-hinweis')).fontSize),
+        h: Math.round(r.height), vh: innerHeight };
+    });
+    ok('Karte nur mit Hinweis: Hinweis gross im Inhalt (nicht im Kopf), keine leeren Spalten', nh.text.startsWith('Dazu habe ich keine Schritte') && nh.karte
+      && !nh.kopf && !nh.zutaten && !nh.schritte && nh.px > nh.kopfPx && nh.px >= 0.03 * nh.vh, nh);
+    await shot('raum-nachlesen-nur-hinweis.png');
+    await ctl('/rechner_ev', { ev: 'gesprochen' });
+    await ctl('/sprache_antwort', { sagen: 'Bitte.', ki: false, karten: [REZEPT] });
+    await ctl('/rechner_ev', { ev: 'wach', score: 0.9 });
+    await ctl('/rechner_ev', { ev: 'text', text: 'wie mache ich pfannkuchen', t_satzende: 0 });
+    await until(async () => (await page.textContent('#nl-titel')) === 'Pfannkuchen');
+    await sleep(300);
+    ok('... mit Zutaten/Schritten wieder wie bisher: Hinweis im Kopf, keine Hinweis-Karte', await page.evaluate(() => !document.getElementById('nl-hinweis').hidden
+      && document.getElementById('nl-hinweis-karte').hidden && document.getElementById('nl-hinweis').textContent.startsWith('Für 4 Personen')));
+    await ctl('/rechner_ev', { ev: 'gesprochen' });
     // Schliessen
     await page.click('#nl-zu');
     ok('Schliessen: Karte weg, Ruhezustand wieder da', await until(async () => (await page.isHidden('#v-nachlesen')) && (await page.isVisible('#v-ruhe'))));

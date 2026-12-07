@@ -548,6 +548,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Karte zum Nachlesen nur mit Hinweis lesbar statt leeres Feld (3207, Display-Teil):** Brachte ein älterer
+  Server eine Karte ohne Zutaten und ohne Schritte, stand der Hinweis klein im Kopf über einer leeren Fläche. Jetzt steht er in
+  diesem Fall groß im Inhaltsbereich (Schrift wie die Listen); mit Zutaten oder Schritten bleibt alles wie bisher. Browser-Reihe
+  `raum_ui.js`.
 - **Raumdisplay: Aktivierungswort aus Saga wirkt, verfügbare Modelle werden gemeldet (3188, Display-Teil):** Das Display hörte
   immer auf das fest eingestellte „Hey Jarvis“; das Feld „Aktivierungswort“ in Saga kam gar nicht an. Jetzt meldet der
   Sprach-Rechner seine Wake-Word-Modelle (Ordner des Standard-Modells, nur mit Prüfsumme), `saga-raum` schickt sie Saga mit
