@@ -26,7 +26,10 @@
     bild: 120,          // Cover erst nach so langer Zeit laden (schnelles Scrollen laedt nichts)
     gesperrt: 700,      // derselbe Eintrag nach einem Tipp so lange nicht erneut
   };
-  const KACHEL_MIN = 220, LUECKE = 16, ZEILE_H = 92, TEXT_H = 84, PUFFER = 2, CACHE_MAX = 30;
+  // ZEILE_H: Mindesthoehe einer Zeile; ZEILE_LUECKE: Abstand zwischen Zeilen; ZEILE_LUFT: Platz ueber und unter dem Text einer Zeile.
+  // Die Hoehe von Titel (zwei Zeilen) und Untertitel wird gemessen (Messkachel .pb-mass), sie haengt von Theme, Schrift und Bildhoehe ab (3245).
+  const KACHEL_MIN = 220, LUECKE = 16, ZEILE_H = 92, ZEILE_LUECKE = 8, ZEILE_LUFT = 6, PUFFER = 2, CACHE_MAX = 30;
+  const MESS_TEXT = "Mg ".repeat(80);
   const ARTEN = { playlist: "Playlist", album: "Album", artist: "Künstler", track: "Titel" };
   const TAB_TEXT = { playlists: "Playlists", albums: "Alben", artists: "Künstler", tracks: "Titel", next: "Als Nächstes" };
   const SUCHE_MIN = 2;
@@ -235,14 +238,19 @@
     leeren();
     const innen = el("div", "pb-innen");
     box.appendChild(innen);
+    const mass = massBauen(o.kachel);
+    box.appendChild(mass);
     const gebaut = new Map();
-    let breite = 0, zeilen = 0, spalten = 1, kw = 0, raf = 0, zu = false;
+    let breite = 0, zeilen = 0, spalten = 1, kw = 0, textH = 0, raf = 0, zu = false;
     const berechnen = () => {
       breite = box.clientWidth;
       if (!breite) return false;
       spalten = o.kachel ? Math.max(2, Math.floor((breite + LUECKE) / (Math.max(KACHEL_MIN, window.innerHeight * 0.17) + LUECKE))) : 1;
       kw = (breite - (spalten - 1) * LUECKE) / spalten;
-      o.zeile = o.kachel ? Math.round(kw + TEXT_H) + LUECKE : ZEILE_H;
+      mass.style.width = kw + "px";
+      // Kachel: Cover (quadratisch, kw) + Abstand + zwei Titelzeilen + Abstand + Untertitel; Zeile: zwei Titelzeilen + Untertitel, mindestens ZEILE_H
+      textH = mass.firstChild.getBoundingClientRect().height;
+      o.zeile = o.kachel ? Math.ceil(kw + textH) + LUECKE : Math.max(ZEILE_H, Math.ceil(textH) + 2 * ZEILE_LUFT + ZEILE_LUECKE);
       zeilen = Math.ceil(n / spalten);
       innen.style.height = zeilen * o.zeile + "px";
       return true;
@@ -250,7 +258,7 @@
     const platzieren = (e, i) => {
       const z = Math.floor(i / spalten), sp = i % spalten;
       e.style.width = kw + "px";
-      e.style.height = (o.zeile - (o.kachel ? LUECKE : 8)) + "px";
+      e.style.height = (o.zeile - (o.kachel ? LUECKE : ZEILE_LUECKE)) + "px";
       e.style.transform = "translate(" + Math.round(sp * (kw + LUECKE)) + "px," + z * o.zeile + "px)";
     };
     const aktualisieren = () => {
@@ -273,16 +281,18 @@
     box.addEventListener("scroll", beiScroll, { passive: true });
     let ro = null;
     const neuBerechnen = () => {
-      const alt = breite;
+      if (zu) return;
+      const alt = breite, altZeile = o.zeile;
       if (!berechnen()) return;
-      if (alt !== breite || !gebaut.size) { for (const e of gebaut.values()) e.remove(); gebaut.clear(); }
+      if (alt !== breite || altZeile !== o.zeile || !gebaut.size) { for (const e of gebaut.values()) e.remove(); gebaut.clear(); }
       aktualisieren();
     };
-    if (typeof ResizeObserver === "function") { ro = new ResizeObserver(neuBerechnen); ro.observe(box); }
+    // auch die Messkachel beobachten: eine spaet geladene Schrift oder ein anderes Theme aendert die Texthoehe, nicht die Breite
+    if (typeof ResizeObserver === "function") { ro = new ResizeObserver(neuBerechnen); ro.observe(box); ro.observe(mass.firstChild); }
     neuBerechnen();
     return {
       n, el: box, anzahl: () => gebaut.size,
-      stand: () => ({ n, gebaut: gebaut.size, spalten, zeile: o.zeile, hoehe: zeilen * o.zeile }),
+      stand: () => ({ n, gebaut: gebaut.size, spalten, zeile: o.zeile, hoehe: zeilen * o.zeile, text: textH }),
       zerstoeren() {
         zu = true;
         box.removeEventListener("scroll", beiScroll);
@@ -291,6 +301,18 @@
         gebaut.clear();
       },
     };
+  }
+
+  // Messkachel: unsichtbar, gleiche Klassen wie Kachel bzw. Zeile, mit einem Titel, der sicher zwei Zeilen fuellt (line-clamp)
+  function massBauen(kachel) {
+    const m = el("div", "pb-mass");
+    m.setAttribute("aria-hidden", "true");
+    const t = el("div", kachel ? "pb-kachel-knopf" : "pb-zeilentext");
+    if (kachel) t.appendChild(el("span", "pb-mass-deckel"));          // steht fuer das Cover (Hoehe 0): der Abstand darunter zaehlt mit
+    t.appendChild(el("span", "pb-titel", MESS_TEXT));
+    t.appendChild(el("span", "pb-unter", "Mg"));
+    m.appendChild(t);
+    return m;
   }
 
   function leeren() {
@@ -328,14 +350,28 @@
     bildLaden(c, e);
     return c;
   }
-  function untertext(e) { return e.unter || ARTEN[e.art] || ""; }
+  // Beschriftung (3245): Music Assistant liefert Alben und Titel als "Kuenstler - Name" (ohne eigenen Kuenstler). Am ERSTEN " - " getrennt:
+  // der Name wird Titel, der Kuenstler Untertitel (der Name selbst darf " - " enthalten). Sonst bleibt der Untertitel der Kuenstler vom
+  // Server oder die Art ("Playlist", "Album" ...). Die Art steht auch im Reiter Playlists unter jeder Kachel: Suche und Drill-down mischen
+  // Arten, und die Zeile ist ohnehin reserviert. Ansagen (aria-label) und der Toast nennen weiter den vollen Namen (e.titel).
+  function beschriftung(e) {
+    const t = e.titel || "", u = e.unter || "";
+    if (e.art === "album" || e.art === "track") {
+      const i = t.indexOf(" - ");
+      if (i > 0) {
+        const x = t.slice(0, i).trim(), y = t.slice(i + 3).trim();
+        if (x && y && (!u || u.toLocaleLowerCase() === x.toLocaleLowerCase())) return { titel: y, unter: x };
+      }
+    }
+    return { titel: t, unter: u || ARTEN[e.art] || "" };
+  }
 
   function kachelBauen(e) {
     const k = el("div", "pb-kachel");
     k.dataset.art = e.art;
-    const hauptAktion = e.spielbar ? "spielen" : "oeffnen";
+    const hauptAktion = e.spielbar ? "spielen" : "oeffnen", b0 = beschriftung(e);
     const b = knopf("pb-kachel-knopf", hauptAktion, (hauptAktion === "spielen" ? "Spielen: " : "Öffnen: ") + e.titel, e,
-      [deckel(e), el("span", "pb-titel", e.titel), el("span", "pb-unter", untertext(e))]);
+      [deckel(e), el("span", "pb-titel", b0.titel), el("span", "pb-unter", b0.unter)]);
     k.appendChild(b);
     if (e.oeffnen && e.spielbar) {
       const o = knopf("pb-oeffnen", "oeffnen", "Titel von " + e.titel + " anzeigen", e, [R().symbol("liste")]);
@@ -347,7 +383,8 @@
   function zeileBauen(e) {
     const z = el("div", "pb-zeile");
     z.dataset.art = e.art;
-    const text = () => [deckel(e), (() => { const t = el("span", "pb-zeilentext"); t.appendChild(el("span", "pb-titel", e.titel)); t.appendChild(el("span", "pb-unter", untertext(e))); return t; })()];
+    const b0 = beschriftung(e);
+    const text = () => [deckel(e), (() => { const t = el("span", "pb-zeilentext"); t.appendChild(el("span", "pb-titel", b0.titel)); t.appendChild(el("span", "pb-unter", b0.unter)); return t; })()];
     if (e.art === "track") {
       const t = el("div", "pb-zeilenkopf");
       for (const x of text()) t.appendChild(x);

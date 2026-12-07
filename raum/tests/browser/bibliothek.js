@@ -4,7 +4,9 @@
 // (122 Alben, 500 Titel) nur als sichtbare Zeilen im DOM, Cover erst bei Bedarf, Scrollen und Ziehen spielen NIE (Maus und - in Chromium -
 // echte Touch-Gesten), kein Kontextmenue, Suche mit der Bildschirmtastatur, Tastatur offen = Bibliothek bleibt sichtbar, abgelaufene
 // Kennung (410) laedt neu, alter Server (keine Bibliothek) ohne Meldung, verlaengerte Rueckkehrzeit beim Stoebern, Festhalten (Einbrennschutz),
-// nichts als HTML, alle Themes (Kontrast), Bilder in SHOTS.
+// nichts als HTML, alle Themes (Kontrast), Bilder in SHOTS. 3245: Beschriftung der Kacheln und Zeilen mit Namen wie von Music Assistant
+// ("Kuenstler - Album", lange Namen): Titel und Untertitel ganz sichtbar, nichts ueberlappt, getrennt am ersten " - ", in allen Themes,
+// bei 1800x1200 und 1920x1280.
 //   RAUM_UI=... RAUM_CTL=... SHOTS=<ordner> [BROWSER=firefox] node tests/browser/bibliothek.js   (ueber lauf.sh: SKRIPT=bibliothek.js)
 'use strict';
 const pw = require(process.env.PLAYWRIGHT || 'playwright-core');
@@ -77,6 +79,65 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     const l = [...document.querySelectorAll(s)].filter((e) => e.offsetParent !== null && e.textContent.trim() && getComputedStyle(e).visibility !== 'hidden');
     return l.length ? Math.min(...l.map(k)) : 99;
   }, sel);
+  // --- 3245: Namen wie von Music Assistant -------------------------------------------------------------------------------------------
+  // Der Server reicht HA-Titel durch: Alben und Titel als "Kuenstler - Name" ohne eigenen Kuenstler (unter leer), Playlists schlicht.
+  // Die Attrappe liefert "Album 001" mit unter "Kuenstler 01" - hier im Browser umgeschrieben (erfundene Namen, lang genug fuer zwei Zeilen).
+  const ALBUM_REST = ' - Live in einer langen Nacht', TITEL_REST = ' (eine ziemlich lange Fassung mit einem Namen, der in der Zeile sicher umbricht und weiterläuft)';
+  const echt = (e) => {
+    if (e.art === 'album') return Object.assign({}, e, { titel: e.unter + ' - ' + e.titel + ALBUM_REST, unter: '' });
+    if (e.art === 'track' && /^Künstler \d\d$/.test(e.unter)) return Object.assign({}, e, { titel: e.unter + ' - ' + e.titel + TITEL_REST, unter: '' });
+    if (e.art === 'playlist') return Object.assign({}, e, { titel: 'Unendliche Mischung (' + e.titel + ')', unter: '' });
+    return e;
+  };
+  const BIB_RX = /\/api\/bibliothek(_suche)?$/;
+  const echtAn = () => page.route(BIB_RX, async (route) => {
+    const r = await route.fetch();
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    if (!j || !Array.isArray(j.eintraege)) { await route.fulfill({ response: r }); return; }
+    j.eintraege = j.eintraege.map(echt);
+    await route.fulfill({ response: r, json: j });
+  });
+  // jede sichtbare Kachel/Zeile: Titel und Untertitel liegen ganz in ihr, ueberlappen sich nicht (und nicht das Cover), keiner ist
+  // abgeschnitten (Titel: zwei volle Zeilen oder der ganze Text, Untertitel: ganze Zeile); Kacheln/Zeilen ueberlappen sich nicht
+  const beschriftung = () => page.evaluate(() => {
+    const f = document.querySelector('.pb-fenster').getBoundingClientRect(), r = (e) => e.getBoundingClientRect();
+    const drin = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+    const l = [...document.querySelectorAll('.pb-innen > .pb-kachel, .pb-innen > .pb-zeile')].filter((k) => { const b = r(k); return b.height > 0 && b.bottom > f.top + 1 && b.top < f.bottom - 1; });
+    const fehler = [], liste = [];
+    for (const k of l) {
+      const t = k.querySelector('.pb-titel'), u = k.querySelector('.pb-unter'), c = k.querySelector('.pb-cover'), kn = k.querySelector('[data-aktion]');
+      const kb = r(k), tb = r(t), ub = r(u), cb = r(c), lh = parseFloat(getComputedStyle(t).lineHeight), n = t.textContent;
+      liste.push([n, u.textContent, kn ? kn.getAttribute('aria-label') || '' : '']);
+      if (!drin(tb, kb)) fehler.push([n, 'Titel ragt aus der Kachel', Math.round(tb.top), Math.round(tb.bottom), Math.round(kb.top), Math.round(kb.bottom)]);
+      if (!drin(ub, kb)) fehler.push([n, 'Untertitel ragt aus der Kachel', Math.round(ub.top), Math.round(ub.bottom), Math.round(kb.top), Math.round(kb.bottom)]);
+      if (tb.bottom > ub.top + 0.5) fehler.push([n, 'Titel und Untertitel ueberlappen', Math.round(tb.bottom), Math.round(ub.top)]);
+      if (k.classList.contains('pb-kachel') && cb.bottom > tb.top + 0.5) fehler.push([n, 'Cover und Titel ueberlappen', Math.round(cb.bottom), Math.round(tb.top)]);
+      if (!(t.clientHeight >= 2 * lh - 1 || t.scrollHeight <= t.clientHeight + 1)) fehler.push([n, 'Titel abgeschnitten', t.clientHeight, t.scrollHeight, lh]);
+      if (u.scrollHeight > u.clientHeight + 1 || ub.height < 1) fehler.push([n, 'Untertitel abgeschnitten', u.clientHeight, u.scrollHeight]);
+    }
+    for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+      const a = r(l[i]), b = r(l[j]);
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) fehler.push(['Kacheln ueberlappen', i, j]);
+    }
+    return { n: l.length, fehler: fehler.slice(0, 8), liste };
+  });
+  // virtuelle Liste: Abstand der Reihen = gemeldete Zeilenhoehe, Gesamthoehe = Reihen x Zeilenhoehe
+  const raster = () => page.evaluate(() => {
+    const s = window.RaumBib.stand().virtuell, innen = document.querySelector('.pb-innen'), f = document.querySelector('.pb-fenster');
+    const tops = [...new Set([...innen.children].map((e) => Math.round(e.getBoundingClientRect().top - innen.getBoundingClientRect().top)))].sort((a, b) => a - b);
+    const abst = tops.slice(1).map((t, i) => t - tops[i]);
+    return { ok: !!s && abst.length > 0 && abst.every((d) => Math.abs(d - s.zeile) <= 1) && Math.abs(innen.offsetHeight - Math.ceil(s.n / s.spalten) * s.zeile) <= 1 && f.scrollHeight >= innen.offsetHeight,
+      zeile: s && s.zeile, spalten: s && s.spalten, abst: abst.slice(0, 4), h: innen.offsetHeight, sh: f.scrollHeight };
+  });
+  const ERWARTET = {
+    albums: [/^Album \d{3} - Live in einer langen Nacht$/, /^Künstler \d\d$/],
+    playlists: [/^Unendliche Mischung \(Playlist \d\d\)$/, /^Playlist$/],
+    tracks: [/^Titel \d{3} \(eine ziemlich lange Fassung/, /^Künstler \d\d$/],
+  };
+  // Album "X - Y": Titel Y, Untertitel X; die Ansage (aria-label) nennt den vollen Namen "X - Y"
+  const getrennt = (liste, t) => liste.length > 0 && liste.every(([ti, un, al]) => ERWARTET[t][0].test(ti) && ERWARTET[t][1].test(un)
+    && (t === 'playlists' ? al.endsWith(': ' + ti) : al.endsWith(': ' + un + ' - ' + ti)));
   // alles in der Bibliothek liegt im Bild und nicht ueber der Bildschirmtastatur
   const imBild = () => page.evaluate(() => {
     const p = document.querySelector('.pv-bib').getBoundingClientRect(), t = document.getElementById('tastatur');
@@ -373,26 +434,90 @@ const THEMEN = [['hell', 'light', ''], ['dunkel', 'dark', 'dunkel'], ['saga', 'd
     await until(async () => !(await offen()), 3000);
     await zeiten({ versatz: 60000, dimm: 600000 });
 
-    // --- N: Themes: Kontrast, nichts ragt heraus, Bilder -------------------------------------------------------------------------------------------------------------
+    // --- N: Themes: Kontrast, nichts ragt heraus, Beschriftung (3245), Bilder ----------------------------------------------------------------------------------------
+    await echtAn();                                                     // ab hier Namen wie von Music Assistant ("Kuenstler - Album")
+    let erstes = true;
     for (const [th, cs, attr] of THEMEN) {
       await page.emulateMedia({ colorScheme: cs });
       await ctl('/zustand_extra', { theme: attr || 'hell' });
       await thema(attr);
       await setze([VOLL()]);
       await oeffnen();
-      for (const t of ['albums', 'tracks']) {
-        await tab(t);
-        await sleep(500);
-        const k = await kontrast('.pv-bib .pb-titel, .pv-bib .pb-unter, .pv-bib .pb-tab, .pv-bib .pb-ueber, .pv-bib .pb-hinweis, .pv-bib .pb-text-knopf');
-        ok(`Bibliothek ${th}/${t}: Text-Kontrast mind. 4,5:1`, k >= 4.5, k);
-        const g = await imBild();
-        ok(`Bibliothek ${th}/${t}: ganz im Bild`, g.rechts <= 0 && g.unten <= 0 && g.oben >= 0, g);
-        await shot(`bib-${BROWSER}-${th}-${t}.png`);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      for (const [vb, vh] of [[1800, 1200], [1920, 1280]]) {
+        await page.setViewportSize({ width: vb, height: vh });
+        await sleep(400);
+        for (const t of ['playlists', 'albums', 'tracks']) {
+          await tab(t);
+          await warte(async () => { const s = await bstand(); return s.virtuell && s.virtuell.n > 5 && (await page.locator('.pb-innen > *').count()) > 3; });
+          await sleep(400);
+          if (vb === 1800 && t !== 'playlists') {
+            const k = await kontrast('.pv-bib .pb-titel, .pv-bib .pb-unter, .pv-bib .pb-tab, .pv-bib .pb-ueber, .pv-bib .pb-hinweis, .pv-bib .pb-text-knopf');
+            ok(`Bibliothek ${th}/${t}: Text-Kontrast mind. 4,5:1`, k >= 4.5, k);
+            const g = await imBild();
+            ok(`Bibliothek ${th}/${t}: ganz im Bild`, g.rechts <= 0 && g.unten <= 0 && g.oben >= 0, g);
+          }
+          const b = await beschriftung();
+          ok(`3245 ${th}/${t} ${vb}x${vh}: ${b.n} sichtbare ${t === 'tracks' ? 'Zeilen' : 'Kacheln'} - Titel und Untertitel ganz sichtbar, in der Kachel, ohne Ueberlappung`,
+             b.n >= 4 && b.fehler.length === 0, { n: b.n, fehler: b.fehler });
+          ok(`3245 ${th}/${t} ${vb}x${vh}: ${t === 'playlists' ? 'Playlist-Name als Titel, Untertitel "Playlist"' : '"X - Y" getrennt: Titel Y, Untertitel X, Ansage mit vollem Namen'}`,
+             getrennt(b.liste, t), b.liste.slice(0, 3));
+          const ra = await raster();
+          ok(`3245 ${th}/${t} ${vb}x${vh}: virtuelle Liste - Reihenabstand ${ra.zeile} px, Gesamthoehe passt`, ra.ok, ra);
+          if (vb === 1800 && t !== 'playlists') await shot(`bib-${BROWSER}-${th}-${t}.png`);
+          if (vb === 1920 && t === 'albums') await shot(`bib-${BROWSER}-${th}-alben-1920.png`);
+        }
+        // gescrollt und zurueck: Alben scrollen, Album oeffnen, Zurueck - Scrollstand und Beschriftung bleiben
+        await tab('albums');
+        await warte(async () => (await kachelN()) > 3);
+        await page.evaluate(() => { document.querySelector('.pb-fenster').scrollTop = 1500; });
+        await sleep(400);
+        const st = await page.evaluate(() => document.querySelector('.pb-fenster').scrollTop);
+        ok(`3245 ${th} ${vb}x${vh}: gescrollt (${st} px) - Beschriftung ganz sichtbar`, await (async () => { const b = await beschriftung(); return b.n >= 4 && b.fehler.length === 0 && getrennt(b.liste, 'albums'); })(), await beschriftung());
+        await sichtbar1('.pb-kachel');
+        await klick(page.locator('[data-sicht="1"] .pb-oeffnen'));
+        await warte(async () => /›/.test(await ueber()));
+        await page.click('.pb-zurueck');
+        ok(`3245 ${th} ${vb}x${vh}: Zurueck - Scrollstand bleibt (${st}), Raster stimmt`, await warte(async () => (await ueber()) === 'ALBEN' && Math.abs((await page.evaluate(() => document.querySelector('.pb-fenster').scrollTop)) - st) < 40)
+           && (await raster()).ok, { u: await ueber(), s: await page.evaluate(() => document.querySelector('.pb-fenster').scrollTop), r: await raster() });
+      }
+      await page.setViewportSize({ width: 1800, height: 1200 });
+      await sleep(400);
+      if (erstes) {
+        erstes = false;
+        // Toast nennt den vollen Namen
+        await tab('albums');
+        await warte(async () => (await kachelN()) > 3);
+        await ctl('/bib', { leeren: true });
+        await sichtbar1('.pb-kachel .pb-kachel-knopf');
+        const voll = (await page.getAttribute('[data-sicht="1"]', 'aria-label')).replace(/^Spielen: /, '');
+        await klick(page.locator('[data-sicht="1"]'));
+        ok('3245: Tipp auf ein Album - Toast "Spielt: " mit dem vollen Namen (' + voll + ')', /^Künstler \d\d - Album \d{3} - Live/.test(voll) && await warte(async () => (await toast()) === 'Spielt: ' + voll), [voll, await toast()]);
+        await ctl('/bib', { leeren: true });
+        // Drill-down Kuenstler -> Alben
+        await tab('artists');
+        await warte(async () => (await zeileN()) > 5);
+        await klick(page.locator('.pb-zeile .pb-zeilenkopf').nth(1));
+        await warte(async () => (await ueber()) === 'KÜNSTLER › KÜNSTLER 02' && (await kachelN()) >= 3);
+        await sleep(400);
+        const bd = await beschriftung();
+        ok('3245: Kuenstler -> Alben: Titel = Albumname, Untertitel = Kuenstler, ganz sichtbar', bd.n >= 3 && bd.fehler.length === 0 && getrennt(bd.liste, 'albums') && bd.liste.every((x) => x[1] === 'Künstler 02'), bd);
+        // Suche
+        await tippe('#pb-suche');
+        await page.keyboard.type('Album 01');
+        await warte(async () => /SUCHE/.test(await ueber()) && (await kachelN()) >= 5);
+        await sleep(400);
+        const bs = await beschriftung();
+        ok('3245: Suche: Alben getrennt (Titel Y, Untertitel X), ganz sichtbar', bs.n >= 3 && bs.fehler.length === 0 && getrennt(bs.liste, 'albums'), bs);
+        await page.click('.pb-leer');
+        await page.click('#tastatur [data-aktion="fertig"]');
+        await sleep(300);
       }
       const kl = await kontrast('#player-voll .pv-titel, #player-voll .pv-kuenstler, #player-voll .pv-album, #player-voll .p-zeit');
       ok(`Jetzt laeuft links ${th}: Kontrast`, kl >= 4.5, kl);
       await schliessen();
     }
+    await page.unroute(BIB_RX);
     await page.emulateMedia({ colorScheme: 'light' });
     await ctl('/zustand_extra', { theme: 'hell' });
     await thema('');

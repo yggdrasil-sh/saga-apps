@@ -548,6 +548,16 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Bibliothek – Beschriftung der Kacheln ganz sichtbar, Albumname statt „Künstler -“ (3245):** In den Reitern
+  Playlists und Alben brach ein langer Titel auf eine zweite Zeile um, die unter dem Untertitel verschwand; der Untertitel war
+  unten abgeschnitten. Weil Music Assistant Alben als „Künstler - Album“ liefert, sah man vom Albumnamen fast nichts, und
+  „Infinite Mix (favorites)“ und „(library)“ waren nicht zu unterscheiden. Jetzt misst die Liste die Höhe von zwei Titelzeilen und
+  Untertitel an einer unsichtbaren Messkachel (je nach Theme und Schrift, auch wenn eine Schrift erst später lädt), Titel und
+  Untertitel schrumpfen nicht mehr. Bei Alben und Titeln der Form „X - Y“ wird am ersten „ - “ getrennt: Y ist der Titel, X der
+  Untertitel (der Albumname darf selbst „ - “ enthalten); ohne „ - “ bleibt es wie bisher. Playlists behalten den Untertitel
+  „Playlist“ (Suche und Drill-down mischen Arten, die Zeile ist ohnehin frei). Ansage und Toast „Spielt: …“ nennen weiter den
+  vollen Namen. Listenzeilen (Titel, Suche) werden bei Bedarf etwas höher, damit ein zweizeiliger Titel samt Untertitel passt.
+  Browser-Reihe `bibliothek.js` prüft die Begrenzungsrechtecke in allen Themes bei 1800×1200 und 1920×1280.
 - **Raumdisplay: Zweiter Finger verstellt beim Wischen keinen Regler mehr (3224):** Tippte während eines Wischens im
   Karussell ein zweiter Finger auf den Lautstärke-Regler der Karte, nahm der Regler ihn an und schickte den Wert unter dem
   Finger. Weil die Karte dabei verschoben ist, war das ein falscher Wert (auf der Testbühne 76 % statt 25 %, je nach Lage bis
