@@ -548,6 +548,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+- **Raumdisplay: Aktivierungswort aus Saga wirkt, verfügbare Modelle werden gemeldet (3188, Display-Teil):** Das Display hörte
+  immer auf das fest eingestellte „Hey Jarvis“; das Feld „Aktivierungswort“ in Saga kam gar nicht an. Jetzt meldet der
+  Sprach-Rechner seine Wake-Word-Modelle (Ordner des Standard-Modells, nur mit Prüfsumme), `saga-raum` schickt sie Saga mit
+  `hallo` (`wachwoerter`, `wachwort`). Ein `wake_word` aus `/zustand` wählt das passende Modell (Wechsel im Hintergrund, ohne
+  Neustart); ohne passendes Modell gilt das Standard-Modell, mit Warnung im Journal. Ältere Server (ohne `wake_word`) und
+  ältere Rechner ändern nichts. Saga muss `wake_word` in `/zustand` liefern und die Liste aus `hallo` speichern (eigener Schritt).
 - **Raumdisplay: Mikrofon aus übersteht eine unlesbare Einstellungsdatei, Schreibfehler werden gemeldet (3227):** War
   `<zustand>/einstellungen.json` vorhanden, aber kaputt, galten leere Werte – das Mikrofon war wieder an, obwohl es am Display
   ausgeschaltet worden war (fail-open; mit fester Saga-Adresse in `raum.toml` hörte es tatsächlich zu). Jetzt startet es in

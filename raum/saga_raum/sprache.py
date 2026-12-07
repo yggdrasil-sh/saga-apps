@@ -78,6 +78,8 @@ ANTWORT_KARTE_S = 1.0             # Antwort mit Karte zum Nachlesen: die Karte i
 # Karte zum Nachlesen (3053): Grenzen wie der Server (saga/raum_ki.py NACHLESEN_*), Ablauf spaetestens zur Nacht
 NL_TITEL_MAX, NL_ZEILE_MAX, NL_ZUTATEN_MAX = 120, 300, 40
 NL_SCHRITTE_MAX, NL_SCHRITT_MAX, NL_HINWEIS_MAX = 30, 600, 400
+WACHWORT_KENNUNG = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")   # 3188: Kennungen der Wake-Word-Modelle des Rechners
+WACHWOERTER_MAX = 20
 NL_TEXTE = {"zutaten": "Zutaten", "schritte": "Zubereitung", "schliessen": "Schließen"}
 NL_TEXTE_ANLEITUNG = {"zutaten": "Material", "schritte": "Schritte"}
 NACHT_STANDARD = ("22:00", "06:30")   # wie die Standard-Nachtzeit der Helligkeit (3054)
@@ -206,6 +208,8 @@ class Sprachkette:
         self.folge_seit = 0.0            # Beginn dieses Zuhoerens (Unix-Zeit, fuer den Ring)
         self.stimme = False              # im Folgemodus: es wird schon gesprochen (Ring ausblenden)
         self.folgemodus = True           # aus /zustand (je Display); fehlt es (aelterer Server): an
+        self._ww_gemeldet = ""           # 3188: zuletzt an Saga gemeldetes aktives Modell
+        self.wachwort_wunsch = None      # 3188: wake_word aus /zustand; None = fehlt (aelterer Server), Rechner bleibt beim Standard
         self._aufn_folge = False         # laeuft/lief die Aufnahme ohne Wake Word?
         self._kette = 0                  # Aeusserungen hintereinander ohne Wake Word
         self.pegel = 0.0
@@ -368,6 +372,24 @@ class Sprachkette:
         """Folgemodus aus /zustand (3045): bool; fehlt er (aelterer Server) oder ist er unbrauchbar, gilt "an"."""
         self.folgemodus = v if isinstance(v, bool) else True
 
+    def server_wachwort(self, v):
+        """3188: Aktivierungswort aus /zustand (wake_word, Text; "" = Standard). Der Rechner sucht dazu ein Modell und bleibt
+        sonst beim Standard (Warnung in seinem Journal). Fehlt das Feld (aelterer Server): nichts an den Rechner."""
+        neu = v if isinstance(v, str) else None
+        if neu != self.wachwort_wunsch:
+            self.wachwort_wunsch = neu
+            self.lage()
+
+    def wachwoerter(self):
+        """3188: vom Rechner gemeldete Modelle -> [{id, name}] fuer Saga (hallo), dazu die Kennung des aktiven; None, solange
+        der Rechner nichts gemeldet hat (aelterer Rechner oder noch nicht verbunden)."""
+        r = self.rechner or {}
+        ids = r.get("wachwoerter")
+        if not ids:
+            return None
+        return {"wachwoerter": [{"id": i, "name": " ".join(w.capitalize() for w in i.split("_"))} for i in ids],
+                "wachwort": r.get("wachwort") or ""}
+
     def server_hoeren(self, v):
         """Freigabe der Spracherkennung ueber Saga aus /zustand (3046). False: sofort aus, kein Upload mehr (Nutzer hat die
         Freigabe zurueckgenommen). True: erst beim Wechsel einmal GET /hoeren (Formate, Gegenprobe), danach keine
@@ -386,6 +408,8 @@ class Sprachkette:
     def lage(self):
         """Nach jeder Aenderung im Dienst: Einstellung an den Rechner, wenn sie sich geaendert hat."""
         e = {"cmd": "einstellen", "aktiv": self.aktiv(), "sprache": self.sprache, "rueckfall": self.rueckfall}
+        if self.wachwort_wunsch is not None:
+            e["wachwort"] = self.wachwort_wunsch          # 3188
         if not self._bereit() and self.nachlesen is not None:
             self.nachlesen = None            # 3053: gesperrt, entkoppelt, Sprache aus - die Karte verschwindet
         if self._w is not None and e != self._gesendet and self.senden(e):
@@ -457,9 +481,21 @@ class Sprachkette:
     def ereignis(self, d):
         ev = d.get("ev")
         if ev == "status":
+            vorher = (self.rechner or {}).get("wachwoerter")
             self.rechner = {k: d.get(k) for k in ("helfer", "mikro", "laden", "wach", "stt", "stimmen", "zustand")}
             if not isinstance(self.rechner.get("stimmen"), list):
                 self.rechner["stimmen"] = []
+            # 3188: Wake-Word-Modelle des Rechners (nur saubere Kennungen); aendert sich die Liste, meldet saga-raum sie Saga
+            ww = d.get("wachwoerter") if isinstance(d.get("wachwoerter"), list) else []
+            self.rechner["wachwoerter"] = sorted({w for w in ww if isinstance(w, str) and len(w) <= 40
+                                                  and WACHWORT_KENNUNG.fullmatch(w)})[:WACHWOERTER_MAX]
+            a = d.get("wachwort")
+            self.rechner["wachwort"] = a if isinstance(a, str) and a in self.rechner["wachwoerter"] else ""
+            if self.rechner["wachwoerter"] != (vorher or []) or (self.rechner["wachwort"] != self._ww_gemeldet and self.rechner["wachwoerter"]):
+                self._ww_gemeldet = self.rechner["wachwort"]
+                neu_melden = getattr(self.d, "wachwoerter_geaendert", None)
+                if neu_melden is not None:
+                    neu_melden()
             self.d.melden()
         elif ev in ("wach", "zuhoeren"):
             if self.stumm:                     # 3193: Nachzuegler des Rechners nach dem Ausschalten - kein Zuhoeren, kein Text

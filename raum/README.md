@@ -257,6 +257,15 @@ vor dem Laden geprüft, eine Datei ohne passende Summe wird nicht geladen):
 - `piper/de_DE-thorsten-medium.onnx` (+ `.onnx.json`) – Stimme Deutsch
 - `wach/hey_jarvis_v0.1.onnx`, `wach/melspectrogram.onnx`, `wach/embedding_model.onnx` – openWakeWord (Testmodell)
 
+**Aktivierungswort (3188):** Das Display hört auf das Modell aus `[sprache] wachwort` (Standard `hey_jarvis`). Weitere
+openWakeWord-Modelle im selben Ordner (`wach/<name>[_v<version>].onnx`, mit Prüfsumme) sind ebenfalls verfügbar; Kennung ist
+der Dateiname ohne Endung und Version (`hey_jarvis`). Der Rechner meldet die verfügbaren Kennungen, `saga-raum` schickt sie
+Saga mit `hallo` (`{"wachwoerter": [{"id": "hey_jarvis", "name": "Hey Jarvis"}], "wachwort": "hey_jarvis"}`, erneut, wenn
+sich Liste oder aktives Modell ändern; ältere Server ignorieren das). Liefert Saga in `/zustand` ein `wake_word`, sucht der
+Rechner das passende Modell („Hey Jarvis“ und `hey_jarvis` passen beide), lädt es im Hintergrund und wechselt; gibt es keins,
+gilt das Standard-Modell, mit einer Warnung im Journal (`Aktivierungswort hey_saga ohne Modell - es gilt hey_jarvis`).
+Leer oder ohne Feld (älterer Server): Standard-Modell. Eigene Aktivierungswörter brauchen ein trainiertes Modell.
+
 **Stimmen je Sprache (Stimmen-Slots):** Für jede Sprache außer Deutsch gibt es einen Ordner
 `/var/lib/saga-raum-modelle/stimmen/<sprache>/` (`en`, `es`, `ru`, `th`). Mitgeliefert wird nur die deutsche Stimme;
 eine weitere legst du selbst ab – genau **eine** Piper-Stimme je Ordner, die `.onnx` und daneben ihre `.onnx.json`.

@@ -1785,3 +1785,133 @@ def test_mikro_aus_schliesst_die_aufnahme_wirklich(tmp_path):
             for s in (a_srv, s_srv):
                 s.close()
     run(t())
+
+
+# --- Aktivierungswort (3188) ---------------------------------------------------------------------------------------------
+def test_wachwoerter_finden_nur_mit_pruefsumme_und_datei():
+    """3188: verfuegbar = im Ordner des Standard-Modells, mit Pruefsumme, als Datei da; ohne Hilfsmodelle; Kennung ohne Version."""
+    tmp = tempfile.mkdtemp(prefix="raum-wach-")
+    os.makedirs(os.path.join(tmp, "wach"))
+    os.makedirs(os.path.join(tmp, "anders"))
+    for f in ("wach/hey_jarvis_v0.1.onnx", "wach/hey_saga_v2.onnx", "wach/melspectrogram.onnx", "wach/embedding_model.onnx",
+              "wach/ohne_summe.onnx", "anders/alexa.onnx", "wach/notiz.txt", "wach/Böse Datei.onnx"):
+        open(os.path.join(tmp, f), "wb").close()
+    summen = {f: "0" * 64 for f in ("wach/hey_jarvis_v0.1.onnx", "wach/hey_saga_v2.onnx", "wach/melspectrogram.onnx",
+                                    "wach/embedding_model.onnx", "wach/fehlt_v0.1.onnx", "anders/alexa.onnx", "wach/notiz.txt",
+                                    "wach/Böse Datei.onnx")}
+    assert rmod.wachwoerter_finden(tmp, "wach/hey_jarvis_v0.1.onnx", summen) == {
+        "hey_jarvis": "wach/hey_jarvis_v0.1.onnx", "hey_saga": "wach/hey_saga_v2.onnx"}
+    assert rmod.wachwort_kennung("wach/hey_jarvis_v0.1.onnx") == "hey_jarvis"
+    for text, soll in (("Hey Jarvis", "hey_jarvis"), ("hey_jarvis", "hey_jarvis"), ("  HEY-jarvis! ", "hey_jarvis"), ("", ""),
+                       ("Hey Saga", "hey_saga")):
+        assert rmod.wachwort_wunsch(text) == soll, text
+
+
+def test_rechner_wachwort_aus_saga_mit_modell_sonst_standard():
+    """3188: Status meldet Modelle und aktives; einstellen {wachwort} mit passendem Modell -> im Hintergrund laden und wechseln
+    (Wake Word laeuft danach mit dem neuen Modell); ohne Modell -> Standard, eine Warnung je Wunsch; "" -> Standard;
+    Ladefehler -> bleibt beim alten, kein neuer Versuch."""
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.m.wachwoerter = {"hey_jarvis": "wach/hey_jarvis_v0.1.onnx", "hey_saga": "wach/hey_saga_v2.onnx"}
+        r.m.wachwort = "hey_jarvis"
+        alt = r.m.wach
+        geladen = []
+
+        def laden(rel):
+            geladen.append(rel)
+            return Wach()
+        r.wachwort_laden = laden
+
+        def abarbeiten():
+            for _ in range(50):
+                if not r.q.empty():
+                    r.schritt(0)
+                elif r._ww_laedt is None:
+                    return
+                else:
+                    time.sleep(0.01)
+        st = r.status()
+        assert st["wachwoerter"] == ["hey_jarvis", "hey_saga"] and st["wachwort"] == "hey_jarvis"
+        r.befehl({"cmd": "einstellen", "wachwort": "Hey Saga"})
+        abarbeiten()
+        assert geladen == ["wach/hey_saga_v2.onnx"] and r.m.wachwort == "hey_saga" and r.m.wach is not alt
+        assert r.status()["wachwort"] == "hey_saga" and any("Aktivierungswort jetzt hey_saga" in z for z in logs)
+        r.befehl({"cmd": "einstellen", "wachwort": "hey saga"})          # gleicher Wunsch, anders geschrieben: nichts
+        abarbeiten()
+        assert len(geladen) == 1
+        # ohne Modell: Standard (zurueck auf hey_jarvis), Warnung nur einmal je Wunsch
+        for _ in range(3):
+            r.befehl({"cmd": "einstellen", "wachwort": "Hey Computer"})
+            abarbeiten()
+        assert r.m.wachwort == "hey_jarvis" and geladen[-1] == "wach/hey_jarvis_v0.1.onnx"
+        assert sum("Aktivierungswort hey_computer ohne Modell" in z for z in logs) == 1
+        # Wake Word wirkt mit dem gewechselten Modell
+        r.befehl({"cmd": "einstellen", "wachwort": "Hey Saga"})
+        abarbeiten()
+        n = len(steuer.evs("wach"))
+        speisen(r, uhr, [np.full(rahmen.BLOCK, WACH, dtype=np.int16).tobytes()])
+        assert len(steuer.evs("wach")) == n + 1
+        # leer = Standard
+        r.befehl({"cmd": "einstellen", "wachwort": ""})
+        abarbeiten()
+        assert r.m.wachwort == "hey_jarvis"
+        # Ladefehler: bleibt beim alten, kein zweiter Versuch
+        def kaputt(rel):
+            raise RuntimeError("x")
+        r.wachwort_laden = kaputt
+        r.befehl({"cmd": "einstellen", "wachwort": "hey_saga"})
+        abarbeiten()
+        assert r.m.wachwort == "hey_jarvis" and "hey_saga" in r._ww_fehl
+        assert any("Aktivierungswort hey_saga nicht geladen (RuntimeError)" in z for z in logs)
+        # einstellen ohne wachwort (aelterer saga-raum) aendert nichts
+        r.befehl({"cmd": "einstellen", "aktiv": True})
+        assert r.m.wachwort == "hey_jarvis"
+
+
+def test_rechner_wachwort_vor_dem_laden_der_modelle():
+    """3188: Kommt der Wunsch, bevor die Modelle geladen sind, gilt er nach dem Laden."""
+    k = dict(rmod.STANDARD)
+    r = rmod.Rechner(k, log=lambda m: None, uhr=Uhr(), peer_pruefen=False)
+    geladen = []
+    r.wachwort_laden = lambda rel: geladen.append(rel) or Wach()
+    r.befehl({"cmd": "einstellen", "wachwort": "Hey Saga"})
+    assert r.m is None and r.status()["wachwoerter"] == [] and r.status()["wachwort"] == ""
+    r.q.put(("geladen", rmod.Modelle(wach=Wach(), stt=Stt(), wachwort="hey_jarvis",
+                                     wachwoerter={"hey_jarvis": "wach/hey_jarvis_v0.1.onnx", "hey_saga": "wach/hey_saga.onnx"})))
+    for _ in range(50):
+        r.schritt(0.02)
+        if r.m is not None and r.m.wachwort == "hey_saga":
+            break
+    assert geladen == ["wach/hey_saga.onnx"] and r.m.wachwort == "hey_saga"
+
+
+def test_kette_wachwort_von_saga_an_rechner_und_modelle_an_saga():
+    """3188: wake_word aus /zustand geht als einstellen {wachwort} an den Rechner (fehlt es - aelterer Server -, kein Schluessel);
+    meldet der Rechner Modelle, schickt saga-raum hallo erneut mit {wachwoerter: [{id, name}], wachwort}."""
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            assert all("wachwort" not in e for e in ra.letzte("einstellen"))
+            tok = next(iter(att.geraete))
+            assert att.geraete[tok]["hallo_daten"] == {}                       # noch nichts vom Rechner
+            n = att.geraete[tok]["hallo"]
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True, "stimmen": ["de"],
+                       "zustand": "lauschen", "wachwoerter": ["hey_jarvis", "hey_saga", "Böse!", 7], "wachwort": "hey_jarvis"})
+            await warte_bis(lambda: att.geraete[tok]["hallo"] == n + 1, was="hallo mit Modellen")
+            assert att.geraete[tok]["hallo_daten"] == {"wachwoerter": [{"id": "hey_jarvis", "name": "Hey Jarvis"},
+                                                                       {"id": "hey_saga", "name": "Hey Saga"}], "wachwort": "hey_jarvis"}
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True, "stimmen": ["de"],
+                       "zustand": "aufnahme", "wachwoerter": ["hey_saga", "hey_jarvis"], "wachwort": "hey_jarvis"})
+            await asyncio.sleep(0.6)                                           # gleiche Liste: kein weiteres hallo
+            assert att.geraete[tok]["hallo"] == n + 1
+            att.zustand_extra = {"wake_word": "Hey Saga"}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1].get("wachwort") == "Hey Saga", was="wachwort an den Rechner")
+            ra.senden({"ev": "status", "helfer": True, "mikro": True, "laden": False, "wach": True, "stt": True, "stimmen": ["de"],
+                       "zustand": "lauschen", "wachwoerter": ["hey_jarvis", "hey_saga"], "wachwort": "hey_saga"})
+            await warte_bis(lambda: att.geraete[tok]["hallo_daten"].get("wachwort") == "hey_saga", was="aktives Modell an Saga")
+            att.zustand_extra = {"wake_word": ""}
+            d.jetzt_abfragen()
+            await warte_bis(lambda: ra.letzte("einstellen")[-1].get("wachwort") == "", was="Standard")
+    run(t())

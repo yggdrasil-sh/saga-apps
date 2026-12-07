@@ -318,6 +318,7 @@ class Attrappe:
         g["gemeldet"] = True
         g["hallo"] += 1
         g["app_version"] = request[BODY].get("app_version")
+        g["hallo_daten"] = {k: v for k, v in request[BODY].items() if k != "app_version"}     # 3188: z. B. wachwoerter
         return web.json_response({"name": g["name"], "raum": g["raum"], "besitzer_name": g["besitzer"]})
 
     async def h_zustand(self, request):

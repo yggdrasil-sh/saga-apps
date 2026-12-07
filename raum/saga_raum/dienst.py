@@ -341,6 +341,8 @@ def zustand_bereinigen(z):
             "theme": z.get("theme") if z.get("theme") in THEMES else "",
             # 3039: "Bewegung reduzieren" je Display (aeltere Server: fehlt -> aus, es gilt nur die Systemvorgabe)
             "ruhig": z.get("ruhig") is True,
+            # 3188: Aktivierungswort (Text, "" = Standard); aeltere Server: fehlt -> None, der Rechner bleibt beim Standard-Modell
+            "wake_word": " ".join(_s(z["wake_word"], 200).split())[:80] if isinstance(z.get("wake_word"), str) else None,
             # 3045: Folgemodus (aeltere Server: fehlt -> an)
             "folgemodus": z["folgemodus"] if isinstance(z.get("folgemodus"), bool) else True,
             # 3046: Freigabe "Spracherkennung ueber Saga" (aeltere Server: fehlt -> None, dann GET /hoeren alle 10 Minuten)
@@ -489,6 +491,11 @@ class Dienst:
             self.einst.setzen(**neu)
         except OSError as ex:
             self.log(f"saga-raum: Darstellung nicht gemerkt ({type(ex).__name__})")
+
+    def wachwoerter_geaendert(self):
+        """3188: Der Rechner meldet andere Wake-Word-Modelle (oder ein anderes aktives) - beim naechsten Abruf hallo erneut
+        schicken, damit Saga die Auswahl kennt (aeltere Server ignorieren die Felder)."""
+        self._hallo_ok = None
 
     def anzeige(self):
         """3193: Schalter am Display selbst (einstellungen.json, auch ohne Saga): player_aus = Player-Karte ausgeblendet.
@@ -849,7 +856,7 @@ class Dienst:
         off = self._backoff(self.offline)
         while True:
             try:
-                d = await self._client().hallo(token)
+                d = await self._client().hallo(token, self.sprachkette.wachwoerter())
             except Entkoppelt:
                 return "entkoppelt"
             except (Gesperrt, NichtAngemeldet):
@@ -889,7 +896,7 @@ class Dienst:
             api = self._client()
             try:
                 if self._hallo_ok != token:
-                    d = await api.hallo(token)
+                    d = await api.hallo(token, self.sprachkette.wachwoerter())
                     self.zaehler["hallo"] += 1
                     self._hallo_ok = token
                     self._konto_aus(d)
@@ -934,6 +941,7 @@ class Dienst:
             self.sprachkette.server_sprache(self.zustand["sprache"])
             self.sprachkette.server_folgemodus(self.zustand["folgemodus"])
             self.sprachkette.server_hoeren(self.zustand["hoeren"])
+            self.sprachkette.server_wachwort(self.zustand["wake_word"])
             self.melden()
             await self._warten(self._takt())
 

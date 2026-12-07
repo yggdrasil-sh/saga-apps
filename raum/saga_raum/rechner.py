@@ -32,6 +32,13 @@ wird auf ganze Samples gekuerzt, auch ueber Stueckgrenzen. Bei Rueckfall und Abb
 an saga-raum (laufenden Abruf beenden); spaete Daten werden verworfen. Es bleibt EINE Wiedergabe in der Rate der lokalen
 Stimme. "spricht" meldet synth_quelle ("cloud"|"lokal") des ersten Tons und ggf. rueckfall (Grund).
 
+Aktivierungswort (Ticket 3188): Verfuegbar sind die openWakeWord-Modelle im Ordner des Standard-Wake-Words ("wachwort",
+z. B. wach/), die eine Pruefsumme haben und auf der Platte liegen (ohne melspectrogram/embedding_model). Kennung = Dateiname
+ohne .onnx und Versionsangabe ("wach/hey_jarvis_v0.1.onnx" -> "hey_jarvis"). Der Status meldet sie ("wachwoerter", Kennungen)
+und das aktive ("wachwort"). "einstellen" {"wachwort": Wunsch} (Text aus Saga, z. B. "Hey Jarvis" oder "hey_jarvis"; leer =
+Standard): passt der Wunsch (klein, Woerter mit "_" verbunden) zu einem Modell, laedt der Rechner es im Hintergrund und
+wechselt; sonst bleibt bzw. gilt wieder das Standard-Modell, mit einer Warnung je Wunsch im Journal.
+
 Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
 hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
 Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgemodus ohne Wake Word 5 s, Ticket 3045)."""
@@ -39,6 +46,7 @@ import argparse
 import io
 import os
 import queue
+import re
 import socket
 import sys
 import threading
@@ -139,10 +147,57 @@ def wav(audio_int16):
 
 
 class Modelle:
-    """Geladene Modelle (oder None je Teil) und kurze Fehlercodes fuer den Status."""
+    """Geladene Modelle (oder None je Teil) und kurze Fehlercodes fuer den Status. 3188: wachwoerter = {Kennung: relativer
+    Pfad} der verfuegbaren Wake-Word-Modelle, wachwort = Kennung des geladenen."""
 
-    def __init__(self, wach=None, stt=None, stimmen=None, fehler=None):
+    def __init__(self, wach=None, stt=None, stimmen=None, fehler=None, wachwoerter=None, wachwort=""):
         self.wach, self.stt, self.stimmen, self.fehler = wach, stt, dict(stimmen or {}), list(fehler or [])
+        self.wachwoerter, self.wachwort = dict(wachwoerter or {}), wachwort
+
+
+WACH_HILFSMODELLE = ("melspectrogram.onnx", "embedding_model.onnx")
+WACHWORT_KENNUNG = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
+WACHWORT_MAX = 40
+
+
+def wachwort_kennung(rel):
+    """3188: Pfad eines Wake-Word-Modells -> Kennung ("wach/hey_jarvis_v0.1.onnx" -> "hey_jarvis")."""
+    n = os.path.basename(rel)
+    if n.endswith(".onnx"):
+        n = n[:-5]
+    return re.sub(r"_v[0-9]+(?:\.[0-9]+)*$", "", n.lower())
+
+
+def wachwort_wunsch(text):
+    """3188: Aktivierungswort aus Saga ("Hey Jarvis", "hey_jarvis", " HEY-jarvis ") -> Kennung zum Vergleich ("hey_jarvis");
+    nur Kleinbuchstaben und Ziffern, Woerter mit "_" verbunden. Leer = Standard."""
+    return "_".join(re.findall(r"[a-z0-9]+", str(text).lower()))[:WACHWORT_MAX]
+
+
+def wachwoerter_finden(wurzel, standard_rel, summen):
+    """3188: verfuegbare Wake-Word-Modelle {Kennung: relativer Pfad} - im Ordner des Standard-Modells, mit Pruefsumme und
+    als Datei vorhanden (die Summe selbst prueft erst das Laden). Bei zwei Versionen derselben Kennung gewinnt das Standard-
+    Modell, sonst die hoechste (sortiert)."""
+    ordner = os.path.dirname(standard_rel)
+    out = {}
+    for rel in sorted(summen):
+        if os.path.dirname(rel) != ordner or not rel.endswith(".onnx") or os.path.basename(rel) in WACH_HILFSMODELLE:
+            continue
+        kenn = wachwort_kennung(rel)
+        if not WACHWORT_KENNUNG.fullmatch(kenn) or len(kenn) > WACHWORT_MAX or not os.path.isfile(os.path.join(wurzel, rel)):
+            continue
+        if out.get(kenn) != standard_rel:
+            out[kenn] = rel
+    return out
+
+
+def wachwort_laden(k, rel, summen=None):
+    """Ein Wake-Word-Modell (relativer Pfad) samt Vorverarbeitung aus demselben Ordner geprueft laden."""
+    from saga_raum import rechner_modelle as rm
+    summen = rm.pruefsummen() if summen is None else summen
+    w, ww = k["modelle"], os.path.dirname(rel)
+    return rm.WachWort(rm.geprueft(w, rel, summen), rm.geprueft(w, os.path.join(ww, "melspectrogram.onnx"), summen),
+                       rm.geprueft(w, os.path.join(ww, "embedding_model.onnx"), summen))
 
 
 def modelle_laden(k, log=log):
@@ -167,10 +222,10 @@ def modelle_laden(k, log=log):
             return None
         log(f"saga-raum-rechner: {name} geladen ({time.monotonic() - t0:.1f} s)")
         return r
-    ww = os.path.dirname(k["wachwort"])
-    m.wach = teil("wachwort", lambda: rm.WachWort(rm.geprueft(w, k["wachwort"], summen),
-                                                  rm.geprueft(w, os.path.join(ww, "melspectrogram.onnx"), summen),
-                                                  rm.geprueft(w, os.path.join(ww, "embedding_model.onnx"), summen)))
+    m.wach = teil("wachwort", lambda: wachwort_laden(k, k["wachwort"], summen))
+    m.wachwoerter = wachwoerter_finden(w, k["wachwort"], summen)          # 3188
+    m.wachwort = wachwort_kennung(k["wachwort"]) if m.wach is not None else ""
+    log("saga-raum-rechner: Aktivierungswoerter " + (", ".join(sorted(m.wachwoerter)) or "keine"))
 
     def whisper():
         ordner = os.path.join(w, k["whisper"])
@@ -253,6 +308,12 @@ class Rechner:
         self.cloud_frist_s = cloud_frist_s  # 3172 (Tests: kurz)
         self._cloud = {}               # (sid, n) -> CloudSatz, nur waehrend der Satz geholt wird
         self._cloud_lock = threading.Lock()
+        # 3188: Aktivierungswort aus Saga (None = nichts gemeldet, es gilt das Standard-Modell); Laden im Hintergrund
+        self.wachwort_laden = None     # (rel) -> Wake-Word-Modell; main setzt es, Tests eine Attrappe
+        self._ww_wunsch = None
+        self._ww_laedt = None
+        self._ww_gewarnt = None
+        self._ww_fehl = set()          # Kennungen, deren Laden gescheitert ist (nicht erneut versuchen)
 
     # --- Verbindungen ----------------------------------------------------------------------------------------------
     def _erlaubt(self, art, uid):
@@ -367,7 +428,52 @@ class Rechner:
         m = self.m
         return {"ev": "status", "helfer": self.helfer is not None, "mikro": bool(self._mikro_gesendet),
                 "laden": m is None, "wach": bool(m and m.wach), "stt": bool(m and m.stt),
-                "stimmen": sorted(m.stimmen) if m else [], "fehler": list(m.fehler) if m else [], "zustand": self.zustand}
+                "stimmen": sorted(m.stimmen) if m else [], "fehler": list(m.fehler) if m else [], "zustand": self.zustand,
+                "wachwoerter": sorted(getattr(m, "wachwoerter", None) or {}) if m else [],
+                "wachwort": (getattr(m, "wachwort", "") or "") if m and m.wach else ""}
+
+    # --- Aktivierungswort (3188) ------------------------------------------------------------------------------------
+    def _wachwort_anwenden(self):
+        """Wunsch aus Saga -> passendes Modell laden (Hintergrund), sonst Standard-Modell; Warnung einmal je Wunsch."""
+        m = self.m
+        if m is None or self._ww_wunsch is None:
+            return
+        verf = getattr(m, "wachwoerter", None) or {}
+        standard = wachwort_kennung(self.k["wachwort"])
+        wunsch = wachwort_wunsch(self._ww_wunsch)
+        ziel = standard
+        if wunsch and wunsch in verf:
+            ziel = wunsch
+        elif wunsch and wunsch != self._ww_gewarnt:
+            self._ww_gewarnt = wunsch
+            self.log(f"saga-raum-rechner: Aktivierungswort {wunsch} ohne Modell - es gilt {standard} "
+                     f"(vorhanden: {', '.join(sorted(verf)) or 'keine'})")
+        if ziel == getattr(m, "wachwort", "") or ziel == self._ww_laedt or ziel not in verf or ziel in self._ww_fehl:
+            return
+        if self.wachwort_laden is None:
+            return
+        self._ww_laedt = ziel
+        rel, lade = verf[ziel], self.wachwort_laden
+
+        def laden():
+            try:
+                obj = lade(rel)
+            except Exception as ex:  # noqa: BLE001 - ModellFehler, onnxruntime
+                self.log(f"saga-raum-rechner: Aktivierungswort {ziel} nicht geladen ({type(ex).__name__})")
+                obj = None
+            self.q.put(("wachwort", ziel, obj))
+        threading.Thread(target=laden, daemon=True).start()
+
+    def _wachwort_geladen(self, ziel, obj):
+        self._ww_laedt = None
+        if obj is None:
+            self._ww_fehl.add(ziel)
+        elif self.m is not None:
+            self.m.wach, self.m.wachwort = obj, ziel
+            if self.zustand == "lauschen":
+                obj.reset()
+            self.log(f"saga-raum-rechner: Aktivierungswort jetzt {ziel}")
+        self._wachwort_anwenden()                 # der Wunsch kann sich waehrend des Ladens geaendert haben
 
     def _status_senden(self, immer=False):
         s = self.status()
@@ -553,6 +659,9 @@ class Rechner:
                 self.sprache = d["sprache"]
             if isinstance(d.get("rueckfall"), bool):
                 self.rueckfall = d["rueckfall"]
+            if isinstance(d.get("wachwort"), str):              # 3188 (aeltere saga-raum schicken es nicht: Standard)
+                self._ww_wunsch = d["wachwort"][:200]
+                self._wachwort_anwenden()
             if not self.aktiv:
                 self._stopp()
                 self._spiel = None
@@ -804,6 +913,9 @@ class Rechner:
                 self.m = e[1]
                 if self.zustand == "lauschen" and self.m.wach is not None:
                     self.m.wach.reset()
+                self._wachwort_anwenden()
+            elif art == "wachwort":
+                self._wachwort_geladen(e[1], e[2])
         # Fristen
         jetzt = self.uhr()
         if self._spiel is not None and jetzt > self._spiel["bis"]:
@@ -852,6 +964,7 @@ def main(argv=None):
         log("saga-raum-rechner: Sockets fehlen (Socket-Aktivierung oder --audio-socket/--steuer-socket)")
         return 2
     r = Rechner(k)
+    r.wachwort_laden = lambda rel: wachwort_laden(k, rel)
 
     def laden():
         r.q.put(("geladen", modelle_laden(k)))

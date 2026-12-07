@@ -238,8 +238,13 @@ class SagaClient:
         return await self.anfrage("POST", BASIS + "koppeln/status", {"pid": pid, "abhol_geheimnis": geheimnis,
                                                                     "challenge": challenge, "signatur": signatur_b64})
 
-    async def hallo(self, token):
-        return await self.anfrage("POST", BASIS + "hallo", {"app_version": self.version}, token)
+    async def hallo(self, token, wach=None):
+        """Lebenszeichen mit App-Version; 3188: dazu die Wake-Word-Modelle des Rechners ({"wachwoerter": [{id, name}],
+        "wachwort": id}), sobald er sie gemeldet hat. Aeltere Server lesen nur app_version."""
+        body = {"app_version": self.version}
+        if wach:
+            body.update(wach)
+        return await self.anfrage("POST", BASIS + "hallo", body, token)
 
     async def zustand(self, token):
         return await self.anfrage("GET", BASIS + "zustand?kann=" + ",".join(KANN_ZUSTAND), None, token)

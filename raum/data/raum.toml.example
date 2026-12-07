@@ -50,6 +50,7 @@ speicher = "auto"
 # stimme_de = "piper/de_DE-thorsten-medium.onnx"
 # stimme_th = ""
 # stimmen = "stimmen"
+# Standard-Wake-Word; weitere Modelle mit Pruefsumme im selben Ordner kann Saga waehlen (README, Aktivierungswort)
 # wachwort = "wach/hey_jarvis_v0.1.onnx"
 # schwelle = 0.5
 # Ende der Aeusserung: Stille in Sekunden, Faktor ueber dem Grundpegel, hoechstens max_s Sekunden
