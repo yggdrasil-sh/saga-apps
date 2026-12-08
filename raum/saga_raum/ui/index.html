@@ -120,7 +120,7 @@
            waechst hinein (sonst ruhiger Hinweis). -->
       <div class="kachel k-zuhause" data-typ="zuhause">
         <nav class="karte ha-leiste" id="ha-leiste" aria-label="Zuhause">
-          <div class="ha-kopf"><div class="titel" id="ha-titel">Zuhause</div><span class="ha-mehr" id="ha-mehr" hidden></span></div>
+          <div class="ha-kopf"><div class="titel" id="ha-titel">Zuhause</div><button type="button" class="ha-mehr" id="ha-mehr" aria-haspopup="dialog" hidden></button></div>
           <!-- 3051: "Jetzt laeuft" - freigegebene media_player mit Titel, Cover, Fortschritt und Knoepfen (app.js medienZeichnen) -->
           <div class="medien" id="medien" hidden></div>
           <div class="ha-raster" id="ha-raster"></div>
@@ -246,6 +246,17 @@
       <button type="button" class="knopf haupt" id="eintrag-ok">Hinzufügen</button>
       <button type="button" class="knopf" id="eintrag-abbrechen">Abbrechen</button>
     </div>
+  </div>
+</div>
+
+<!-- Alle Zuhause-Geraete: Tipp auf "+N weitere" in der Kachel; gleiche Kacheln, gleiche Bedienung (app.js haAlleAuf) -->
+<div class="ueber ha-alle" id="ha-alle" hidden role="dialog" aria-modal="true" aria-labelledby="ha-alle-titel">
+  <div class="karte ha-alle-karte">
+    <div class="ha-alle-kopf">
+      <div class="titel" id="ha-alle-titel">Zuhause</div>
+      <button type="button" class="knopf haupt ha-alle-zu" id="ha-alle-zu">Schließen</button>
+    </div>
+    <div class="ha-raster ha-alle-raster" id="ha-alle-raster"></div>
   </div>
 </div>
 

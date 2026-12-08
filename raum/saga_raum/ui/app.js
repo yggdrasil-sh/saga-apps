@@ -628,13 +628,17 @@
     k.setAttribute("aria-label", x.name + ", " + (t || (x.erreichbar ? "kein Wert" : "nicht erreichbar")));
     if (t) w.removeAttribute("aria-label"); else w.setAttribute("aria-label", x.erreichbar ? "kein Wert" : "nicht erreichbar");
   }
+  const HA_KNOEPFE = "#ha-raster .ha-aktion, #ha-alle-raster .ha-aktion";
   function haStaende() {
-    document.querySelectorAll("#ha-raster .ha-aktion").forEach(haKnopfStand);
+    document.querySelectorAll(HA_KNOEPFE).forEach(haKnopfStand);
   }
   function leisteZeichnen(z) {
     const a = z.aktionen || [], w = z.ha_anzeigen || [];
     // 3027: leer -> die Kachel verbirgt rasterAnwenden (Nachbar waechst hinein) oder zeigt den Hinweis
-    const box = $("ha-raster");
+    haFuellen($("ha-raster"), a, w);
+    if (haAlleOffen) haFuellen($("ha-alle-raster"), a, w);      // dieselben Kacheln, dieselbe Bedienung
+  }
+  function haFuellen(box, a, w) {
     const marke = JSON.stringify([a.map((x) => [x.id, x.name, x.wirkung, x.art || ""]), w.map((x) => [x.id, x.name, x.art || "", x.einheit || ""])]);
     if (box.dataset.marke !== marke) {
       box.dataset.marke = marke;
@@ -667,6 +671,31 @@
     box.querySelectorAll(".ha-aktion").forEach((b) => { b._x = ax.get(b.dataset.id); haKnopfStand(b); });
     box.querySelectorAll(".ha-anzeige").forEach((k) => { k._x = wx.get(k.dataset.id); haAnzeigeStand(k); });
   }
+  // Tipp auf "+N weitere": alle Geraete in einer Ansicht ueber dem Ruhezustand (wie die anderen Dialoge). Zu per Schliessen,
+  // Tipp daneben oder Escape; ohne Beruehrung nach HA_ALLE_RUHE_MS, bei anderer Ansicht, Karte zum Nachlesen oder Gespraech.
+  const HA_ALLE_RUHE_MS = 60000;
+  let haAlleOffen = false, haAlleBeruehrt = 0;
+  function haAlleAuf() {
+    if (!S || !S.zustand || S.ansicht !== "ruhe") return;
+    haAlleOffen = true;
+    haAlleBeruehrt = Date.now();
+    leisteZeichnen(S.zustand);
+    $("ha-alle-raster").scrollTop = 0;
+    zeigen("ha-alle", true);
+  }
+  function haAlleZu() {
+    if (!haAlleOffen) return;
+    haAlleOffen = false;
+    zeigen("ha-alle", false);
+    leeren($("ha-alle-raster"));
+    delete $("ha-alle-raster").dataset.marke;
+  }
+  function haAlleKontrolle() {
+    if (!haAlleOffen) return;
+    const sp = S && S.sprache;
+    if (!S || S.ansicht !== "ruhe" || !S.zustand || nachlesenSichtbar(S) || (sp && sp.phase && sp.phase !== "ruhe")
+      || Date.now() - haAlleBeruehrt > HA_ALLE_RUHE_MS) haAlleZu();
+  }
   function haZiel(x, alt, erwartet) {
     if (!x.art || x.art === "scene") return "";              // aeltere Server ohne Zustand: wie bisher nur der Haken
     const z = typeof erwartet === "string" && erwartet ? erwartet
@@ -684,7 +713,7 @@
     const ms = r.ok ? HA_OK_MS : HA_FEHLER_MS;
     haSperre.set(id, Date.now() + ms);       // erst danach loest der Knopf wieder aus
     haLaeuft.delete(id);
-    const x = (document.querySelector('#ha-raster .ha-aktion[data-id="' + CSS.escape(id) + '"]') || b)._x;
+    const x = (document.querySelector(HA_KNOEPFE.replace(/\.ha-aktion/g, '.ha-aktion[data-id="' + CSS.escape(id) + '"]')) || b)._x;
     if (r.ok) {
       // erwarteten Zustand zeigen, bis HA ihn bestaetigt (hoechstens HA_ERWARTET_MS); ohne Zustand der Haken
       const ziel = haZiel(x, alt, r.d.zustand_erwartet);
@@ -1212,6 +1241,7 @@
     if (s.hinweis && s.hinweis !== zeichnen.hinweis) toast(s.hinweis);
     zeichnen.hinweis = s.hinweis;
     uhr();
+    haAlleKontrolle();
   }
 
   // --- Neu laden nach einem Update (3086) --------------------------------------------------------------------
@@ -1237,7 +1267,7 @@
   }
   function wirdBedient() {
     if (Date.now() - bedientZuletzt < NEU_RUHE_MS || haLaeuft.size) return true;
-    if (!$("tastatur").hidden || ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden)) return true;
+    if (!$("tastatur").hidden || ["menue", "wlan", "eintrag", "ha-alle"].some((id) => !$(id).hidden)) return true;
     if (!$("toast").hidden && !$("toast-knopf").hidden) return true;
     if (!S) return false;
     if (S.sprache && S.sprache.phase && S.sprache.phase !== "ruhe") return true;
@@ -1539,12 +1569,17 @@
     knoepfe();
     await Tastatur.init($("tastatur"));
     uhr();
-    setInterval(() => { uhr(); impulse(); neuLadenPruefen(); medienTick(); }, 1000);
+    setInterval(() => { uhr(); impulse(); neuLadenPruefen(); medienTick(); haAlleKontrolle(); }, 1000);
     // 3027: Termine nach Groesse der Kachel kuerzen - neu bei anderer Fenstergroesse und nachgeladenen Schriften
     const termineNeu = () => {
       if (S && S.zustand && S.ansicht === "ruhe") { termineZeichnen(S.zustand, true); haReihenAnpassen(true); listenUeberlauf(); medienUeberlauf(); }
     };
     $("ha-raster").addEventListener("scroll", haMehrZeigen, { passive: true });
+    $("ha-mehr").addEventListener("click", haAlleAuf);
+    $("ha-alle-zu").addEventListener("click", haAlleZu);
+    $("ha-alle").addEventListener("click", (e) => { if (e.target === $("ha-alle")) haAlleZu(); });     // Tipp neben die Karte
+    for (const ev of ["pointerdown", "keydown", "scroll"]) $("ha-alle").addEventListener(ev, () => { haAlleBeruehrt = Date.now(); }, { capture: true, passive: true });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && haAlleOffen) haAlleZu(); });
     $("listen").addEventListener("scroll", listenUeberlauf, { passive: true });
     $("medien").addEventListener("scroll", medienUeberlauf, { passive: true });
     window.addEventListener("resize", termineNeu);
@@ -1558,7 +1593,7 @@
     zustandText: (z) => M_ZUSTAND[z] || "",
     position: mPosition, positionSetzen: mPositionSetzen, medienNeu: () => { if (S && S.zustand) medienZeichnen(S.zustand); },
     nachlesen: () => !!S && nachlesenSichtbar(S), sprachePhase: () => (S && S.sprache && S.sprache.phase) || "ruhe",
-    ueberlagert: () => ["menue", "wlan", "eintrag"].some((id) => !$(id).hidden) || !$("tastatur").hidden,
+    ueberlagert: () => ["menue", "wlan", "eintrag", "ha-alle"].some((id) => !$(id).hidden) || !$("tastatur").hidden,
     jetzt, mikro: async () => { const r = await post("/api/zuhoeren", {}); if (!r.ok) toast(r.d.fehler || "Nicht möglich."); return r; },
     mikroBereit: () => !!(S && S.sprache && S.sprache.mikro === "bereit"),
   };

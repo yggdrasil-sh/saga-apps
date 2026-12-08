@@ -181,10 +181,15 @@ html[data-ruhig] .eintrag.nachlauf { transition: none; }
    Theme; "an" leuchtet im Akzent des Themes (Symbol, Rand, leichte Toenung). Keine Animation. */
 .k-zuhause { overflow: visible; }
 .ha-leiste { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: 1.6vh; padding-bottom: 1.6vh; }
-.ha-kopf { display: flex; align-items: baseline; justify-content: space-between; gap: 1.6vh; margin-bottom: 1vh; }
+.ha-kopf { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 1.6vh; margin-bottom: 1vh; }
 .ha-kopf .titel { margin: 0; }
 /* "+2 weitere": nur ganze Reihen sind sichtbar (app.js passt die Reihenhoehe an), der Rest steht als Zahl im Kopf */
-.ha-mehr { flex: none; color: var(--leise); font-size: max(15px, 1.9vh); font-variant-numeric: tabular-nums; }
+/* Sichtbar ein Knopf von ~36 px; das Tippziel reicht per ::after auf >= 48 px (ohne den Kopf und damit die Reihen darunter
+   hoeher zu machen: der Knopf ragt ein Stueck in den Kartenrand) */
+.ha-mehr { position: absolute; right: 0; top: -.6vh; color: var(--text); font: inherit; font-size: max(15px, 1.9vh); font-variant-numeric: tabular-nums; cursor: pointer;
+  min-height: max(36px, 3.4vh); min-width: 48px; padding: 0 max(14px, 1.8vh); border: 1px solid var(--linie); border-radius: 99px; background: var(--flaeche2); }
+.ha-mehr::after { content: ""; position: absolute; inset: -8px -6px; }
+.ha-mehr[hidden] { display: none; }
 .ha-leiste > .leer { margin: 0; }
 /* Kacheln in der Karte: zweite Flaeche, damit sie sich von der Karte abheben (staerker als html[data-theme] .karte) */
 .ha-leiste .karte.ha-kachel { background: var(--flaeche2); }
@@ -213,6 +218,14 @@ button.ha-kachel { cursor: pointer; }
 .ha-wert { font-size: max(22px, 2.9vh); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .ha-anzeige.weg .ha-wert { color: var(--leise); font-weight: 400; }
+/* Alle Geraete (Tipp auf "+N weitere"): Karte mit Schliessen-Knopf, Kacheln wie in der Kachel Zuhause, scrollt in sich */
+.ha-alle-karte { width: min(1100px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 2vh; box-shadow: 0 1vh 4vh var(--schatten); }
+.ha-alle-kopf { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2vh; }
+.ha-alle-kopf .titel { margin: 0; font-size: 3vh; }
+.ha-alle-zu { flex: none; min-height: max(64px, 7.5vh); min-width: max(140px, 16vh); }
+.ha-alle-raster { flex: 1 1 auto; min-height: 0; grid-template-columns: repeat(auto-fill, minmax(max(200px, 24vh), 1fr)); grid-auto-rows: max(84px, 10vh);
+  gap: max(10px, 1.4vh); }
+.ha-alle-karte .karte.ha-kachel { background: var(--flaeche2); min-height: 0; }
 /* Textzustand ("Nicht verfügbar", "Nichts läuft"): Groesse des Namens einer Aktion statt der Zahlen-Groesse, darf zweizeilig
    umbrechen (Silbentrennung), damit er ganz lesbar bleibt; Zahlen mit Einheit bleiben gross und einzeilig */
 .ha-anzeige.textwert .ha-wert { font-size: max(20px, 2.5vh); line-height: 1.2; white-space: normal; overflow-wrap: break-word;

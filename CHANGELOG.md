@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: „+N weitere“ in der Kachel „Zuhause“ ist antippbar:** Was in der Kachel nicht mehr in ganzen Reihen Platz hat, stand bisher
+  nur als Zahl im Kopf. Die Zahl ist jetzt ein Knopf (mind. 48 px hoch): Tippen zeigt alle Geräte in einer Ansicht über dem Ruhezustand,
+  mit denselben Kacheln und derselben Bedienung wie in der Kachel (Knöpfe lösen genau einmal aus, Werte stehen als Anzeige da). Zurück
+  per „Schließen“ (großer Knopf), Tipp neben die Karte oder Escape; ohne Berührung nach 60 s geht die Ansicht von selbst zu, ebenso beim
+  Sprechen, bei einer Karte zum Nachlesen oder wenn das Display den Ruhezustand verlässt. Browser-Reihe `raum/tests/browser/ha_weitere.js`.
+
 - **Raumdisplay: Bibliothek in der Player-Vollansicht (3192):** In der Vollansicht steht links wie bisher „Jetzt läuft“, rechts die
   Bibliothek des eigenen Lautsprechers (Music Assistant über Saga und Home Assistant) mit den Reitern Playlists · Alben · Künstler ·
   Titel · Als Nächstes und einer Suche mit der Bildschirmtastatur. Künstler → Alben → Titel mit „Zurück“ (der Scrollstand bleibt).
