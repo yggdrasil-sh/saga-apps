@@ -185,10 +185,12 @@ html[data-ruhig] .eintrag.nachlauf { transition: none; }
 .ha-kopf .titel { margin: 0; }
 /* "+2 weitere": nur ganze Reihen sind sichtbar (app.js passt die Reihenhoehe an), der Rest steht als Zahl im Kopf */
 /* Sichtbar ein Knopf von ~36 px; das Tippziel reicht per ::after auf >= 48 px (ohne den Kopf und damit die Reihen darunter
-   hoeher zu machen: der Knopf ragt ein Stueck in den Kartenrand) */
-.ha-mehr { position: absolute; right: 0; top: -.6vh; color: var(--text); font: inherit; font-size: max(15px, 1.9vh); font-variant-numeric: tabular-nums; cursor: pointer;
+   hoeher zu machen: der Knopf ragt ein Stueck in den Kartenrand). Unten endet er 2 px ueber den Kacheln (Kopf + 1vh Abstand),
+   sonst laege er bei 800 px Hoehe auf der ersten Reihe und ein Tipp auf seinen Rand schaltete das Geraet darunter;
+   das Tippziel waechst daher nach oben */
+.ha-mehr { position: absolute; right: 0; bottom: calc(2px - 1vh); color: var(--text); font: inherit; font-size: max(15px, 1.9vh); font-variant-numeric: tabular-nums; cursor: pointer;
   min-height: max(36px, 3.4vh); min-width: 48px; padding: 0 max(14px, 1.8vh); border: 1px solid var(--linie); border-radius: 99px; background: var(--flaeche2); }
-.ha-mehr::after { content: ""; position: absolute; inset: -8px -6px; }
+.ha-mehr::after { content: ""; position: absolute; inset: -12px -6px 0; }
 .ha-mehr[hidden] { display: none; }
 .ha-leiste > .leer { margin: 0; }
 /* Kacheln in der Karte: zweite Flaeche, damit sie sich von der Karte abheben (staerker als html[data-theme] .karte) */
@@ -226,6 +228,8 @@ button.ha-kachel { cursor: pointer; }
 .ha-alle-raster { flex: 1 1 auto; min-height: 0; grid-template-columns: repeat(auto-fill, minmax(max(200px, 24vh), 1fr)); grid-auto-rows: max(84px, 10vh);
   gap: max(10px, 1.4vh); }
 .ha-alle-karte .karte.ha-kachel { background: var(--flaeche2); min-height: 0; }
+/* hier ist Platz: Namen zweizeilig statt mit "…" gekuerzt (in der Kachel Zuhause bleibt es bei einer Zeile) */
+.ha-alle-karte .ha-kachel .ha-name { -webkit-line-clamp: 2; }
 /* Textzustand ("Nicht verfügbar", "Nichts läuft"): Groesse des Namens einer Aktion statt der Zahlen-Groesse, darf zweizeilig
    umbrechen (Silbentrennung), damit er ganz lesbar bleibt; Zahlen mit Einheit bleiben gross und einzeilig */
 .ha-anzeige.textwert .ha-wert { font-size: max(20px, 2.5vh); line-height: 1.2; white-space: normal; overflow-wrap: break-word;
@@ -238,15 +242,15 @@ button.ha-kachel { cursor: pointer; }
   .ha-anzeige.textwert .ha-wert { display: block; white-space: nowrap; text-overflow: ellipsis; }
 }
 /* an: Akzent des Themes (Selektor staerker als html[data-theme] .karte, damit auch die Theme-Raender folgen) */
-.ha-leiste .ha-kachel.an { border-color: var(--akzent); }
+.ha-leiste .ha-kachel.an, .ha-alle-karte .ha-kachel.an { border-color: var(--akzent); }
 .ha-kachel.an::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--akzent); opacity: .12;
   pointer-events: none; }
 .ha-kachel.an .ha-symbol { color: var(--akzent); }
 .ha-kachel.an .ha-unter { color: var(--akzent); font-weight: 600; }
-.ha-leiste button.ha-kachel:active:not(:disabled) { border-color: var(--akzent); }
+.ha-leiste button.ha-kachel:active:not(:disabled), .ha-alle-karte button.ha-kachel:active:not(:disabled) { border-color: var(--akzent); }
 .ha-kachel:disabled { cursor: progress; }
 .ha-kachel[aria-busy="true"] .ha-name { color: var(--leise); }
-.ha-leiste .ha-kachel.ok { border-color: var(--ok); }
+.ha-leiste .ha-kachel.ok, .ha-alle-karte .ha-kachel.ok { border-color: var(--ok); }
 .ha-kachel.ok .ha-unter { color: var(--ok); font-weight: 600; }
 .timer { display: flex; align-items: center; gap: 2.4vh; }
 .timer .zeit { font-size: 6vh; font-weight: 600; font-variant-numeric: tabular-nums; }

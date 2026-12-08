@@ -32,8 +32,11 @@ const ANZ = [{ id: '11223344', name: 'Temperatur Wohnzimmer', zustand: '21.5', e
   const mehrInfo = () => page.evaluate(() => { const m = document.getElementById('ha-mehr'), b = m.getBoundingClientRect();
     // Tippziel: so weit um die Mitte, wie der Knopf selbst getroffen wird (elementFromPoint), in px
     const treffer = (dx, dy) => { const e = document.elementFromPoint(b.left + b.width / 2 + dx, b.top + b.height / 2 + dy); return !!e && e.closest('#ha-mehr') === m; };
-    let ziel = 0; while (ziel < 40 && treffer(0, ziel + 1) && treffer(0, -(ziel + 1))) ziel++;
-    return { hidden: m.hidden, tag: m.tagName, text: m.textContent, w: Math.round(b.width), h: Math.round(b.height), zielH: 2 * ziel }; });
+    let o = 0, u = 0; while (o < 40 && treffer(0, -(o + 1))) o++; while (u < 40 && treffer(0, u + 1)) u++;
+    // der sichtbare Knopf liegt nicht auf der ersten Reihe (sonst schaltet ein Tipp auf seinen Rand das Geraet darunter)
+    const k = document.querySelector('#ha-raster .ha-kachel'), kt = k ? k.getBoundingClientRect().top : 1e9;
+    return { hidden: m.hidden, tag: m.tagName, text: m.textContent, w: Math.round(b.width), h: Math.round(b.height), zielH: o + u + 1,
+      frei: Math.round(kt - b.bottom) }; });
   try {
     await page.goto(UI + '/');
     await until(async () => (await ansicht()) === 'einrichten');
@@ -53,6 +56,7 @@ const ANZ = [{ id: '11223344', name: 'Temperatur Wohnzimmer', zustand: '21.5', e
     ok('"+N weitere" steht im Kopf', !!m, await mehrInfo());
     const n = m ? parseInt(m.text.slice(1), 10) : 0;
     ok('"+N weitere" ist ein Knopf mit Tippziel >= 48 px', !!m && m.tag === 'BUTTON' && m.zielH >= 46 && m.w >= 48, m);
+    ok('"+N weitere" liegt nicht auf der ersten Reihe', !!m && m.frei >= 0, m);
     ok('N ist kleiner als alle Geraete (nicht alle verborgen)', n > 0 && n < gesamt, { n, gesamt });
     ok('Zu: kein Dialog offen', !(await offen()));
     await shot('ha-weitere-vorher.png');
@@ -68,6 +72,15 @@ const ANZ = [{ id: '11223344', name: 'Temperatur Wohnzimmer', zustand: '21.5', e
     ok('Kacheln >= 72 px hoch, Schliessen >= 64 px, Karte liegt im Fenster', kn.kh >= 72 && kn.zh >= 64 && kn.zw >= 64 && kn.cl >= 0 && kn.cr <= kn.W && kn.ct >= 0 && kn.cb <= kn.H, kn);
     ok('Kacheln sind Knoepfe wie in der Kachel (Zustand, aria-pressed)', await page.evaluate(() => { const b = document.querySelector('#ha-alle-raster .ha-aktion[data-id="a0000000"]');
       return b.tagName === 'BUTTON' && b.getAttribute('aria-pressed') === 'true' && b.querySelector('.ha-unter').textContent === 'An'; }));
+    ok('eingeschaltete Kachel hat im Dialog denselben Rahmen wie in der Kachel Zuhause', await page.evaluate(() => {
+      const r = (sel) => getComputedStyle(document.querySelector(sel)).borderTopColor;
+      return r('#ha-alle-raster .ha-aktion[data-id="a0000000"]') === r('#ha-raster .ha-aktion[data-id="a0000000"]')
+        && r('#ha-alle-raster .ha-aktion[data-id="a0000000"]') !== r('#ha-alle-raster .ha-aktion[data-id="a0000001"]'); }));
+    // gekuerzt = ohne Zeilenbegrenzung waere der Name hoeher (scrollHeight taugt dafuer in Firefox nicht)
+    const gekuerzt = await page.evaluate(() => [...document.querySelectorAll('#ha-alle-raster .ha-name')].filter((n) => {
+      const h = n.getBoundingClientRect().height; n.style.webkitLineClamp = 'unset'; n.style.display = 'block';
+      const frei = n.getBoundingClientRect().height; n.style.webkitLineClamp = ''; n.style.display = ''; return frei > h + 2; }).map((n) => n.textContent));
+    ok('lange Namen im Dialog ungekuerzt (zweizeilig)', gekuerzt.length === 0, gekuerzt);
     ok('Wert-Anzeigen mit Wert', await page.evaluate(() => document.querySelector('#ha-alle-raster .ha-anzeige .ha-wert').textContent.length > 0));
     await shot('ha-weitere-nachher.png');
 
@@ -96,6 +109,14 @@ const ANZ = [{ id: '11223344', name: 'Temperatur Wohnzimmer', zustand: '21.5', e
     ok('Tipp in die Karte schliesst nicht', await offen());
     await page.keyboard.press('Escape');
     ok('Escape schliesst', !(await offen()));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const m8 = await until(async () => { const x = await mehrInfo(); return !x.hidden && /^\+\d+ weitere$/.test(x.text) ? x : null; }, 5000);
+    ok('1280x800: "+N weitere" frei ueber der ersten Reihe, Tippziel >= 48 px', !!m8 && m8.frei >= 0 && m8.zielH >= 46, m8 || await mehrInfo());
+    await page.locator('#ha-mehr').tap();
+    ok('1280x800: Antippen oeffnet', await until(offen, 2000));
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1800, height: 1200 });
+    await sleep(500);
 
     // --- Ruhe-Zeit: nach 60 s ohne Beruehrung zurueck (gefaelschte Uhr), Beruehrung verlaengert
     await page.clock.install({ time: Date.now() });
