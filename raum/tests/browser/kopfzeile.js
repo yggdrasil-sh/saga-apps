@@ -251,7 +251,9 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
     // "Bewegung reduzieren": Ring in Stufen (Viertel) statt fliessend
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const stufen = [];
-    await halten(1900, { ms: 400, fn: async () => { for (let i = 0; i < 6; i++) { stufen.push(await ringStand()); await sleep(220); } } });
+    // abgetastet wird, bis die Stufe 50 % da ist (nicht nach festem Takt: 50 % sind erst nach 1,5 s erreicht, der Dienst tastet im Takt
+    // von 100 ms und die Abtastung beginnt erst nach dem Tastendruck) - Obergrenze 2,3 s, das Halten endet vor den 3 s des Ausschaltens
+    await halten(2500, { ms: 400, fn: async () => { const bis = Date.now() + 1900; for (;;) { const v = await ringStand(); stufen.push(v); if (v >= 50 || Date.now() > bis) break; await sleep(100); } } });
     ok('weniger Bewegung: Ring fuellt sich stufig (0, 25, 50 %)', stufen.every((v) => v === null || v % 25 === 0) && stufen.includes(25) && stufen.includes(50), stufen);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     ok('... vorher losgelassen: bleibt aus', await stumm());

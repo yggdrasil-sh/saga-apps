@@ -28,6 +28,8 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
   const fehler = [];
   page.on('pageerror', (e) => fehler.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') fehler.push(m.text()); });
+  const antwortFehler = [];   // 3310: Konsole nennt bei 404 keine Adresse - die Antworten mit Status >= 400 merken, damit die Fehlermeldung sie zeigt
+  ctx.on('response', (r) => { if (r.status() >= 400) antwortFehler.push(r.status() + ' ' + r.url()); });
   // zweites Layout als Daten: Sprachumschalter und kombinierende Zeichen (Graphem-Test)
   await page.route('**/tastatur/sprachen.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(['de', 'test']) }));
   await page.route('**/tastatur/test.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(TEST_LAYOUT) }));
@@ -1209,7 +1211,7 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await warteAnsicht('koppeln', 15000);
     const nach = await ctl('/status');
     ok('entkoppeln am Server und neue Kopplung', nach.entkoppeln === vor.entkoppeln + 1 && nach.geraete === 0 && nach.starts > vor.starts, { vor, nach });
-    ok('keine JS-Fehler', fehler.length === 0, fehler);
+    ok('keine JS-Fehler', fehler.length === 0, { fehler, antwortFehler });
   } catch (e) {
     ok('Ausnahme', false, String(e && e.stack || e));
   } finally {

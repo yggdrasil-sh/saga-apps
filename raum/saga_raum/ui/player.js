@@ -957,6 +957,6 @@
     neuZeichnen: () => { if (P.offen) anwenden(); },
     zeiten: Z,
     stand: () => ({ offen: P.offen, mitBib: P.mitBib, stoebert: P.stoebert, fest: P.fest, gedimmt: P.gedimmt, versatz: P.versatz.slice(), zuege, sichtbar: K.sichtbar,
-      wahl: K.wahl, halten: K.wahl ? Math.max(0, K.bis - Date.now()) : 0, vollbild: P.offen && V ? V.bausteine.id : "" }),
+      wahl: K.wahl, halten: K.wahl ? Math.max(0, K.bis - Date.now()) : 0, klickSperre: Math.max(0, K.sperreKlick - Date.now()), vollbild: P.offen && V ? V.bausteine.id : "" }),
   };
 })();

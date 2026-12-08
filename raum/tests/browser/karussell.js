@@ -69,7 +69,8 @@ const THEMEN = [['dunkel', 'dark', 'dunkel'], ['saga', 'dark', 'saga'], ['sayuri
   };
   const offen = async () => (await stand()).offen && (await page.isVisible('#player-voll'));
   const sichtbarSel = (sel) => '#medien .p-folie:not(.p-aus) ' + sel;
-  const tippCover = async () => { await page.click(sichtbarSel('.m-cover.p-oeffnen')); return until(offen, 3000); };
+  // 3310: ein Klick bis 400 ms nach dem Wischen wird bewusst verschluckt (Wisch ist kein Tipp) - erst tippen, wenn die Sperre vorbei ist
+  const tippCover = async () => { await until(async () => (await stand()).klickSperre === 0, 3000, 25); await page.click(sichtbarSel('.m-cover.p-oeffnen')); return until(offen, 3000); };
   const zu = async () => { if (await offen()) { await page.click('#player-voll .p-zu'); await until(async () => !(await offen()), 3000); } };
   const befehle = async () => (await ctl('/status')).medien_befehle || [];
   // 3224: Stell-Befehle der Regler (Lautstaerke, Spulen) an die Attrappe, und der Wert des Lautstaerke-Reglers der Küche (Karte im Karussell)
