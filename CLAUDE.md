@@ -25,3 +25,4 @@ Gilt für Sitzungen und Agenten. Die Rollen stehen in `.claude/agents/`. Das Rep
 
 - Prüfer-Aufträge enthalten konkrete Risikofragen (Datenverlust, Schlüssel löschen, Konto-Vermischung, weitere Wege zum selben Ziel, Verhalten alter App-Versionen). Die erste Frage lautet: Ist der beschriebene Fall mit echten Servern und Versionen überhaupt erreichbar? Wenn nein, nichts bauen, sondern melden.
 - Vor einem Schlussbericht prüfen, ob noch Agenten, Builds oder Hintergrund-Läufe arbeiten, und fertige beenden.
+- Keine Paketinstallation (`dnf`, `pip`, `brew`, `npm` und Ähnliches) ohne ausdrückliches OK des Projektinhabers, auch nicht auf Testmaschinen. Fehlt ein Werkzeug: anhalten, im Bericht nennen und fragen.
