@@ -2,7 +2,7 @@
 nichts loeschen (Schluessel, Zwischenspeicher), nichts wiederholen, Abgleich ruht, erneut pruefen bei Aktivierung."""
 import pytest
 
-from hk_helpers import idle, pump
+from hk_helpers import pump, settle
 from hlidskjalf import mfagate
 
 SERVER = "https://saga.test"
@@ -55,7 +55,9 @@ def test_request_sets_state_and_never_repeats(srv):
     from hlidskjalf.store import store
     _login(srv)
     store.refresh()                                              # Zwischenspeicher gefuellt
-    idle()
+    # Bugs-DB 3386: auch die Folgeabrufe der Auffrischung (Termine, geteilte Seiten, Geraeteschluessel, Version) abwarten -
+    # idle() wartet nur auf store._refreshing; ein spaeter calendar/events-Abruf zaehlte sonst als zweite Anfrage
+    settle()
     cached = store.cached("api/notes")
     assert cached is not None
     srv.mfa_gate = True

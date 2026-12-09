@@ -31,7 +31,9 @@ import pytest  # noqa: E402
 import mockserver  # noqa: E402
 
 
-from hk_helpers import idle, pump  # noqa: E402
+from hk_helpers import idle, pump, track_bg  # noqa: E402
+
+track_bg()                        # Bugs-DB 3386: settle() wartet auch auf Hintergrund-Abrufe samt Folgeabrufen
 
 
 @pytest.fixture
