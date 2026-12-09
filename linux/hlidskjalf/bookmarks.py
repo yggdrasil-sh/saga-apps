@@ -292,7 +292,8 @@ class BookmarkDialog(Adw.Dialog):
         if adding:
             bg(api_add, body, done=fin, error=lambda e: self._error(e, True))
         else:
-            bg(api_update, self.bid, body, done=fin, error=lambda e: (self._error(e), e.code == 404 and self.on_changed()))
+            bg(api_update, self.bid, body, done=fin,
+               error=lambda e: (self._error(e), isinstance(e, APIError) and e.code == 404 and self.on_changed()))
 
     def _deleted(self):
         self.on_changed()
