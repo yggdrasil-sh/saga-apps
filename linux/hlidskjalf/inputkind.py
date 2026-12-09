@@ -39,8 +39,19 @@ def attach(widget, css_class=TOUCH_CLASS):
     mc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     mc.connect("motion", mouse)
     widget.add_controller(mc)
+    def click(c, *_a):
+        # Unter X11 meldet Touch das Geraet "Virtual core pointer" (Quelle MOUSE): Touch-Sequenzen hier
+        # ueberspringen, sonst nimmt dieser Klick hk-touch beim Tippen wieder weg (sonst nur durch die
+        # Controller-Reihenfolge verdeckt). Eine Sequenz gibt es nur bei Touch.
+        try:
+            if c.get_current_sequence() is not None:
+                return
+        except Exception:      # Boxed-Rueckgabe nicht uebersetzbar (aeltere PyGObject): wie bisher, Reihenfolge schuetzt
+            pass
+        mouse(c)
+
     cg = Gtk.GestureClick(button=0)
     cg.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    cg.connect("pressed", mouse)
+    cg.connect("pressed", click)
     widget.add_controller(cg)
     return tg, mc, cg
