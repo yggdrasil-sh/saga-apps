@@ -560,6 +560,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   3.0) werden still ignoriert. Das Prüfpaket ChatVectors baut wieder (Bugs-DB 2424).
 
 ### Behoben
+
+- **Linux: Lesezeichen-Logo erst beim Speichern hochladen, Größe vor dem Lesen prüfen (3392):** Ein gewähltes Logo wird nur noch
+  gelesen und mit Vorschau in der Zeile „Logo“ gezeigt; hochgeladen wird es erst mit „Add“/„Save“. „Cancel“ lässt damit keine
+  unbenutzte Datei mehr im Konto. Scheitert das Hochladen beim Speichern, bleibt der Dialog mit der Fehlermeldung offen und das
+  Lesezeichen unverändert. Dateien über 2 MB werden anhand der Dateigröße abgelehnt, ohne sie in den Speicher zu laden. Reihe
+  `linux/tests/test_bookmarks.py`.
 - **Raumdisplay: Karte zum Nachlesen nur mit Hinweis lesbar statt leeres Feld (3207, Display-Teil):** Brachte ein älterer
   Server eine Karte ohne Zutaten und ohne Schritte, stand der Hinweis klein im Kopf über einer leeren Fläche. Jetzt steht er in
   diesem Fall groß im Inhaltsbereich (Schrift wie die Listen); mit Zutaten oder Schritten bleibt alles wie bisher. Browser-Reihe

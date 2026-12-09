@@ -2,6 +2,9 @@
 
 Alles geht ueber echte Server-Aufrufe mit der Sitzung (kein lokaler Speicher): GET/POST /api/bookmarks, PATCH/DELETE
 /api/bookmarks/<id>, eigenes Logo ueber POST /api/files (Feld image) und icon = /files/<id>.
+Bugs-DB 3392: das gewaehlte Logo bleibt bis zum Speichern nur im Speicher (mit Vorschau) und wird erst beim Speichern
+hochgeladen - "Cancel" laesst keine unbenutzte Datei im Konto (der Server hat kein DELETE fuer Dateien). Die Groesse wird
+vor dem Laden geprueft (standard::size), zu grosse Dateien werden gar nicht erst gelesen.
 Hinweise zum Server (saga/links.py):
 - /api/app/bookmarks(/categories) gilt nur mit App-Schluessel (Bearer hk_...), die Linux-App arbeitet mit der Sitzung:
   Kategorien kommen deshalb aus GET /api/bookmarks (Reihenfolge wie auf dem Dashboard).
@@ -114,6 +117,21 @@ def api_delete(bid):
     return client.json("DELETE", f"api/bookmarks/{int(bid)}")
 
 
+def read_logo(f):
+    """Gewaehltes Logo lesen (im Hintergrund): erst Groesse pruefen, dann laden -> (Bytes, Dateiname).
+    Zu grosse Dateien werden nicht geladen; kein Rasterbild -> APIError wie beim Hochladen."""
+    info = f.query_info("standard::size", Gio.FileQueryInfoFlags.NONE, None)
+    if info.get_size() > LOGO_MAX:
+        raise APIError(400, _("The logo is too large (at most 2 MB)."))
+    _ok, data, _etag = f.load_contents(None)
+    data = bytes(data)
+    if len(data) > LOGO_MAX:                    # Datei inzwischen gewachsen
+        raise APIError(400, _("The logo is too large (at most 2 MB)."))
+    if not sniff_image(data):
+        raise APIError(400, _("The logo must be a PNG, JPEG, GIF or WebP image."))
+    return data, f.get_basename() or "logo"
+
+
 def api_upload_logo(data, name):
     """eigenes Logo hochladen -> '/files/<id>' (Server prueft Eigentuemer, Rasterbild, 2 MB)"""
     if len(data) > LOGO_MAX:
@@ -139,6 +157,7 @@ class BookmarkDialog(Adw.Dialog):
         self.win, self.item, self.on_changed = win, item, on_changed
         self.bid = bookmark_id(item) if item else None
         self.logo, sym = split_icon((item or {}).get("icon"))
+        self.pending = None                     # (Bytes, Name): gewaehltes, noch nicht hochgeladenes Logo (3392)
         self.cats = list(cats or [default_category()])
         cur = (item or {}).get("category") or default_category()
         if cur not in self.cats:
@@ -175,6 +194,9 @@ class BookmarkDialog(Adw.Dialog):
         self.sym = Adw.EntryRow(title=_("Icon name (optional, e.g. nextcloud)"), text=sym)
         g2.add(self.sym)
         self.logo_row = Adw.ActionRow(title=_("Logo"))
+        self.preview = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=32, height_request=32,
+                                   valign=Gtk.Align.CENTER, visible=False)
+        self.logo_row.add_prefix(self.preview)
         self.up_btn = Gtk.Button(label=_("Upload logo …"), valign=Gtk.Align.CENTER)
         self.up_btn.connect("clicked", lambda *_: self._pick_logo())
         self.rm_btn = Gtk.Button(label=_("Remove"), valign=Gtk.Align.CENTER)
@@ -232,11 +254,15 @@ class BookmarkDialog(Adw.Dialog):
         else:
             self.url.remove_css_class("error")
 
-    def _set_logo(self, logo):
-        self.logo = logo
-        self.logo_row.set_subtitle(_("Own logo set") if logo else _("Automatic (favicon of the site)"))
-        self.rm_btn.set_visible(bool(logo))
-        self.sym.set_sensitive(not logo)
+    def _set_logo(self, logo, pending=None, texture=None):
+        """logo: gespeicherter Wert (/files/<id>) oder ''; pending: (Bytes, Name) eines erst beim Speichern hochzuladenden Bilds"""
+        self.logo, self.pending = logo, pending
+        own = bool(logo or pending)
+        self.logo_row.set_subtitle(_("Own logo set") if own else _("Automatic (favicon of the site)"))
+        self.preview.set_paintable(texture if pending else None)
+        self.preview.set_visible(bool(pending and texture))
+        self.rm_btn.set_visible(own)
+        self.sym.set_sensitive(not own)
 
     def _error(self, e, adding=False):
         self._busy(False)
@@ -247,7 +273,7 @@ class BookmarkDialog(Adw.Dialog):
         self.busy = b
         for w in (self.up_btn, self.rm_btn, self.name, self.url, self.cat, self.newcat):
             w.set_sensitive(not b)
-        self.sym.set_sensitive(not b and not self.logo)
+        self.sym.set_sensitive(not b and not (self.logo or self.pending))
         self._check()
 
     def _pick_logo(self):
@@ -268,9 +294,17 @@ class BookmarkDialog(Adw.Dialog):
             self._busy(True)
 
             def work():
-                ok, data, _etag = f.load_contents(None)
-                return api_upload_logo(bytes(data), f.get_basename())
-            bg(work, done=lambda u: (self._busy(False), self._set_logo(u)), error=self._error, media=True)
+                data, name = read_logo(f)
+                try:
+                    tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
+                except GLib.Error:
+                    tex = None                  # kein Lader fuer das Format: ohne Vorschau, der Server prueft beim Speichern
+                return data, name, tex
+
+            def got(r):
+                self._busy(False)
+                self._set_logo("", (r[0], r[1]), r[2])
+            bg(work, done=got, error=self._error, media=True)
         fd.open(self.win, None, chosen)
 
     def save(self):
@@ -280,20 +314,33 @@ class BookmarkDialog(Adw.Dialog):
         if self.cat.get_selected() >= len(self.cats) and not cat:
             self._error(APIError(400, _("Please enter a name for the new category.")))
             return
-        body = payload(self.name.get_text(), self.url.get_text(), cat, self.logo or self.sym.get_text())
+        body = payload(self.name.get_text(), self.url.get_text(), cat, self.logo or ("" if self.pending else self.sym.get_text()))
         self.err.set_visible(False)
         self._busy(True)
         adding = self.bid is None
+        pending, up = self.pending, {}
+
+        def work():
+            if pending:                         # 3392: erst jetzt hochladen; scheitert es, wird nichts gespeichert
+                up["url"] = api_upload_logo(*pending)
+                body["icon"] = up["url"]
+            return api_add(body) if adding else api_update(self.bid, body)
 
         def fin(_r):
             self.win.toast(_("Bookmark added") if adding else _("Bookmark saved"))
             self.on_changed()
             self.close()
-        if adding:
-            bg(api_add, body, done=fin, error=lambda e: self._error(e, True))
-        else:
-            bg(api_update, self.bid, body, done=fin,
-               error=lambda e: (self._error(e), isinstance(e, APIError) and e.code == 404 and self.on_changed()))
+
+        def bad(e):
+            if pending and "url" not in up:     # Hochladen gescheitert: Lesezeichen unberuehrt, Logo bleibt gewaehlt
+                self._error(e)
+                return
+            if pending:                         # hochgeladen, aber nicht gespeichert: beim naechsten Versuch nicht erneut hochladen
+                self._set_logo(up["url"])
+            self._error(e, adding)
+            if not adding and isinstance(e, APIError) and e.code == 404:
+                self.on_changed()
+        bg(work, done=fin, error=bad, media=bool(pending))
 
     def _deleted(self):
         self.on_changed()

@@ -155,6 +155,143 @@ def test_logo_pruefung():
         b.api_upload_logo(b"\x89PNG\r\n\x1a\n" + b"0" * (b.LOGO_MAX + 1), "gross.png")
 
 
+# --- 3392: Logo erst beim Speichern hochladen, Groesse vor dem Laden pruefen ---------------------------------
+class _Datei:
+    """Gio.File-Ersatz fuer die Dateiauswahl: reicht an eine echte Datei durch und merkt sich, ob geladen wurde"""
+
+    def __init__(self, pfad):
+        from gi.repository import Gio
+        self.f, self.geladen = Gio.File.new_for_path(pfad), []
+
+    def query_info(self, *a):
+        return self.f.query_info(*a)
+
+    def load_contents(self, *a):
+        self.geladen.append(1)
+        return self.f.load_contents(*a)
+
+    def get_basename(self):
+        return self.f.get_basename()
+
+
+def _auswahl(monkeypatch, datei):
+    """Gtk.FileDialog ersetzen: open() liefert sofort (ueber die Hauptschleife) die Datei"""
+    from gi.repository import GLib
+    from hlidskjalf import bookmarks as b
+
+    class Dlg:
+        def __init__(self, **kw):
+            pass
+
+        def set_filters(self, _f):
+            pass
+
+        def open(self, _win, _c, cb):
+            GLib.idle_add(lambda: (cb(self, None), False)[1])
+
+        def open_finish(self, _res):
+            return datei
+    monkeypatch.setattr(b.Gtk, "FileDialog", Dlg)
+
+
+def _png_datei(tmp_path, name="logo.png"):
+    from mockserver import _png
+    p = tmp_path / name
+    p.write_bytes(_png((10, 20, 30, 255)))
+    return _Datei(str(p))
+
+
+def test_logo_zu_gross_wird_nicht_geladen(win, srv, tmp_path, monkeypatch):
+    from hlidskjalf import bookmarks as b
+    p = tmp_path / "gross.png"
+    with open(p, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.truncate(b.LOGO_MAX + 1)                              # duenn besetzt, Groesse zaehlt
+    datei = _Datei(str(p))
+    _auswahl(monkeypatch, datei)
+    d = dialog(win)
+    d.up_btn.emit("clicked")
+    assert pump(lambda: d.err.get_visible(), 4)
+    assert "too large" in d.err.get_label() and not datei.geladen  # abgelehnt, ohne die Datei zu lesen
+    assert not d.pending and not d.logo and not d.busy and not calls(srv, "POST", "api/files")
+
+
+def test_logo_abbrechen_kein_upload(win, srv, tmp_path, monkeypatch):
+    srv.services.clear()
+    datei = _png_datei(tmp_path)
+    _auswahl(monkeypatch, datei)
+    d = dialog(win)
+    d.url.set_text("https://l.example")
+    d.up_btn.emit("clicked")
+    assert pump(lambda: datei.geladen and not d.busy, 4)
+    pump(None, 0.3)
+    assert not calls(srv, "POST", "api/files")                      # Auswahl allein laedt nichts hoch
+    assert d.rm_btn.get_visible() and not d.sym.get_sensitive() and not d.err.get_visible()
+    assert d.preview.get_visible() and d.preview.get_paintable() is not None   # Vorschau aus dem Speicher
+    d.close()
+    pump(None, 0.3)
+    assert not calls(srv, "POST", "api/files") and not calls(srv, "POST") and not srv.services
+
+
+def test_logo_beim_speichern_hochladen(win, srv, tmp_path, monkeypatch):
+    srv.services.clear()
+    _auswahl(monkeypatch, _png_datei(tmp_path))
+    seen = []
+    d = dialog(win, changed=lambda: seen.append(1))
+    d.url.set_text("https://l.example")
+    d.sym.set_text("paperless")
+    d.up_btn.emit("clicked")
+    assert pump(lambda: getattr(d, "pending", None) and not d.busy, 4)
+    assert not calls(srv, "POST", "api/files")                      # noch nichts hochgeladen
+    d.save()
+    assert pump(lambda: seen, 4)
+    log = [(m, u) for m, u, _b, _c in srv.log if "api/files" in u or "api/bookmarks" in u]
+    assert [m for m, u in log if "api/files" in u] == ["POST"]
+    i_up = next(i for i, (m, u) in enumerate(log) if "api/files" in u)
+    i_bm = next(i for i, (m, u) in enumerate(log) if m == "POST" and "api/bookmarks" in u)
+    assert i_up < i_bm
+    icon = srv.bm_bodies[-1]["icon"]
+    assert icon.startswith("/files/") and srv.services[0]["icon"] == icon
+
+    # Bearbeiten: PATCH mit der neuen Adresse, nie icon_url
+    e = bm(srv, 9, "Alt", "https://alt.example", "Arbeit", icon="paperless", icon_url="/api/services/icon/paperless")
+    _auswahl(monkeypatch, _png_datei(tmp_path, "zwei.png"))
+    seen.clear()
+    d = dialog(win, dict(e), changed=lambda: seen.append(1))
+    d.up_btn.emit("clicked")
+    assert pump(lambda: getattr(d, "pending", None) and not d.busy, 4)
+    n = len(calls(srv, "POST", "api/files"))
+    d.save()
+    assert pump(lambda: seen, 4)
+    assert len(calls(srv, "POST", "api/files")) == n + 1
+    body = calls(srv, "PATCH")[-1][2]
+    assert body["icon"].startswith("/files/") and body["icon"] != icon and "icon_url" not in body and e["icon"] == body["icon"]
+
+
+def test_logo_upload_fehler_nichts_gespeichert(win, srv, tmp_path, monkeypatch):
+    srv.services.clear()
+    e = bm(srv, 4, "Alt", "https://alt.example", "Arbeit", icon="paperless")
+    _auswahl(monkeypatch, _png_datei(tmp_path))
+    srv.fail["POST api/files"] = 500
+    seen = []
+    d = dialog(win, dict(e), changed=lambda: seen.append(1))
+    d.name.set_text("Neu")
+    d.up_btn.emit("clicked")
+    assert pump(lambda: getattr(d, "pending", None) and not d.busy, 4)
+    assert not d.err.get_visible()
+    d.save()
+    assert pump(lambda: d.err.get_visible(), 4)
+    pump(None, 0.3)
+    assert calls(srv, "POST", "api/files") and not calls(srv, "PATCH") and not seen
+    assert e["name"] == "Alt" and e["icon"] == "paperless"
+    assert win.get_visible_dialog() is d and d.pending and not d.busy   # Dialog bleibt offen, Logo bleibt gewaehlt
+    # neuer Versuch klappt
+    del srv.fail["POST api/files"]
+    d.save()
+    assert pump(lambda: seen, 4)
+    assert e["name"] == "Neu" and e["icon"].startswith("/files/")
+
+
 def test_loeschen_mit_rueckfrage(win, srv):
     from hlidskjalf import bookmarks as b
     e = bm(srv, 8, "Weg", "https://weg.example", "Arbeit")
@@ -240,7 +377,7 @@ def _foto(win, pfad):
     assert tex.save_to_png(pfad)
 
 
-def test_bildschirmfotos(win, srv):
+def test_bildschirmfotos(win, srv, tmp_path, monkeypatch):
     """nur mit HK_SHOT_DIR: Bildschirmfotos (Dienste mit Kontextmenue, Dialog Anlegen, Dialog Bearbeiten)"""
     import os
     out = os.environ.get("HK_SHOT_DIR")
@@ -276,3 +413,15 @@ def test_bildschirmfotos(win, srv):
     d = dialog(win, dict(srv.services[2]), cats=b.categories_of(srv.services))
     pump(None, 0.5)
     _foto(win, os.path.join(out, "linux-3366-bearbeiten.png"))
+    d.close()
+    pump(None, 0.4)
+    # 3392: gewaehltes, noch nicht hochgeladenes Logo mit Vorschau
+    from mockserver import _png
+    p = tmp_path / "vorschau.png"
+    p.write_bytes(_png((40, 120, 200, 255)))
+    _auswahl(monkeypatch, _Datei(str(p)))
+    d = dialog(win, dict(srv.services[0]), cats=b.categories_of(srv.services))
+    d.up_btn.emit("clicked")
+    pump(lambda: d.preview.get_visible(), 4)
+    pump(None, 0.5)
+    _foto(win, os.path.join(out, "linux-3392-logo-vorschau.png"))
