@@ -1844,6 +1844,7 @@ class MainWindow(Adw.ApplicationWindow):
              ("object-select-symbolic", _("Tasks"), lambda: self.show_root(("tasks",))),
              ("x-office-calendar-symbolic", _("Events"), lambda: self.show_root(("events",))),
              ("user-trash-symbolic", _("Trash"), self.trash_dialog), ("view-app-grid-symbolic", _("Services"), lambda: self.show_root(("services",))),
+             ("bookmark-new-symbolic", _("Add bookmark …"), self.add_bookmark),
              *([("saga-graph-symbolic", _("Graph"), lambda: self.show_route(("graph", "all", self.page_id())))] if graph_available() else []),
              ("view-refresh-symbolic", _("Refresh"), lambda: store.refresh()), ("go-previous-symbolic", _("Back"), self.go_back),
              ("go-next-symbolic", _("Forward"), self.go_forward), ("system-search-symbolic", _("Search in the sidebar"), self.search_sidebar),
@@ -2099,6 +2100,17 @@ class MainWindow(Adw.ApplicationWindow):
                       timeout=store.UNDO_SECONDS)
         t.connect("button-clicked", lambda *_: store.undo_delete_task(tid))
         self.toasts.add_toast(t)
+
+    def add_bookmark(self):
+        """Lesezeichen anlegen (Befehlspalette, Bereich Dienste): Adresse aus der Zwischenablage vorbelegt"""
+        from . import bookmarks
+        bookmarks.open_dialog(self, on_changed=self.bookmarks_changed)
+
+    def bookmarks_changed(self):
+        """nach Anlegen/Aendern/Loeschen: ist der Bereich Dienste offen, neu laden"""
+        reload = getattr(getattr(self, "current", None), "hk_reload", None)
+        if reload:
+            reload()
 
     def copy_text(self, s):
         Gdk.Display.get_default().get_clipboard().set(s)

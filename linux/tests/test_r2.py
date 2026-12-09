@@ -130,7 +130,7 @@ def test_n6_services_empty_state(win, srv):
     srv.services = []
     sw = services_screen(win)
     labels = lambda: [w.get_label() for w in walk(sw) if isinstance(w, Gtk.Label)]   # noqa: E731
-    msg = _("No services yet. Services and bookmarks are added in the web interface.")
+    msg = _("No services or bookmarks yet. Use “Add bookmark …” to add the first one.")
     assert pump(lambda: msg in labels(), 4), labels()
     se = next(w for w in walk(sw) if isinstance(w, Gtk.SearchEntry))
     se.set_text("xyz")

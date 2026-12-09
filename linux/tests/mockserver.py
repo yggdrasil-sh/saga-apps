@@ -131,6 +131,8 @@ class MockServer:
         self.tasks = [{"id": 1, "text": "Einkaufen", "prio": 2, "due": time.strftime("%Y-%m-%d")},
                       {"id": 2, "text": "Bericht schreiben", "prio": 1}]
         self.done_tasks = [{"id": 3, "text": "Erledigte Aufgabe", "done": True}]
+        self.bookmarks_api = True    # 3366: False = aelterer Server ohne /api/bookmarks (404)
+        self.bm_bodies = []          # 3366: zuletzt gesendete Koerper von POST/PATCH /api/bookmarks
         self.services = [{"name": "Dunkles Logo", "host": "dunkel.example.org", "url": "https://dunkel.example.org", "icon": "dark",
                           "category": "Werkzeuge"},
                          {"name": "Helles Logo", "host": "hell.example.org", "url": "https://hell.example.org", "icon": "light",
@@ -180,6 +182,57 @@ class MockServer:
         mocksiegel.init(self)                # Saga 2.5: Saga-Siegel (api/siegel, /siegel/...; Feature siegel1 setzt der Test)
         mockstd.init(self)                   # Saga 2.5: Chat-Standard
         mockstatus.init(self)                # Saga 2.6: eigener Status (Bugs-DB 2029)
+
+    def _bookmarks(self, method, parts, body):
+        """GET/POST /api/bookmarks, PATCH/DELETE /api/bookmarks/<id>; bookmarks_api=False: aelterer Server (404).
+        Lesezeichen liegen in self.services (own=True, key bm<id>) - wie auf dem echten Server in /api/services."""
+        if not self.bookmarks_api:
+            return self._reply(404, {"error": "not found"})
+        mine = [s for s in self.services if s.get("own")]
+        if len(parts) == 2 and method == "GET":
+            return self._reply(200, mine)
+        b = body if isinstance(body, dict) else {}
+        if len(parts) == 2 and method == "POST":
+            v, err = self._bm_values(b, {})
+            if err:
+                return self._reply(400, {"error": err})
+            self.next_id += 1
+            e = {"id": self.next_id, "key": f"bm{self.next_id}", "own": True, **v}
+            self.services.append(e)
+            return self._reply(200, {k: e[k] for k in ("id", "key", "name", "url", "icon", "category")})
+        cur = next((s for s in mine if len(parts) == 3 and parts[2].isdigit() and s["id"] == int(parts[2])), None)
+        if cur is None:
+            return self._reply(404, {"error": "not found"})
+        if method == "DELETE":
+            self.services.remove(cur)
+            return self._reply(200, {"ok": True})
+        if method == "PATCH":
+            v, err = self._bm_values(b, cur)
+            if err:
+                return self._reply(400, {"error": err})
+            cur.update(v)
+            return self._reply(200, {k: cur[k] for k in ("id", "key", "name", "url", "icon", "category")})
+        return self._reply(405, {"error": "method"})
+
+    def _bm_values(self, b, cur):
+        """wie _bm_input im Server: Adresse http(s), Symbol = selfh.st-Name oder /files/<24 hex>, nie icon_url"""
+        import re
+        from urllib.parse import urlparse
+        name = str(b.get("name", cur.get("name", "")) or "").strip()[:80]
+        url = str(b.get("url", cur.get("url", "")) or "").strip()
+        icon = str(b.get("icon", cur.get("icon", "")) or "").strip().lower()[:64]
+        cat = re.sub(r"\s+", " ", str(b.get("category", cur.get("category", "")) or "").strip())[:40] or "Bookmarks"
+        if url and "://" not in url:
+            url = "https://" + url
+        pu = urlparse(url)
+        if pu.scheme not in ("http", "https") or not pu.hostname:
+            return None, "Bitte eine Adresse mit http:// oder https:// angeben."
+        if icon and not (re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", icon) or re.fullmatch(r"/files/[0-9a-f]{24}", icon) or
+                         (icon.startswith("/files/") and icon == cur.get("icon")) or
+                         icon in getattr(self, "uploads", {})):
+            return None, "Symbol: nur der Name aus selfh.st/icons (z. B. nextcloud)."
+        self.bm_bodies.append(dict(b))
+        return {"name": name or pu.netloc, "url": url, "host": pu.netloc, "icon": icon, "category": cat}, None
 
     def _graph(self):
         """api/graph wie saga/graph.py: eigene Seiten, Unterseiten-Kanten, Zeilen unter Datenbanken"""
@@ -667,6 +720,8 @@ class MockServer:
             return self._reply(200, {"events": [{"summary": "Besprechung", "start": time.strftime("%Y-%m-%dT10:00:00"),
                                                  "end": time.strftime("%Y-%m-%dT11:00:00"), "color": "#e01b24; } * { color: red",
                                                  "calendar": "Arbeit"}]})
+        if parts[:2] == ["api", "bookmarks"]:                        # 3366: eigene Lesezeichen (wie saga/links.py)
+            return self._bookmarks(method, parts, body)
         if path == "api/services":
             return self._reply(200, self.services)
         if path.startswith("api/services/favicon/"):                 # Server 2.5: automatisches Symbol (icon_url)

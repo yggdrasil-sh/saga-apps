@@ -2,7 +2,7 @@
 import re
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from . import images
+from . import bookmarks, images
 from .api import client
 from .blocks import flat_button
 from .i18n import _, ngettext
@@ -738,9 +738,14 @@ def service_icon(icon, name, size=30, icon_url=None, icon_direct=None, url=None)
 def services_screen(win):
     sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vexpand=True)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=18, margin_bottom=24, margin_start=24, margin_end=24)
-    h = Gtk.Label(label=_("Services"), xalign=0)
+    head = Gtk.Box(spacing=12)
+    h = Gtk.Label(label=_("Services"), xalign=0, hexpand=True)
     h.add_css_class("title-1")
-    box.append(h)
+    head.append(h)
+    add = Gtk.Button(label=_("Add bookmark …"), valign=Gtk.Align.CENTER)
+    add.add_css_class("suggested-action")
+    head.append(add)
+    box.append(head)
     se = Gtk.SearchEntry(placeholder_text=_("Search services"), halign=Gtk.Align.START, width_chars=30)
     box.append(se)
     holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -755,7 +760,7 @@ def services_screen(win):
         shown = [s for s in data["list"] if not q or q in norm(f"{s.get('name')} {s.get('host')} {s.get('category')}")]
         if not shown and data.get("loaded"):                  # Leerzustand erklaeren (Testbericht 190)
             msg = _("No service matches “{query}”.").format(query=se.get_text().strip()) if q else \
-                _("No services yet. Services and bookmarks are added in the web interface.")
+                _("No services or bookmarks yet. Use “Add bookmark …” to add the first one.")
             lb = Gtk.Label(label=msg, xalign=0, wrap=True)
             lb.add_css_class("dim-label")
             holder.append(lb)
@@ -782,6 +787,8 @@ def services_screen(win):
                 b.set_tooltip_text(s.get("name") or "")
                 b.set_size_request(200, -1)
                 b.connect("clicked", lambda *_, u=s.get("url"): win.open_uri(u))
+                if bookmarks.bookmark_id(s) is not None:           # nur eigene Lesezeichen: Rechtsklick/Langdruck/Menue-Taste
+                    _bookmark_menu(win, b, s, lambda: data["list"], load)
                 fb.append(b)
             holder.append(fb)
     se.connect("search-changed", fill)
@@ -790,5 +797,29 @@ def services_screen(win):
         data["list"] = lst or []
         data["loaded"] = True
         fill()
-    bg(client.get, "api/services", done=got, error=lambda e: holder.append(Gtk.Label(label=str(e), css_classes=["error"])))
+
+    def load():
+        bg(client.get, "api/services", done=got, error=lambda e: holder.append(Gtk.Label(label=str(e), css_classes=["error"])))
+    add.connect("clicked", lambda *_: bookmarks.open_dialog(win, None, data["list"] if data.get("loaded") else None, load))
+    sw.hk_reload = load                                     # win.bookmarks_changed() (z. B. aus der Befehlspalette)
+    load()
     return sw
+
+
+def _bookmark_menu(win, btn, item, items, reload):
+    """Kontextmenue (Bearbeiten, Verschieben nach ..., Loeschen) per Rechtsklick, Langdruck oder Menue-Taste/Umschalt+F10"""
+    def popup(x=None, y=None):
+        pop = bookmarks.context_popover(win, btn, item, items(), reload)
+        if x is not None:
+            pop.set_pointing_to(Gdk.Rectangle(int(x), int(y), 1, 1))
+        pop.popup()
+    rc = Gtk.GestureClick(button=3)
+    rc.connect("pressed", lambda g, n, x, y: (g.set_state(Gtk.EventSequenceState.CLAIMED), popup(x, y)))
+    btn.add_controller(rc)
+    lp = Gtk.GestureLongPress(touch_only=True)
+    lp.connect("pressed", lambda g, x, y: (g.set_state(Gtk.EventSequenceState.CLAIMED), popup(x, y)))
+    btn.add_controller(lp)
+    kc = Gtk.EventControllerKey()
+    kc.connect("key-pressed", lambda c, kv, code, st: (popup(), True)[1] if kv == Gdk.KEY_Menu or
+               (kv == Gdk.KEY_F10 and st & Gdk.ModifierType.SHIFT_MASK) else False)
+    btn.add_controller(kc)

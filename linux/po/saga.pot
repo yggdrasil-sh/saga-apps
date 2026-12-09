@@ -5239,10 +5239,6 @@ msgstr ""
 msgid "No service matches “{query}”."
 msgstr ""
 
-#: hlidskjalf/dialogs.py:758
-msgid "No services yet. Services and bookmarks are added in the web interface."
-msgstr ""
-
 #: hlidskjalf/editor.py:19
 msgid "Heading 1"
 msgstr ""
@@ -9975,3 +9971,103 @@ msgid "Read in a row · longest streak: {n} day"
 msgid_plural "Read in a row · longest streak: {n} days"
 msgstr[0] ""
 msgstr[1] ""
+
+#: hlidskjalf/bookmarks.py
+msgid "This server cannot manage bookmarks. Please update the Saga server."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "This bookmark no longer exists. The list was refreshed."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "The logo is too large (at most 2 MB)."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "The logo must be a PNG, JPEG, GIF or WebP image."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Edit bookmark"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Add bookmark"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Category"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "New category …"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "New category"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Icon name (optional, e.g. nextcloud)"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Logo"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Upload logo …"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Delete bookmark …"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Own logo set"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Automatic (favicon of the site)"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Please enter a name for the new category."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Bookmark added"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Bookmark saved"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Delete bookmark?"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "“{title}” will be deleted. This cannot be undone."
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Bookmark deleted"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Moved to “{category}”"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Delete …"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "Add bookmark …"
+msgstr ""
+
+#: hlidskjalf/bookmarks.py
+msgid "No services or bookmarks yet. Use “Add bookmark …” to add the first one."
+msgstr ""
