@@ -6,7 +6,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import APP_ID, PROJECT_URL, avatars, config, images
+from . import APP_ID, PROJECT_URL, avatars, config, images, inputkind
 from .api import APIError, Cancelled, client, pkce
 from .blocks import context_menu, flat_button, menu_popover
 from .config import device_name, get_device_token, settings
@@ -463,10 +463,7 @@ class MainWindow(Adw.ApplicationWindow):
         kc.connect("key-pressed", self._key)
         self.add_controller(kc)
         # Touch: Bedienelemente, die sonst erst beim Ueberfahren mit der Maus erscheinen, dauerhaft zeigen
-        lg = Gtk.EventControllerLegacy()
-        lg.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        lg.connect("event", self._input_kind)
-        self.add_controller(lg)
+        inputkind.attach(self)
         sm = Adw.StyleManager.get_default()                 # Dunkelmodus als Klasse: helle Plakette hinter Dienst-Symbolen
         sm.connect("notify::dark", lambda m, _p: self._dark(m.get_dark()))
         self._dark(sm.get_dark())
@@ -601,21 +598,6 @@ class MainWindow(Adw.ApplicationWindow):
                 self.close()
         d.connect("response", resp)
         d.present(self)
-
-    def _input_kind(self, c, ev=None):
-        ev = ev or c.get_current_event()
-        if ev is None:
-            return False
-        t = ev.get_event_type()
-        if t in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE):
-            if not self.has_css_class("hk-touch"):
-                self.add_css_class("hk-touch")
-        elif t in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.BUTTON_PRESS) and self.has_css_class("hk-touch"):
-            dev = ev.get_device()
-            src = dev.get_source() if dev is not None else None
-            if src in (Gdk.InputSource.MOUSE, Gdk.InputSource.TOUCHPAD, Gdk.InputSource.TRACKPOINT) and not ev.get_pointer_emulated():
-                self.remove_css_class("hk-touch")
-        return False
 
     def _dark(self, on):
         (self.add_css_class if on else self.remove_css_class)("hk-dark")
