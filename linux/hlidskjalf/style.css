@@ -487,6 +487,10 @@ window.hk-dark .hk-render-stale { color: #f0a35e; }
 .hk-habit-cell { min-width: 22px; min-height: 22px; padding: 0; border-radius: 5px; }
 .hk-habit-cell.hk-on { background: alpha(#0f7b6c, 0.75); color: white; }
 .hk-up-day { font-weight: 600; margin-top: 4px; }
+.hk-rd-cover { background: alpha(currentColor, 0.10); border-radius: 4px; }
+.hk-rd-bar { min-height: 6px; }
+.hk-rd-dot { min-width: 12px; min-height: 12px; border-radius: 6px; border: 1px solid alpha(currentColor, 0.35); }
+.hk-rd-dot.hk-on { background: alpha(#0f7b6c, 0.85); border-color: transparent; }
 .hk-up-over { color: #c22a2a; }
 window.hk-dark .hk-up-over { color: #f28585; }
 .hk-tl-today { background: alpha(#c22a2a, 0.7); }

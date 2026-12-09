@@ -17,7 +17,8 @@ from .i18n import _, ngettext, ui_language
 
 KINDS = ("clock", "countdown", "progress", "metric", "quote")
 KINDS2 = {"weather": "weather1", "habit": "habit1", "upcoming": "upcoming1", "chart": "chart1",    # Etappe 2: Art -> Faehigkeit
-          "subpages": "subpages1"}                # Unterseiten als Liste/Galerie (2.5)
+          "subpages": "subpages1",                # Unterseiten als Liste/Galerie (2.5)
+          "reading": "bookorbit1"}                # Lesen (BookOrbit-Leseliste der betrachtenden Person, 2.5): Faehigkeit heisst nicht "reading1"
 FEATURES = None             # Faehigkeiten des Servers (Menge) - None: unbekannt (Etappe-2-Arten dann nicht anzeigen)
 SIZES = ("s", "m", "l")
 FMTS = ("num", "pct", "eur")
@@ -440,11 +441,87 @@ def subpages_more(n):
     return _("+ {n} more").format(n=n) if n > 0 else ""
 
 
+# --- Lesen (BookOrbit, bookorbit1) -----------------------------------------------------------------------------
+# W.data: {"state": ok|none|expired|unavailable, "show": current|goal|streak, "stale", "books": [{"id", "title", "authors",
+# "progress" 0..100, "cover": "/api/bookorbit/cover/<id>"}], "more", "goal": {"goal"|null, "done", "year"}, "streak": {...}}
+# Immer die Daten der betrachtenden Person (Server liefert sie nie zwischen Konten/Servern); Cover nur ueber den Saga-Server.
+READING_STATES = ("ok", "none", "expired", "unavailable")
+_COVER = re.compile(r"/api/bookorbit/cover/[0-9]{1,18}")
+
+
+def _int(v, lo=0):
+    n = _num(v)
+    return max(lo, int(n)) if n is not None and abs(n) < 1e9 else None
+
+
+def reading_cover(v):
+    """Coverpfad genau in der Form des Servers oder None - nie fremde Adressen"""
+    return v if isinstance(v, str) and _COVER.fullmatch(v) else None
+
+
+def reading_data(data):
+    """W.data -> {"state", "show", "stale", "books": [{"id", "title", "authors", "progress", "percent", "cover"}], "more",
+    "goal": None|{"goal", "done", "year"}, "streak": None|{"current", "longest", "last7", "days_read"}} (falsche Typen fallen weg;
+    unbekannter Zustand -> unavailable)"""
+    data = data if isinstance(data, dict) else {}
+    st = data.get("state") if data.get("state") in READING_STATES else "unavailable"
+    books = []
+    for b in data.get("books") if isinstance(data.get("books"), list) else []:
+        if not isinstance(b, dict) or _num(b.get("id")) is None:
+            continue
+        pr = _num(b.get("progress"))
+        pr = min(100.0, max(0.0, pr if pr is not None else 0.0))
+        au = [a.strip() for a in b.get("authors") if isinstance(a, str) and a.strip()] if isinstance(b.get("authors"), list) else []
+        books.append({"id": int(b["id"]), "title": html.unescape(_str(b, "title")).strip()[:200], "authors": au[:2],
+                      "progress": pr, "percent": int(round_half(pr)), "cover": reading_cover(b.get("cover"))})
+    g = data.get("goal") if isinstance(data.get("goal"), dict) else None
+    if g is not None:
+        goal = _int(g.get("goal"))
+        g = {"goal": goal if goal else None, "done": _int(g.get("done")) or 0, "year": _int(g.get("year"))}
+    s = data.get("streak") if isinstance(data.get("streak"), dict) else None
+    if s is not None:
+        l7 = [x is True for x in s.get("last7")[:7]] if isinstance(s.get("last7"), list) else []
+        s = {"current": _int(s.get("current")) or 0, "longest": _int(s.get("longest")) or 0, "last7": l7, "days_read": sum(l7)}
+    show = data.get("show") if data.get("show") in ("goal", "streak") else "current"
+    return {"state": st, "show": show, "stale": data.get("stale") is True and st == "ok", "books": books,
+            "more": _int(data.get("more")) or 0, "goal": g, "streak": s}
+
+
+def reading_content(r):
+    """Was die Karte zeigt: ("hint", state) | ("books", books, more) | ("nobooks",) | ("goal", g) | ("nogoal",) | ("streak", s)
+    | ("nostreak",)"""
+    if r["state"] != "ok":
+        return ("hint", r["state"])
+    if r["show"] == "goal":
+        return ("goal", r["goal"]) if r["goal"] else ("nogoal",)
+    if r["show"] == "streak":
+        return ("streak", r["streak"]) if r["streak"] else ("nostreak",)
+    return ("books", r["books"], r["more"]) if r["books"] else ("nobooks",)
+
+
+def reading_hint(state):
+    """Hinweistext ohne Verbindung/abgelaufen/nicht erreichbar (die App hat keine BookOrbit-Einstellungen: Weg ueber das Web)"""
+    if state == "expired":
+        return _("BookOrbit sign-in expired – please sign in again on the web (Settings → Connections → BookOrbit).")
+    if state == "unavailable":
+        return _("BookOrbit is not reachable right now.")
+    return _("Not connected to BookOrbit yet – connect it on the web under Settings → Connections → BookOrbit.")
+
+
+def reading_goal_text(g):
+    done, goal, year = g["done"], g["goal"], g["year"]
+    if goal:
+        return _("Reading goal {year}: {done} of {goal} books").format(year=year, done=done, goal=goal) if year \
+            else _("Reading goal: {done} of {goal} books").format(done=done, goal=goal)
+    return _("Read in {year} – no reading goal set in BookOrbit").format(year=year) if year \
+        else _("Read – no reading goal set in BookOrbit")
+
+
 # --- Darstellung ----------------------------------------------------------------------------------------------
 def kind_label(kind):
     return {"clock": _("Clock"), "countdown": _("Countdown"), "progress": _("Progress"), "metric": _("Metric"),
             "quote": _("Quote"), "weather": _("Weather"), "habit": _("Habits"), "upcoming": _("Upcoming"),
-            "chart": _("Chart"), "subpages": _("Subpages")}.get(kind, _("Widget"))
+            "chart": _("Chart"), "subpages": _("Subpages"), "reading": _("Reading")}.get(kind, _("Widget"))
 
 
 def error_text(err):

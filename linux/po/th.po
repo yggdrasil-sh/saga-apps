@@ -9993,3 +9993,72 @@ msgstr "ต้องใช้การยืนยันตัวตนขั้
 #: hlidskjalf/window.py
 msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
 msgstr "ผู้ดูแลระบบกำหนดให้บัญชีของคุณใช้การยืนยันตัวตนขั้นที่สอง (พาสคีย์หรือแอปยืนยันตัวตน) ตั้งค่าในเบราว์เซอร์แล้วกลับมาที่นี่ ไม่มีสิ่งใดบนอุปกรณ์นี้ถูกลบ"
+
+#: hlidskjalf/pagewidgets.py
+msgid "Reading"
+msgstr "การอ่าน"
+
+#: hlidskjalf/pwreading.py
+msgid "No book at the moment"
+msgstr "ตอนนี้ไม่มีหนังสือ"
+
+#: hlidskjalf/pwreading.py
+msgid "No reading goal available"
+msgstr "ไม่มีเป้าหมายการอ่าน"
+
+#: hlidskjalf/pwreading.py
+msgid "No reading streak available"
+msgstr "ไม่มีสถิติการอ่านต่อเนื่อง"
+
+#: hlidskjalf/pwreading.py
+msgid "Status from earlier"
+msgstr "ข้อมูลจากก่อนหน้านี้"
+
+#: hlidskjalf/pagewidgets.py
+msgid "BookOrbit sign-in expired – please sign in again on the web (Settings → Connections → BookOrbit)."
+msgstr "การเข้าสู่ระบบ BookOrbit หมดอายุ – โปรดเข้าสู่ระบบใหม่บนเว็บ (การตั้งค่า → การเชื่อมต่อ → BookOrbit)"
+
+#: hlidskjalf/pagewidgets.py
+msgid "BookOrbit is not reachable right now."
+msgstr "ตอนนี้ไม่สามารถเข้าถึง BookOrbit ได้"
+
+#: hlidskjalf/pagewidgets.py
+msgid "Not connected to BookOrbit yet – connect it on the web under Settings → Connections → BookOrbit."
+msgstr "ยังไม่ได้เชื่อมต่อกับ BookOrbit – เชื่อมต่อบนเว็บที่ การตั้งค่า → การเชื่อมต่อ → BookOrbit"
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Reading goal {year}: {done} of {goal} books"
+msgstr "เป้าหมายการอ่านปี {year}: {done} จาก {goal} เล่ม"
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Reading goal: {done} of {goal} books"
+msgstr "เป้าหมายการอ่าน: {done} จาก {goal} เล่ม"
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Read in {year} – no reading goal set in BookOrbit"
+msgstr "อ่านในปี {year} – ไม่ได้ตั้งเป้าหมายการอ่านใน BookOrbit"
+
+#: hlidskjalf/pagewidgets.py
+msgid "Read – no reading goal set in BookOrbit"
+msgstr "อ่านแล้ว – ไม่ได้ตั้งเป้าหมายการอ่านใน BookOrbit"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} วัน"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "Last 7 days: read on {n} day"
+msgid_plural "Last 7 days: read on {n} days"
+msgstr[0] "7 วันที่ผ่านมา: อ่าน {n} วัน"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "Read in a row · longest streak: {n} day"
+msgid_plural "Read in a row · longest streak: {n} days"
+msgstr[0] "อ่านต่อเนื่อง · สถิติยาวที่สุด: {n} วัน"

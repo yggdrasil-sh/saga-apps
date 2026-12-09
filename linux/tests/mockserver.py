@@ -293,7 +293,7 @@ class MockServer:
             if "subpages" in getattr(self, "unsupported_kinds", ()):       # fremde Seite: Ursprungsserver ohne wsubpages1
                 return None
             return dict(self.widget_values[bid]) if bid in self.widget_values else self._subpages_value(n or {"id": None}, cfg)
-        if bid in self.widget_values and kind in ("weather", "habit", "upcoming", "chart"):     # 2.5 Etappe 2 (feste Antworten)
+        if bid in self.widget_values and kind in ("weather", "habit", "upcoming", "chart", "reading"):     # 2.5 Etappe 2 (feste Antworten)
             return dict(self.widget_values[bid])
         if kind not in ("progress", "metric", "quote") or (kind == "progress" and cfg.get("src") != "db"):
             return None
@@ -692,7 +692,7 @@ class MockServer:
             return self._public_name(method, body or {}) if self.publish_api else self._reply(404, {"error": "not found"})
         if path.startswith("api/settings"):
             return self._reply(200, {})
-        if path.startswith(("files/", "covers/", "api/fed/files/")):
+        if path.startswith(("files/", "covers/", "api/fed/files/", "api/bookorbit/cover/")):
             self.file_log.append(path + ("?w=" + q["w"] if q.get("w") else ""))
             up = getattr(self, "uploads", {}).get("/" + path.split("?")[0])
             if not up and path.startswith("covers/") and any(c.get("url") == "/" + path for c in self.covers if isinstance(c, dict)):

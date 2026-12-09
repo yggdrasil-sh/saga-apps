@@ -10351,3 +10351,75 @@ msgstr "Ein zweiter Faktor ist erforderlich."
 #: hlidskjalf/window.py
 msgid "Your administrator requires a second factor (passkey or authenticator app) for your account. Set it up in the browser, then come back here. Nothing on this device was deleted."
 msgstr "Dein Admin verlangt für dein Konto einen zweiten Faktor (Passkey oder Authenticator-App). Richte ihn im Browser ein und komm danach hierher zurück. Auf diesem Gerät wurde nichts gelöscht."
+
+#: hlidskjalf/pagewidgets.py
+msgid "Reading"
+msgstr "Lesen"
+
+#: hlidskjalf/pwreading.py
+msgid "No book at the moment"
+msgstr "Gerade kein Buch"
+
+#: hlidskjalf/pwreading.py
+msgid "No reading goal available"
+msgstr "Kein Leseziel verfügbar"
+
+#: hlidskjalf/pwreading.py
+msgid "No reading streak available"
+msgstr "Keine Lesesträhne verfügbar"
+
+#: hlidskjalf/pwreading.py
+msgid "Status from earlier"
+msgstr "Stand von vorhin"
+
+#: hlidskjalf/pagewidgets.py
+msgid "BookOrbit sign-in expired – please sign in again on the web (Settings → Connections → BookOrbit)."
+msgstr "BookOrbit-Anmeldung abgelaufen – bitte im Web neu anmelden (Einstellungen → Verbindungen → BookOrbit)."
+
+#: hlidskjalf/pagewidgets.py
+msgid "BookOrbit is not reachable right now."
+msgstr "BookOrbit ist gerade nicht erreichbar."
+
+#: hlidskjalf/pagewidgets.py
+msgid "Not connected to BookOrbit yet – connect it on the web under Settings → Connections → BookOrbit."
+msgstr "Noch nicht mit BookOrbit verbunden – im Web unter Einstellungen → Verbindungen → BookOrbit verbinden."
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Reading goal {year}: {done} of {goal} books"
+msgstr "Leseziel {year}: {done} von {goal} Büchern"
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Reading goal: {done} of {goal} books"
+msgstr "Leseziel: {done} von {goal} Büchern"
+
+#: hlidskjalf/pagewidgets.py
+#, python-brace-format
+msgid "Read in {year} – no reading goal set in BookOrbit"
+msgstr "Gelesen im Jahr {year} – kein Leseziel in BookOrbit gesetzt"
+
+#: hlidskjalf/pagewidgets.py
+msgid "Read – no reading goal set in BookOrbit"
+msgstr "Gelesen – kein Leseziel in BookOrbit gesetzt"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} Tag"
+msgstr[1] "{n} Tage"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "Last 7 days: read on {n} day"
+msgid_plural "Last 7 days: read on {n} days"
+msgstr[0] "Letzte 7 Tage: an {n} Tag gelesen"
+msgstr[1] "Letzte 7 Tage: an {n} Tagen gelesen"
+
+#: hlidskjalf/pwreading.py
+#, python-brace-format
+msgid "Read in a row · longest streak: {n} day"
+msgid_plural "Read in a row · longest streak: {n} days"
+msgstr[0] "In Folge gelesen · längste Strähne: {n} Tag"
+msgstr[1] "In Folge gelesen · längste Strähne: {n} Tage"

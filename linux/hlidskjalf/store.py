@@ -165,6 +165,8 @@ class Store(GObject.Object):
         shutil.rmtree(config.CACHE_DIR, ignore_errors=True)
         from . import favicon                              # 2.5: direkt geladene Lesezeichen-Favicons (Speicher; Platte oben)
         favicon.forget_memory()
+        from . import pwreading                            # 2.5 BookOrbit: Cover sind persoenlich (Konto/Server gewechselt)
+        pwreading.forget()
         for d in (config.CACHE_DIR, os.path.join(config.CACHE_DIR, "files")):
             os.makedirs(d, mode=0o700, exist_ok=True)
             os.chmod(d, 0o700)

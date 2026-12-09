@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Linux: Widget „Lesen“ (BookOrbit-Leseliste) wird angezeigt (3364):** Statt „Widget – a newer app version is needed“ zeigt die App das
+  Widget mit Cover, Titel, Autor und Fortschritt (Varianten Gerade am Lesen, Leseziel, Lesesträhne; leer und ohne Verbindung mit Hinweis).
+  Voraussetzung ist die Server-Fähigkeit `bookorbit1`; ältere Server zeigen weiter den Hinweis. Die Daten sind immer die der betrachtenden
+  Person, die Cover kommen über den Saga-Server und liegen nur im Speicher (nie im gemeinsamen Bilder-Zwischenspeicher auf der Platte,
+  beim Abmelden/Kontowechsel vergessen). Reihe `linux/tests/test_lesen_widget.py`.
+
 - **Raumdisplay: „+N weitere“ in der Kachel „Zuhause“ ist antippbar:** Was in der Kachel nicht mehr in ganzen Reihen Platz hat, stand bisher
   nur als Zahl im Kopf. Die Zahl ist jetzt ein Knopf (mind. 48 px hoch): Tippen zeigt alle Geräte in einer Ansicht über dem Ruhezustand,
   mit denselben Kacheln und derselben Bedienung wie in der Kachel (Knöpfe lösen genau einmal aus, Werte stehen als Anzeige da). Zurück

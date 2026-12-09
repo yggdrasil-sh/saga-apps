@@ -157,6 +157,9 @@ class WidgetCard(Gtk.Box):
             self.extra.append(pwcard2.upcoming_box(d, open_note=lambda n: self.view.win.show_page(n)))
         elif k == "chart":
             self.extra.append(pwcard2.chart_box(d))
+        elif k == "reading":
+            from .pwreading import reading_box
+            self.extra.append(reading_box(self.spec, d))
         elif k == "subpages":
             from .pwsubpages import subpages_box
             nid = self.view.id
