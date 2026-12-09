@@ -210,7 +210,6 @@ def test_error_widget(win, srv):
 
 
 def test_old_server_without_capability_shows_hint(win, srv):
-    from hlidskjalf import pagewidgets as pw
     _setup(srv, {"state": "ok", "books": _books(1)}, with_feature=False)
     v = _open(win)
     card = _card(v)
@@ -223,7 +222,7 @@ def test_covers_are_personal_not_on_disk_and_forgotten(win, srv):
     from hlidskjalf import config, pwreading
     from hlidskjalf.store import store
     _setup(srv, {"state": "ok", "show": "current", "books": _books(2)})
-    v = _open(win)
+    _open(win)
     assert pump(lambda: len(pwreading._MEM) == 2, 5)
     disk = os.path.join(config.CACHE_DIR, "files")
     assert not [f for f in os.listdir(disk) if "bookorbit" in f]                # nie im gemeinsamen Platten-Zwischenspeicher
@@ -260,7 +259,7 @@ def test_shots(win, srv):
     win.set_default_size(1300, 1100)
     for scheme, name in ((Adw.ColorScheme.FORCE_LIGHT, "hell"), (Adw.ColorScheme.FORCE_DARK, "dunkel")):
         Adw.StyleManager.get_default().set_color_scheme(scheme)
-        v = _open(win)
+        _open(win)
         pump(None, 1.2)
         shot(win, os.path.join(out, f"lesen-{name}.png"))
     Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)

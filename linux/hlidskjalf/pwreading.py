@@ -131,8 +131,14 @@ class Cover(Gtk.Widget):
 
 
 def _cover_destroy(c, *_):
-    if c.child is not None:
-        c.child.unparent()
+    # wie pwsubpages._thumb_destroy: Kinder ueber GTK loesen, Python-Feld nur am lebenden Wrapper (frischer Wrapper im
+    # Abbau hat kein "child" -> sonst AttributeError im Signal und das Kind bliebe haengen)
+    ch = c.get_first_child()
+    while ch is not None:
+        nxt = ch.get_next_sibling()
+        ch.unparent()
+        ch = nxt
+    if getattr(c, "child", None) is not None:
         c.child = None
 
 
