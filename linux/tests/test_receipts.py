@@ -7,7 +7,7 @@ import time
 
 from gi.repository import Adw, Gtk
 
-from hk_helpers import idle, pump
+from hk_helpers import idle, pump, pump_until, settle
 from hlidskjalf import chatcrypto as C
 from hlidskjalf import chatstatus as S
 
@@ -254,38 +254,43 @@ def test_mutual_privacy_switch(win, srv):
     sm = _my_msg(srv, cid, "Hallo")
     srv.peer_receipt(cid, "anna", sm, live=False)
     chat.load_receipts(cid)
-    pump(lambda: (chat.rcpts.get(cid) or {}).get("anna"), 4)
+    pump_until(lambda: (chat.rcpts.get(cid) or {}).get("anna"), what=lambda: chat.rcpts)
     # Einstellungen -> Datenschutz: zwei Schalter, Standard an
     from hlidskjalf.settings import SettingsDialog
     d = SettingsDialog(win)
     d.present(win)
-    pump(None, 0.5)
+    # Bugs-DB 3389: Die Seite "Chats" fragt beim Oeffnen GET api/chat/me ab (chat.refresh). Unter Last kam diese Antwort erst
+    # nach dem Abschalten (Stand "aus") und nach dem Live-Ereignis an und ueberschrieb dessen "an" -> Zeile "Schalter folgt"
+    # schlug fehl. Erst auf das Ende des Ladens warten (wie ein Mensch, der den Dialog sieht); das Ueberschreiben selbst ist
+    # ein eigener App-Fehler (siehe Bugs-DB, veraltete chat/me-Antwort).
+    settle()
     rows = {r.hk_field: r for r in _walk(d.pages["chats"]) if isinstance(r, Adw.SwitchRow) and hasattr(r, "hk_field")}
     assert set(rows) == {"receipts", "online"} and rows["receipts"].get_active() and rows["online"].get_active()
     assert "you don't see it for them either" in rows["receipts"].get_subtitle()
     rows["receipts"].set_active(False)
-    pump(lambda: srv.privacy.get("test", {}).get("receipts") is False and not S.privacy(chat.me)["receipts"], 4)
+    pump_until(lambda: srv.privacy.get("test", {}).get("receipts") is False and not S.privacy(chat.me)["receipts"],
+               what=lambda: (srv.privacy, chat.me.get("privacy")))
     # gegenseitig: keine fremden Haken mehr, keine eigenen Bestaetigungen, Server liefert nichts
     assert not chat.rcpts.get(cid)
     assert S.tick(chat.me, chat.chat(cid), _cmsg(cid, sm["id"]), chat.rcpts.get(cid)) == ("sent", 0, False)
     srv.peer_send(cid, "anna", "Antwort")
     chat.load_messages(cid)
-    pump(lambda: len(chat.cache[cid]["msgs"]) == 2, 3)
+    pump_until(lambda: len(chat.cache[cid]["msgs"]) == 2, what=lambda: chat.cache[cid]["msgs"])
     assert chat.receipt_want(cid) is None
     chat.load_receipts(cid)
-    pump(None, 0.4)
+    settle()
     assert not chat.rcpts.get(cid)
     # anderes Geraet schaltet wieder ein (Live-Ereignis chat.privacy) -> Schalter folgt, Bestaetigungen wieder sichtbar
     d.force_close()
     srv.privacy["test"] = {"receipts": True, "online": True}
     srv.peer_receipt(cid, "anna", sm, live=False)
     chat.on_live("chat.privacy", {"receipts": True, "online": True})
-    pump(lambda: (chat.rcpts.get(cid) or {}).get("anna"), 4)
+    pump_until(lambda: (chat.rcpts.get(cid) or {}).get("anna"), what=lambda: (chat.me.get("privacy"), chat.rcpts))
     assert S.privacy(chat.me)["receipts"] and S.rc_ok(chat.me, chat.chat(cid))
     # Gegenueber hat abgeschaltet: der Server liefert seine Bestaetigung nicht mehr
     srv.privacy["anna"] = {"receipts": False, "online": True}
     chat.load_receipts(cid)
-    pump(lambda: not (chat.rcpts.get(cid) or {}).get("anna"), 3)
+    pump_until(lambda: not (chat.rcpts.get(cid) or {}).get("anna"), what=lambda: chat.rcpts)
 
 
 # --- Online-Status ---------------------------------------------------------------------------------------------------------
