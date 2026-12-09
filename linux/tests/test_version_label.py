@@ -229,7 +229,7 @@ def test_set_version_pflegt_metainfo(tmp_path):
         pytest.skip("tools/set-version.sh fehlt (nur linux/ vorhanden)")
     r = tmp_path / "repo"
     for rel in ("VERSION", "tools/set-version.sh", "ios/project.yml", "linux/hlidskjalf/__init__.py",
-                "linux/data/io.github.yggdrasil_sh.Saga.metainfo.xml"):
+                "raum/saga_raum/__init__.py", "linux/data/io.github.yggdrasil_sh.Saga.metainfo.xml"):
         (r / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(os.path.join(ROOT, rel), r / rel)
     env = dict(os.environ, PATH="/usr/bin:/bin")                 # ohne xcodegen
