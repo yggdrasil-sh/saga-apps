@@ -4,7 +4,7 @@ import json
 
 from gi.repository import Gtk
 
-from hk_helpers import idle, pump
+from hk_helpers import idle, pump, pump_until
 
 
 def _walk(w):
@@ -102,16 +102,20 @@ def test_linkify_markup():
 
 # --- Seitenleiste ---------------------------------------------------------------------------------------------
 def test_write_reply_resolve_and_show_resolved(win, srv):
+    # Bugs-DB 3393: auf den angezeigten Zustand warten, nicht auf feste Zeiten - unter Last (zwei Gesamtlaeufe parallel) kam das
+    # Neuladen nach dem Senden bzw. Erledigen erst nach Ablauf der Wartezeit an (IndexError bei "Reply", fehlender Text)
     v = _open(win, 1)
+    pump_until(lambda: v.doc.fetched, what="Seite nicht geladen")
     assert not win.cm_btn.get_visible()                                       # keine offenen Unterhaltungen
     p = _panel(win, v)
+    pump_until(lambda: p.s.loaded, what="Kommentare nicht geladen")
     assert v.comments_open and win.cm_btn.get_visible()
     assert "No comments yet. Comment on a paragraph with 💬 in the right margin, or write a comment on the whole page below." in _labels(p)
     p.composer.buf.set_text("Reicht das Budget? https://example.org/holz")
     p.composer.send()
-    assert pump(lambda: len(srv.comments) == 1, 5)
+    pump_until(lambda: len(srv.comments) == 1, what=lambda: srv.comments)
+    pump_until(lambda: "Full page" in _labels(p) and win.cm_content.get_label() == "1", what=lambda: _labels(p))
     idle()
-    pump(lambda: p.s.threads, 3)
     assert srv.comments[0]["block_id"] == "" and srv.comments[0]["body"].startswith("Reicht das Budget?")
     assert "Full page" in _labels(p) and "You" in _labels(p)
     assert win.cm_content.get_label() == "1" and win.cm_btn.get_tooltip_text() == "1 open thread"
@@ -122,22 +126,23 @@ def test_write_reply_resolve_and_show_resolved(win, srv):
     p_reply = next(c for c in _walk(p.list) if c.__class__.__name__ == "Composer")
     p_reply.buf.set_text("Ja, mit Lärche")
     p_reply.send()
-    assert pump(lambda: len(srv.comments) == 2, 5)
+    pump_until(lambda: len(srv.comments) == 2, what=lambda: srv.comments)
+    pump_until(lambda: p.s.threads and len(p.s.threads[0].get("comments") or []) == 2, what=lambda: p.s.threads)
     idle()
     assert srv.comments[1]["thread_id"] == srv.comments[0]["id"]
     # Erledigt: Unterhaltung verschwindet, Schalter "Erledigte zeigen" erscheint
     _buttons(p, "✓ Resolve")[0].emit("clicked")
-    assert pump(lambda: srv.comments[0]["resolved_at"], 5)
-    pump(lambda: not p.s.open(), 3)
+    pump_until(lambda: srv.comments[0]["resolved_at"], what="nicht erledigt")
+    # erst das Neuladen bringt "1 resolved" (lokal ist die Unterhaltung schon vorher zu)
+    pump_until(lambda: "No open comments · 1 resolved" in _labels(p) and "Show resolved" in _labels(p), what=lambda: _labels(p))
     idle()
-    assert "No open comments · 1 resolved" in _labels(p) and "Show resolved" in _labels(p)
+    assert not p.s.open()
     assert not win.cm_btn.get_visible() or win.cm_content.get_label() == ""
     sw = next(w for w in _walk(p.list) if isinstance(w, Gtk.Switch))
     sw.set_active(True)
-    pump(lambda: p.s.resolved and p.s.threads, 5)
+    pump_until(lambda: "✓ Resolved by you" in _labels(p) and "2 comments" in _labels(p), what=lambda: _labels(p))   # zugeklappt
     idle()
-    labels = _labels(p)
-    assert "✓ Resolved by you" in labels and "2 comments" in labels             # zugeklappt
+    assert p.s.resolved and p.s.threads
     v.hide_comments()
     assert not v.comments_open
 
