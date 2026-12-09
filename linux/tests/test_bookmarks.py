@@ -292,6 +292,40 @@ def test_logo_upload_fehler_nichts_gespeichert(win, srv, tmp_path, monkeypatch):
     assert e["name"] == "Neu" and e["icon"].startswith("/files/")
 
 
+def test_logo_hochgeladen_speichern_scheitert_kein_zweiter_upload(win, srv, tmp_path, monkeypatch):
+    srv.services.clear()
+    e = bm(srv, 5, "Alt", "https://alt.example", "Arbeit", icon="paperless")
+    _auswahl(monkeypatch, _png_datei(tmp_path))
+    seen = []
+    d = dialog(win, dict(e), changed=lambda: seen.append(1))
+    d.up_btn.emit("clicked")
+    assert pump(lambda: getattr(d, "pending", None) and not d.busy, 4)
+    srv.fail["PATCH api/bookmarks/5"] = 500
+    d.save()
+    assert pump(lambda: d.err.get_visible() and not d.busy, 4)
+    assert len(calls(srv, "POST", "api/files")) == 1 and e["icon"] == "paperless" and not seen
+    assert not d.pending and d.logo.startswith("/files/")          # hochgeladene Adresse gemerkt
+    del srv.fail["PATCH api/bookmarks/5"]
+    d.save()
+    assert pump(lambda: seen, 4)
+    assert len(calls(srv, "POST", "api/files")) == 1 and e["icon"] == d.logo
+
+
+def test_logo_auswahl_dann_entfernen(win, srv, tmp_path, monkeypatch):
+    srv.services.clear()
+    e = bm(srv, 6, "Alt", "https://alt.example", "Arbeit", icon="/files/" + "a" * 24)
+    _auswahl(monkeypatch, _png_datei(tmp_path))
+    seen = []
+    d = dialog(win, dict(e), changed=lambda: seen.append(1))
+    d.up_btn.emit("clicked")
+    assert pump(lambda: getattr(d, "pending", None) and not d.busy, 4)
+    d.rm_btn.emit("clicked")
+    assert not d.pending and not d.logo and not d.preview.get_visible() and d.sym.get_sensitive()
+    d.save()
+    assert pump(lambda: seen, 4)
+    assert not calls(srv, "POST", "api/files") and calls(srv, "PATCH")[-1][2]["icon"] == ""
+
+
 def test_loeschen_mit_rueckfrage(win, srv):
     from hlidskjalf import bookmarks as b
     e = bm(srv, 8, "Weg", "https://weg.example", "Arbeit")
