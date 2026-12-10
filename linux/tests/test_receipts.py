@@ -3,6 +3,7 @@ Gruppen mit Zaehler und "Gelesen von", Senden nur bei sichtbarer Nachricht (gebu
 und signiert wie im Vertrag, ungueltige Bestaetigungen ignoriert, Gegenseitigkeit (eigene Einstellung aus), Abo des
 Online-Status (nur Sichtbares, erneuern, abmelden), aeltere Server (alles ausgeblendet), Oberflaeche."""
 import json
+import threading
 import time
 
 from gi.repository import Adw, Gtk
@@ -291,6 +292,64 @@ def test_mutual_privacy_switch(win, srv):
     srv.privacy["anna"] = {"receipts": False, "online": True}
     chat.load_receipts(cid)
     pump_until(lambda: not (chat.rcpts.get(cid) or {}).get("anna"), what=lambda: chat.rcpts)
+
+
+def _slow_me(srv):
+    """GET api/chat/me: Der Server berechnet die Antwort sofort (alter Stand), liefert sie aber erst nach gate.set() aus.
+    -> (hit, gate): hit wird gesetzt, sobald die Antwort berechnet ist"""
+    hit, gate = threading.Event(), threading.Event()
+    orig = srv.handle
+
+    def handle(method, url, *a, **k):
+        r = orig(method, url, *a, **k)
+        if method == "GET" and "api/chat/me" in url and not hit.is_set():
+            hit.set()
+            gate.wait(15)
+        return r
+    srv.handle = handle
+    return hit, gate
+
+
+def test_slow_me_does_not_undo_own_privacy_change(win, srv):
+    """Bugs-DB 3400: Eine langsame Antwort von GET api/chat/me (Einstellungen oeffnen) darf den Datenschutz-Stand nicht mit dem
+    alten ueberschreiben, wenn er sich unterwegs aendert (eigener Schalter)."""
+    from hlidskjalf.chat import chat
+    _ready(srv)
+    settle()
+    hit, gate = _slow_me(srv)
+    try:
+        chat.refresh()
+        pump_until(hit.is_set, 10, "GET api/chat/me kam nicht an")
+        chat.set_privacy("receipts", False)                   # waehrend die alte Antwort noch unterwegs ist
+        pump_until(lambda: srv.privacy.get("test", {}).get("receipts") is False and not S.privacy(chat.me)["receipts"], 10,
+                   "eigene Aenderung nicht lokal angewendet")
+        gate.set()
+        settle()
+        assert S.privacy(chat.me)["receipts"] is False
+    finally:
+        gate.set()
+        del srv.handle
+
+
+def test_slow_me_does_not_undo_live_privacy_event(win, srv):
+    """dasselbe fuer das Live-Ereignis chat.privacy (anderes Geraet), der Rest von me kommt aus der Antwort"""
+    from hlidskjalf.chat import chat
+    _ready(srv)
+    settle()
+    hit, gate = _slow_me(srv)
+    try:
+        chat.refresh()
+        pump_until(hit.is_set, 10, "GET api/chat/me kam nicht an")
+        srv.privacy["test"] = {"receipts": True, "online": False}
+        chat.on_live("chat.privacy", {"receipts": True, "online": False})
+        assert S.privacy(chat.me) == {"receipts": True, "online": False}
+        gate.set()
+        settle()
+        assert S.privacy(chat.me) == {"receipts": True, "online": False}
+        assert chat.me.get("identity")                        # Rest von me ist uebernommen
+    finally:
+        gate.set()
+        del srv.handle
 
 
 # --- Online-Status ---------------------------------------------------------------------------------------------------------
