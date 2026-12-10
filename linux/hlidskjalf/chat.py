@@ -750,6 +750,7 @@ class ChatState(GObject.Object):
     def clear(self):
         self.status = "unknown"
         self.me = None
+        self._privacy_gen = 0                             # zaehlt lokale Aenderungen des Datenschutz-Stands (Bugs-DB 3400)
         self.keys = None
         self.chats = []
         self._chats_at = 0.0       # letzte geladene Chat-Liste (monotonic)
@@ -836,6 +837,7 @@ class ChatState(GObject.Object):
             self.emit("changed")
             return
         srv = config.settings.server
+        gen = self._privacy_gen                           # Stand beim Start: aendert er sich unterwegs, ist "privacy" der Antwort veraltet
 
         def work():
             _secret()                                     # Schluesselbund-Dienst pruefen (D-Bus, nur im Hintergrund)
@@ -853,7 +855,10 @@ class ChatState(GObject.Object):
             if srv != config.settings.server:
                 return
             self.server = srv
+            keep = self.me.get("privacy") if gen != self._privacy_gen and isinstance(self.me, dict) else None
             self.me = me if isinstance(me, dict) else {}
+            if keep is not None:                          # eigene Aenderung / Live-Ereignis kam waehrend des Abrufs: neuer als die Antwort
+                self.me["privacy"] = keep
             self.limits = self.me.get("limits") or {}
             ident = self.me.get("identity")
             mine = {d["id"]: d for d in self.me.get("devices") or [] if isinstance(d, dict) and d.get("id")}
@@ -1812,6 +1817,7 @@ class ChatState(GObject.Object):
         if not isinstance(self.me, dict):
             return
         old = S.privacy(self.me)
+        self._privacy_gen += 1
         self.me["privacy"] = {"receipts": p.get("receipts") is not False, "online": p.get("online") is not False}
         new = S.privacy(self.me)
         self.rcpts, self.rc_sent = {}, {}
@@ -1880,6 +1886,7 @@ class ChatState(GObject.Object):
                 return
             if j.get("enabled") is False and S.privacy(self.me)["online"] and isinstance(self.me, dict):
                 # (2.6) Online-Status anderswo abgeschaltet: das Abo laeuft fuer den eigenen Status weiter (kein neues Abo)
+                self._privacy_gen += 1
                 self.me["privacy"] = dict(S.privacy(self.me), online=False)
                 self.emit("changed")
             got = j.get("users") if isinstance(j.get("users"), dict) and j.get("enabled") is not False else {}
