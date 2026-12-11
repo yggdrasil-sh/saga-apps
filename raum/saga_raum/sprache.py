@@ -621,6 +621,8 @@ class Sprachkette:
         self.senden({"cmd": "verwerfen"})
         self._mess["stt_s"] = round(time.monotonic() - t0, 3)
         text = _s(r.get("text"), TEXT_MAX)
+        if info.get("wach") is True:            # 3473: Ergebnis der Wake-Word-Aufnahme, nur die Wortzahl, nie der Text
+            self.log(f"saga-raum: Text nach Wake Word (Saga): woerter={len(text.split())}")
         if not text:
             if self._aufn_folge:
                 self.senden({"cmd": "abbrechen"})

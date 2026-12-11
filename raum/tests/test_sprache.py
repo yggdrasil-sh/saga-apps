@@ -1915,3 +1915,242 @@ def test_kette_wachwort_von_saga_an_rechner_und_modelle_an_saga():
             d.jetzt_abfragen()
             await warte_bis(lambda: ra.letzte("einstellen")[-1].get("wachwort") == "", was="Standard")
     run(t())
+
+
+# --- 3473: Messung der Wake-Word-Ausloesungen (nur Journal, kein Verhalten) ---------------------------------------
+ALT_MUSTER = r"Wake Word \(([\d.]+)\)"                         # so greift die vorhandene Auswertung auf die Zeile
+
+
+def _felder(zeile):
+    """schluessel=wert-Paare einer Messzeile -> dict (Werte als Text)."""
+    return dict(t.split("=", 1) for t in zeile.split() if "=" in t)
+
+
+class VadAttrappe:
+    def __init__(self, probs=None, fehler=None):
+        self.probs, self.fehler, self.aufrufe = probs, fehler, []
+
+    def wahrscheinlichkeiten(self, audio):
+        self.aufrufe.append(audio)
+        if self.fehler:
+            raise self.fehler
+        return np.array(self.probs if self.probs is not None else [0.1] * (len(audio) // 512 + 1), dtype=np.float32)
+
+
+def test_wach_zeile_format_ringpuffer_und_alte_auswertung():
+    import re
+    scores = [0.0] * 6 + [0.31, 0.1, 0.35, 0.5, 0.75, 0.92]
+    vad = VadAttrappe(probs=[0.1, 0.9, 0.6, 0.2])
+    ton = [np.full(rahmen.BLOCK, 3000, dtype=np.int16)] * rmod.WACH_TON
+    z = rmod.wach_zeile(0.92, scores, [1000.0] * 12, [100.0] * 40, ton, vad)
+    assert z.startswith("saga-raum-rechner: Wake Word (0.92) ")
+    assert re.search(ALT_MUSTER, z).group(1) == "0.92"             # alte Auswertung liest weiter den Score
+    f = _felder(z)
+    assert f["anstieg"] == "4"                                     # 0.35, 0.5, 0.75, 0.92 direkt bis zur Ausloesung
+    assert f["ueber03"] == "5" and f["max1s"] == "0.92"
+    assert f["verlauf"] == "0.31,0.10,0.35,0.50,0.75,0.92"
+    assert f["pegel_db"] == "-30" and f["grund_db"] == "-50"      # 20*log10(1000/32768), 20*log10(100/32768)
+    assert f["vad_max"] == "0.90" and f["vad_mittel"] == "0.45" and f["vad_s"] == "0.06"   # 2 Fenster >= 0,5 = 64 ms
+    assert int(f["vad_ms"]) >= 0
+    a = vad.aufrufe[-1]                                            # 1,5 s float32 -1..1 fuer Silero
+    assert a.dtype == np.float32 and len(a) == rmod.WACH_TON * rahmen.BLOCK and abs(float(a.max()) - 3000 / 32768) < 1e-6
+    assert 1.5 <= len(a) / rahmen.PCM_RATE <= 1.6 and 0.9 <= rmod.WACH_VERLAUF * rmod.BLOCK_S <= 1.0
+    # Ausreisser aus dem Nichts, Stille, ohne VAD
+    z = rmod.wach_zeile(0.55, [0.0] * 11 + [0.55], [0.0] * 12, [0.0] * 40, ton, None)
+    f = _felder(z)
+    assert f["anstieg"] == "1" and f["ueber03"] == "1" and f["pegel_db"] == "-90" and f["grund_db"] == "-90"
+    assert f["vad"] == "-" and "vad_max" not in f
+    # leere Puffer (gleich nach dem Laden) brechen nichts
+    f = _felder(rmod.wach_zeile(0.6, [], [], [], [], VadAttrappe()))
+    assert f == {"anstieg": "0", "max1s": "-", "ueber03": "0", "verlauf": "-", "pegel_db": "-", "grund_db": "-", "vad": "-"}
+
+
+def test_wach_zeile_vad_fehler_und_unsinn_ergibt_vad_strich():
+    ton = [np.zeros(rahmen.BLOCK, dtype=np.int16)] * 3
+    for vad in (VadAttrappe(fehler=RuntimeError("onnx")), VadAttrappe(probs=[]), VadAttrappe(probs=[0.2, float("nan")])):
+        z = rmod.wach_zeile(0.7, [0.7], [10.0], [10.0], ton, vad)
+        assert _felder(z)["vad"] == "-" and z.startswith("saga-raum-rechner: Wake Word (0.70) ")
+
+
+def test_rechner_wach_messung_im_journal_ohne_text():
+    """Je Ausloesung eine Zeile mit Merkmalen (nach dem Piep), danach das Ergebnis: Wortzahl, nie der Text."""
+    vad = VadAttrappe()
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.m.vad = vad
+        speisen(r, uhr, [block(laut=500)] * 30 + [block(WACH)])
+        assert steuer.evs("wach") and r.zustand == "ton"
+        assert helfer.evs("spielen", "cmd")                        # Piep ist raus, bevor gemessen wurde
+        z = [x for x in logs if "Wake Word (" in x]
+        assert len(z) == 1 and z[0].startswith("saga-raum-rechner: Wake Word (0.90) ")
+        f = _felder(z[0])
+        assert f["anstieg"] == "1" and f["ueber03"] == "1" and f["max1s"] == "0.90"
+        assert len(f["verlauf"].split(",")) == rmod.WACH_VERLAUF_LOG
+        assert f["vad_max"] == "0.10" and len(vad.aufrufe) == 1    # VAD genau einmal, nur beim Ausloesen
+        assert len(vad.aufrufe[0]) == rmod.WACH_TON * rahmen.BLOCK  # Ringpuffer: nur die letzten ~1,5 s
+        assert -50 < int(f["pegel_db"]) < -30
+        fertig_melden(r, helfer)
+        uhr.t += 0.2
+        aeusserung(r, uhr, sek=1.0, stille=1.6)
+        assert steuer.evs("text")[-1]["text"] == "wie spät ist es"
+        e = [x for x in logs if "Text nach Wake Word" in x]
+        assert e == ["saga-raum-rechner: Text nach Wake Word: woerter=4 dauer=" + f"{steuer.evs('text')[-1]['dauer']:.2f}"]
+        assert not any("spät" in x for x in logs)
+        assert len(vad.aufrufe) == 1                               # Aufnahme und Erkennung rechnen kein VAD
+        # zurueck im Lauschen: Puffer leer, die naechste Messung beginnt neu
+        r.befehl({"cmd": "abbrechen"})
+        assert r.zustand == "lauschen" and not r._scores and not r._ton and not r._pegel_1s
+
+
+def test_rechner_wach_messung_nichts_gehoert_und_kennzahlen_von_whisper():
+    class SttMitMerkmalen(Stt):
+        def text(self, audio, sprache):
+            self.merkmale = {"segmente": 0, "sprache_s": 0.0}
+            return ""
+    with rechner(stt=SttMitMerkmalen()) as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        speisen(r, uhr, [block()] * 10 + [block(WACH)])
+        assert _felder([x for x in logs if "Wake Word (" in x][-1])["vad"] == "-"   # ohne Modell: vad=-
+        fertig_melden(r, helfer)
+        speisen(r, uhr, [block()] * int(4.5 / rmod.BLOCK_S))      # nichts gesagt -> leer
+        assert steuer.evs("leer") and r.zustand == "lauschen"
+        assert logs[-1] == "saga-raum-rechner: nach Wake Word nichts gehoert"
+        speisen(r, uhr, [block()] * 10 + [block(WACH)])
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)                                         # Geraeusch ueber der Schwelle, Whisper leer
+        assert steuer.evs("text")[-1]["text"] == ""
+        z = [x for x in logs if "Text nach Wake Word" in x][-1]
+        f = _felder(z)
+        assert f["woerter"] == "0" and f["segmente"] == "0" and f["sprache_s"] == "0.00" and "dauer" in f
+
+
+def test_rechner_wach_messung_nicht_bei_antippen_und_folgemodus():
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.befehl({"cmd": "zuhoeren"})                              # Antippen
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        assert steuer.evs("text")
+        r.befehl({"cmd": "sagen", "text": "Noch etwas?", "sprache": "de", "danach": "zuhoeren"})
+        r.sprechen_warten()
+        fertig_melden(r, helfer)
+        assert r.zustand == "aufnahme" and steuer.evs("zuhoeren")[-1]["folge"] is True
+        speisen(r, uhr, [block()] * int(5.5 / rmod.BLOCK_S))      # Folgemodus: Stille -> leer
+        assert steuer.evs("leer")
+        r.befehl({"cmd": "zuhoeren"})                              # Antippen ohne Stimme
+        fertig_melden(r, helfer)
+        speisen(r, uhr, [block()] * int(4.5 / rmod.BLOCK_S))
+        assert not [x for x in logs if "Wake Word" in x]
+        # Wake Word, dann (waehrend der Antwort) Antippen: die zweite Aufnahme zaehlt nicht als Wake Word
+        speisen(r, uhr, [block()] * 10 + [block(WACH)])
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        r.befehl({"cmd": "zuhoeren"})
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        assert len([x for x in logs if "Text nach Wake Word" in x]) == 1
+
+
+def test_rechner_wach_messung_rueckfall_markiert_aufnahme_und_stt_lokal():
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.befehl({"cmd": "einstellen", "rueckfall": True})
+        speisen(r, uhr, [block()] * 10 + [block(WACH)])
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        assert steuer.evs("aufnahme")[-1]["wach"] is True and steuer.w
+        assert not [x for x in logs if "Text nach Wake Word" in x]   # den Text kennt erst Saga
+        r.befehl({"cmd": "stt_lokal"})                             # Saga scheitert -> lokal, dann loggt der Rechner
+        assert [x for x in logs if "Text nach Wake Word" in x] == [
+            f"saga-raum-rechner: Text nach Wake Word: woerter=4 dauer={steuer.evs('text')[-1]['dauer']:.2f}"]
+        r.befehl({"cmd": "abbrechen"})
+        r.befehl({"cmd": "zuhoeren"})                              # Antippen: ohne wach
+        fertig_melden(r, helfer)
+        aeusserung(r, uhr)
+        assert "wach" not in steuer.evs("aufnahme")[-1]
+
+
+def test_kette_rueckfall_loggt_wortzahl_nach_wake_word():
+    async def t():
+        async with kette() as (att, d, ra, logs):
+            att.hoeren_status.update(an=True, formate=["ogg", "wav"])
+            d.sprachkette._hoeren_naechste = 0
+            await warte_bis(lambda: ra.letzte("einstellen")[-1]["rueckfall"] is True, was="Rueckfall an")
+            wav = rmod.wav(np.zeros(16000, dtype=np.int16))
+            await hoert(ra, d)
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic(), "wach": True}, wav)
+            await warte_bis(lambda: att.sprache_anfragen, was="sprache")
+            assert [z for z in logs if "Text nach Wake Word" in z] == ["saga-raum: Text nach Wake Word (Saga): woerter=4"]
+            await hoert(ra, d)                                     # ohne wach (Antippen, aelterer Rechner): keine Zeile
+            ra.senden({"ev": "aufnahme", "sprache": "de", "t_satzende": time.monotonic()}, wav)
+            await warte_bis(lambda: len(att.sprache_anfragen) == 2, was="zweite Anfrage")
+            assert len([z for z in logs if "Text nach Wake Word" in z]) == 1
+            assert not any("spät" in z for z in logs)
+    run(t())
+
+
+def test_erkennung_merkmale_und_text_zeile():
+    from types import SimpleNamespace as NS
+    from saga_raum import rechner_modelle as rm
+    segs = [NS(text=" Hallo", no_speech_prob=0.12, avg_logprob=-0.4), NS(text=" Welt", no_speech_prob=0.3, avg_logprob=-0.6)]
+    m = rm.erkennung_merkmale(segs, NS(duration_after_vad=1.234))
+    assert m == {"segmente": 2, "sprache_s": 1.23, "no_speech": 0.3, "logprob": -0.5}
+    assert rm.erkennung_merkmale([], NS()) == {"segmente": 0}       # andere Version ohne Felder
+    z = rmod.text_zeile("Hallo Welt", m, 2.5)
+    assert z == "saga-raum-rechner: Text nach Wake Word: woerter=2 dauer=2.50 segmente=2 sprache_s=1.23 no_speech=0.30 logprob=-0.50"
+    assert "Hallo" not in z and "Welt" not in z
+    assert rmod.text_zeile("", None, None) == "saga-raum-rechner: Text nach Wake Word: woerter=0"
+    assert rmod.text_zeile("a b", {"segmente": True, "logprob": "x"}) == "saga-raum-rechner: Text nach Wake Word: woerter=2"
+
+
+def test_sprachtor_fenster_wie_faster_whisper():
+    """SprachTor.wahrscheinlichkeiten baut die Eingabe wie faster_whisper.vad.SileroVADModel 1.2.1: 512 Samples je Fenster,
+    davor 64 Samples Kontext aus dem vorigen Fenster (beim ersten Nullen), Laenge auf ganze Fenster aufgefuellt."""
+    from saga_raum import rechner_modelle as rm
+
+    class Sitzung:
+        def run(self, _, feed):
+            self.feed = feed
+            return [np.full(feed["input"].shape[0], 0.25, dtype=np.float32), feed["h"], feed["c"]]
+    tor = object.__new__(rm.SprachTor)
+    tor._s = Sitzung()
+    a = (np.arange(rmod.WACH_TON * rahmen.BLOCK) % 1000 / 1000.0).astype(np.float32)
+    p = tor.wahrscheinlichkeiten(a)
+    x = tor._s.feed["input"]
+    assert x.shape == (48, 576) and x.dtype == np.float32 and len(p) == 48       # 24320 -> 24576 Samples
+    assert not x[0, :64].any() and np.array_equal(x[0, 64:], a[:512])
+    assert np.array_equal(x[5, :64], a[5 * 512 - 64:5 * 512]) and np.array_equal(x[5, 64:], a[5 * 512:6 * 512])
+    assert not x[-1, 64 + (len(a) - 47 * 512):].any()                            # Auffuellung mit Nullen
+    assert tor._s.feed["h"].shape == (1, 1, 128) and tor._s.feed["c"].shape == (1, 1, 128)
+    assert len(tor.wahrscheinlichkeiten(np.zeros(0, dtype=np.float32))) == 0
+
+
+def test_vad_fehlt_messung_ohne_vad(monkeypatch):
+    from saga_raum import rechner_modelle as rm
+    import importlib.util as iu
+    monkeypatch.setattr(iu, "find_spec", lambda name, *a: None)
+    with pytest.raises(rm.ModellFehler):
+        rm.vad_pfad()
+    logs = []
+    assert rmod.vad_laden(log=logs.append) is None
+    assert logs == ["saga-raum-rechner: VAD fuer die Messung nicht geladen (ModellFehler)"]
+    assert rmod.Modelle().vad is None
+
+
+@pytest.mark.skipif(not os.environ.get("RAUM_VAD"), reason="RAUM_VAD=<silero_vad_v6.onnx> fuer den echten Abgleich")
+def test_sprachtor_echtes_modell():
+    """Mit der echten Datei (und onnxruntime): Eingaenge wie erwartet, Stille und Sinuston sind keine Sprache."""
+    pytest.importorskip("onnxruntime")
+    from saga_raum import rechner_modelle as rm
+    tor = rm.SprachTor(os.environ["RAUM_VAD"])
+    t = np.arange(24320) / 16000
+    for a in (np.zeros(24320, dtype=np.float32), (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)):
+        p = tor.wahrscheinlichkeiten(a)
+        assert len(p) == 48 and float(p.max()) < 0.5
+    ton = [np.zeros(rahmen.BLOCK, dtype=np.int16)] * rmod.WACH_TON
+    f = _felder(rmod.wach_zeile(0.8, [0.8], [1.0], [1.0], ton, tor))
+    assert float(f["vad_max"]) < 0.5 and f["vad_s"] == "0.00" and int(f["vad_ms"]) < 500

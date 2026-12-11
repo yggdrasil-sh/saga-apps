@@ -8,6 +8,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Messung der Wake-Word-Auslösungen im Journal (3473):** Je Auslösung eine Zeile mit Merkmalen (Score-Verlauf der letzten
+  Sekunde, Pegel und Grundpegel, Silero VAD im Schatten über die letzten 1,5 s) und danach das Ergebnis („nichts gehört“ bzw. Wortzahl mit
+  Kennzahlen von Whisper). Nie Ton, nie Text. Grundlage, um Fehlauslösungen (Fernseher, Geräusche) später gezielt zu verhindern; am Verhalten
+  ändert sich nichts.
+
 - **Linux: Widget „Lesen“ (BookOrbit-Leseliste) wird angezeigt (3364):** Statt „Widget – a newer app version is needed“ zeigt die App das
   Widget mit Cover, Titel, Autor und Fortschritt (Varianten Gerade am Lesen, Leseziel, Lesesträhne; leer und ohne Verbindung mit Hinweis).
   Voraussetzung ist die Server-Fähigkeit `bookorbit1`; ältere Server zeigen weiter den Hinweis. Die Daten sind immer die der betrachtenden

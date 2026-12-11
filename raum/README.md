@@ -185,6 +185,14 @@ gespeichert“ (dazu ein Hinweis), bis ein Schreiben wieder gelingt.
 kommen nur Zustände, Fehlertypen und die Antwortzeit (`Sprachantwort 3.66 s nach Satzende (Stille …, Erkennung …,
 Saga …, Ausgabe …)`), nie Text.
 
+**Messung der Wake-Word-Auslösungen (3473):** Je Auslösung schreibt der Rechner eine Zeile mit Merkmalen, ohne Ton und ohne Text, z. B.
+`Wake Word (0.92) anstieg=3 max1s=0.92 ueber03=4 verlauf=0.01,0.02,0.05,0.41,0.77,0.92 pegel_db=-31 grund_db=-48 vad_max=0.08
+vad_mittel=0.03 vad_s=0.00 vad_ms=9`: Score-Verlauf vor dem Auslösen, Pegel der letzten Sekunde und Grundpegel in dBFS sowie Silero VAD
+(aus faster-whisper) über die letzten 1,5 s, gerechnet nur beim Auslösen und nach dem Piep. Fehlt das Modell: `vad=-`. Danach das
+Ergebnis: `nach Wake Word nichts gehoert` oder `Text nach Wake Word: woerter=N dauer=… segmente=… sprache_s=… no_speech=… logprob=…`
+(Wortzahl und Kennzahlen von Whisper, nie der Text). Beim Rückfall über Saga loggt `saga-raum` die Wortzahl
+(`Text nach Wake Word (Saga): woerter=N`). Antippen und Folgemodus zählen nicht. Am Ablauf ändert die Messung nichts.
+
 **Rückfall:** Gibt Saga die Spracherkennung für dieses Display frei (`GET /api/raum/v1/hoeren`, geprüft alle 10 min),
 schickt `saga-raum` die Aufnahme als WAV an `POST /api/raum/v1/hoeren` statt sie lokal zu erkennen. Scheitert das,
 erkennt der Rechner lokal.

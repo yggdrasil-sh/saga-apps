@@ -39,6 +39,11 @@ und das aktive ("wachwort"). "einstellen" {"wachwort": Wunsch} (Text aus Saga, z
 Standard): passt der Wunsch (klein, Woerter mit "_" verbunden) zu einem Modell, laedt der Rechner es im Hintergrund und
 wechselt; sonst bleibt bzw. gilt wieder das Standard-Modell, mit einer Warnung je Wunsch im Journal.
 
+Messung der Ausloesungen (Ticket 3473, aendert kein Verhalten): Je Wake Word eine Journal-Zeile mit Merkmalen (Score-
+Verlauf, Pegel, Silero VAD im Schatten ueber die letzten 1,5 s, wach_zeile), danach das Ergebnis der Aufnahme: "nach Wake
+Word nichts gehoert" oder "Text nach Wake Word: woerter=N ..." (text_zeile). Nie Ton, nie Text. Beim Rueckfall ueber Saga
+kennt der Rechner den Text nicht; die Aufnahme traegt dann wach=true, und saga-raum loggt die Wortzahl.
+
 Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
 hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
 Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgemodus ohne Wake Word 5 s, Ticket 3045)."""
@@ -150,9 +155,10 @@ class Modelle:
     """Geladene Modelle (oder None je Teil) und kurze Fehlercodes fuer den Status. 3188: wachwoerter = {Kennung: relativer
     Pfad} der verfuegbaren Wake-Word-Modelle, wachwort = Kennung des geladenen."""
 
-    def __init__(self, wach=None, stt=None, stimmen=None, fehler=None, wachwoerter=None, wachwort=""):
+    def __init__(self, wach=None, stt=None, stimmen=None, fehler=None, wachwoerter=None, wachwort="", vad=None):
         self.wach, self.stt, self.stimmen, self.fehler = wach, stt, dict(stimmen or {}), list(fehler or [])
         self.wachwoerter, self.wachwort = dict(wachwoerter or {}), wachwort
+        self.vad = vad                 # 3473: Silero VAD nur fuer die Messung beim Wake Word (fehlt -> "vad=-")
 
 
 WACH_HILFSMODELLE = ("melspectrogram.onnx", "embedding_model.onnx")
@@ -240,7 +246,102 @@ def modelle_laden(k, log=log):
         if s is not None:
             m.stimmen[sp] = s
     log("saga-raum-rechner: Stimmen " + (", ".join(sorted(m.stimmen)) or "keine"))
+    m.vad = vad_laden(log)
     return m
+
+
+def vad_laden(log=log):
+    """3473: Silero VAD fuer die Messung beim Wake Word. Fehlt es oder scheitert das Laden, misst der Rechner ohne
+    ("vad=-"); das ist kein Fehler im Status und aendert nichts am Ablauf."""
+    from saga_raum import rechner_modelle as rm
+    t0 = time.monotonic()
+    try:
+        v = rm.SprachTor(rm.vad_pfad())
+    except Exception as ex:  # noqa: BLE001 - ModellFehler, onnxruntime: nur ohne Messung weiter
+        log(f"saga-raum-rechner: VAD fuer die Messung nicht geladen ({type(ex).__name__})")
+        return None
+    log(f"saga-raum-rechner: VAD fuer die Messung geladen ({time.monotonic() - t0:.1f} s)")
+    return v
+
+
+# --- Messung der Ausloesungen (3473, aendert kein Verhalten) ---------------------------------------------------------
+WACH_VERLAUF = 12        # Bloecke (12 x 80 ms, knapp 1 s): Scores und Pegel vor der Ausloesung
+WACH_VERLAUF_LOG = 6     # so viele Scores (480 ms) stehen einzeln in der Zeile ("verlauf")
+WACH_TON = 19            # Bloecke (19 x 80 ms, gut 1,5 s): Audio fuer das Sprach-Tor im Schatten
+WACH_ANSTIEG = 0.3       # Marke fuer "ueber03" und "anstieg"
+VAD_SPRACHE = 0.5        # ab hier zaehlt ein 32-ms-Fenster als Sprache (Standard von faster-whisper)
+
+
+def _db(rms):
+    """RMS (int16-Skala) -> dBFS, ganzzahlig, unten bei -90 begrenzt (Stille)."""
+    rms = float(rms)
+    if not np.isfinite(rms):
+        return -90
+    return max(-90, int(round(20.0 * np.log10(max(rms, 1.0) / 32768.0))))
+
+
+def wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, vad, uhr=time.perf_counter):
+    """3473: eine Journal-Zeile je Ausloesung mit Merkmalen, nie Ton, nie Text. Beginnt wie bisher mit
+    "Wake Word (0.92)" (vorhandene Auswertung greift per regulaerem Ausdruck darauf), danach schluessel=wert:
+
+      anstieg   aufeinanderfolgende Bloecke direkt bis zur Ausloesung (diese eingeschlossen) mit Score >= 0,3. Die
+                Ausloesung ist immer der erste Block ueber der Schwelle, eine "patience" ueber der Schwelle selbst laesst
+                sich vorher also nicht sehen. Ein echtes Wake Word baut den Score ueber mehrere Bloecke auf (das Modell
+                schiebt ein Fenster ueber den Satz), ein Ausreisser springt aus dem Nichts: anstieg=1. 0,3 liegt sicher
+                unter jeder sinnvollen Schwelle, aber ueber dem Grundrauschen der Scores.
+      max1s     hoechster Score der letzten ~1 s (12 Bloecke)
+      ueber03   Bloecke der letzten ~1 s mit Score >= 0,3 (auch nicht zusammenhaengende)
+      verlauf   die letzten 6 Scores (480 ms) bis zur Ausloesung, damit sich jede Schwelle/patience nachrechnen laesst
+      pegel_db  RMS der letzten ~1 s in dBFS
+      grund_db  20. Perzentil des Ruhepegels (3,2 s, wie die Stille-Erkennung) in dBFS
+      vad_max, vad_mittel, vad_s, vad_ms
+                Silero VAD ueber die letzten ~1,5 s Audio: hoechste und mittlere Sprachwahrscheinlichkeit, Sekunden mit
+                Wahrscheinlichkeit >= 0,5 und Rechenzeit in ms. Ohne Modell oder bei einem Fehler: vad=-"""
+    teile = [f"Wake Word ({s:.2f})"]
+    sc = [float(v) for v in scores]
+    n = 0
+    for v in reversed(sc):
+        if v < WACH_ANSTIEG:
+            break
+        n += 1
+    teile.append(f"anstieg={n}")
+    teile.append(f"max1s={max(sc):.2f}" if sc else "max1s=-")
+    teile.append(f"ueber03={sum(1 for v in sc if v >= WACH_ANSTIEG)}")
+    teile.append("verlauf=" + (",".join(f"{v:.2f}" for v in sc[-WACH_VERLAUF_LOG:]) or "-"))
+    p1 = np.array(pegel_1s, dtype=np.float64)
+    teile.append(f"pegel_db={_db(np.sqrt(np.mean(p1 ** 2)))}" if p1.size else "pegel_db=-")
+    teile.append(f"grund_db={_db(np.percentile(np.array(pegel_ruhe, dtype=np.float64), 20))}" if len(pegel_ruhe) else "grund_db=-")
+    teile.append(vad_merkmale(vad, ton, uhr))
+    return "saga-raum-rechner: " + " ".join(teile)
+
+
+def vad_merkmale(vad, ton, uhr=time.perf_counter):
+    """Silero VAD im Schatten ueber die gepufferten Bloecke -> "vad_max=.. vad_mittel=.. vad_s=.. vad_ms=.." oder "vad=-"."""
+    if vad is None or not ton:
+        return "vad=-"
+    try:
+        t0 = uhr()
+        p = np.asarray(vad.wahrscheinlichkeiten(np.concatenate(list(ton)).astype(np.float32) / 32768.0), dtype=np.float64)
+        ms = (uhr() - t0) * 1000.0
+        if p.size == 0 or not np.all(np.isfinite(p)):
+            return "vad=-"
+        return (f"vad_max={float(p.max()):.2f} vad_mittel={float(p.mean()):.2f} "
+                f"vad_s={int(np.count_nonzero(p >= VAD_SPRACHE)) * 512 / rahmen.PCM_RATE:.2f} vad_ms={ms:.0f}")
+    except Exception:  # noqa: BLE001 - die Messung darf den Rechner nie stoeren
+        return "vad=-"
+
+
+def text_zeile(text, merkmale=None, dauer=None):
+    """3473: Ergebnis einer Wake-Word-Aufnahme ohne Inhalt: Wortzahl, Dauer der Aufnahme und - wenn faster-whisper sie
+    hergibt - Segmente, Sprachdauer nach dessen VAD, no_speech_prob und avg_logprob (erkennung_merkmale)."""
+    teile = [f"woerter={len(text.split()) if isinstance(text, str) else 0}"]
+    if isinstance(dauer, (int, float)) and not isinstance(dauer, bool):
+        teile.append(f"dauer={float(dauer):.2f}")
+    for k in ("segmente", "sprache_s", "no_speech", "logprob"):
+        v = (merkmale or {}).get(k) if isinstance(merkmale, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            teile.append(f"{k}={v:.2f}" if isinstance(v, float) else f"{k}={v}")
+    return "saga-raum-rechner: Text nach Wake Word: " + " ".join(teile)
 
 
 class Sprechen:
@@ -302,6 +403,12 @@ class Rechner:
         self._auf = None               # laufende Aufnahme
         self._letzte = None            # (audio_int16, bis) fuer stt_lokal
         self._pegel = deque(maxlen=40)  # Ruhepegel vor dem Wake Word (3,2 s)
+        # 3473: Messung je Ausloesung (nur Journal): Scores, Pegel und Audio der letzten Bloecke im Zustand lauschen;
+        # _wach_offen = die naechste Aufnahme folgt auf ein Wake Word (nicht Antippen, nicht Folgemodus)
+        self._scores = deque(maxlen=WACH_VERLAUF)
+        self._pegel_1s = deque(maxlen=WACH_VERLAUF)
+        self._ton = deque(maxlen=WACH_TON)
+        self._wach_offen = False
         self._rest = b""
         self.halt = threading.Event()
         self.zaehler = {"wach": 0, "aufnahmen": 0, "verworfen": 0}
@@ -493,12 +600,17 @@ class Rechner:
     def _setze(self, z):
         if z != self.zustand:
             self.zustand = z
+        if z == "lauschen":
+            self._scores.clear()                         # 3473: Messung beginnt mit dem Modell neu
+            self._pegel_1s.clear()
+            self._ton.clear()
         if z == "lauschen" and self.m is not None and self.m.wach is not None:
             self.m.wach.reset()
 
     def _ruhe(self):
         """Zurueck zum Lauschen (oder aus)."""
         self._auf = None
+        self._wach_offen = False
         self._setze("lauschen" if self.aktiv else "aus")
 
     def _abspielen(self, bloecke, rate, nach, sagen=False):
@@ -552,8 +664,10 @@ class Rechner:
         self._abspielen(iter([ton(rahmen.PCM_RATE)]), rahmen.PCM_RATE, nach)
 
     def _aufnahme_start(self, folge=False):
+        wach, self._wach_offen = self._wach_offen and not folge, False
         self._auf = {"start": None, "bloecke": [], "ruhe": [], "schwelle": None, "gesprochen": False, "leise": 0.0,
-                     "stimme_t": None, "folge": folge, "n": 0, "frist": self.uhr() + self.k["max_s"] + 3.0}
+                     "stimme_t": None, "folge": folge, "n": 0, "frist": self.uhr() + self.k["max_s"] + 3.0,
+                     "wach": wach}
         self._setze("aufnahme")
         self.melden({"ev": "zuhoeren", "folge": folge, **({"frist_s": self.k["folge_start_s"]} if folge else {})})
 
@@ -576,11 +690,16 @@ class Rechner:
             if w is None:
                 return
             s = w.score(x)
+            self._scores.append(float(s))
+            self._pegel_1s.append(rms)
+            self._ton.append(x)
             if s >= self.k["schwelle"]:
                 self.zaehler["wach"] += 1
-                self.log(f"saga-raum-rechner: Wake Word ({s:.2f})")
+                messung = (list(self._scores), list(self._pegel_1s), list(self._pegel), list(self._ton))
                 self.melden({"ev": "wach", "score": round(s, 3)})
+                self._wach_offen = True
                 self._piep("aufnahme")
+                self._wach_loggen(s, *messung)           # 3473: erst nach dem Piep (die Messung verzoegert ihn nie)
             return
         if self.zustand == "aufnahme":
             self._aufnahme_block(x, rms, t)
@@ -613,9 +732,23 @@ class Rechner:
         if a["gesprochen"] and (a["leise"] + 1e-9 >= k["stille_s"] or seit >= k["max_s"]):
             self._aufnahme_fertig()
         elif not a["gesprochen"] and (seit > start_s or seit >= k["max_s"]):
-            self._auf = None
-            self.melden({"ev": "leer"})
-            self._ruhe()
+            self._leer(a)
+
+    def _wach_loggen(self, s, scores, pegel_1s, pegel_ruhe, ton):
+        """3473: Merkmale der Ausloesung ins Journal; scheitert die Messung, bleibt die alte Zeile."""
+        try:
+            zeile = wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, getattr(self.m, "vad", None))
+        except Exception:  # noqa: BLE001 - die Messung darf den Rechner nie stoeren
+            zeile = f"saga-raum-rechner: Wake Word ({s:.2f}) merkmale=-"
+        self.log(zeile)
+
+    def _leer(self, a):
+        """Aufnahme ohne Stimme: leer melden und zurueck; 3473: nach einem Wake Word auch ins Journal."""
+        self._auf = None
+        if a is not None and a.get("wach"):
+            self.log("saga-raum-rechner: nach Wake Word nichts gehoert")
+        self.melden({"ev": "leer"})
+        self._ruhe()
 
     def _aufnahme_fertig(self):
         a, self._auf = self._auf, None
@@ -625,13 +758,15 @@ class Rechner:
                 "stille_s": round(a["t"] - a["stimme_t"], 3)}
         self._setze("warten")
         self._warten_bis = self.uhr() + WARTEN_S
+        wach = bool(a.get("wach"))
         if self.rueckfall:
-            self._letzte = (audio, self.uhr() + AUFNAHME_BEHALTEN_S)
-            self.melden(dict(info, ev="aufnahme", sprache=self.sprache), wav(audio))
+            self._letzte = (audio, self.uhr() + AUFNAHME_BEHALTEN_S, wach)
+            # 3473: wach=true sagt saga-raum, dass die Aufnahme auf ein Wake Word folgt (es loggt dann die Wortzahl)
+            self.melden(dict(info, ev="aufnahme", sprache=self.sprache, **({"wach": True} if wach else {})), wav(audio))
             return
-        self._erkennen(audio, info)
+        self._erkennen(audio, info, wach)
 
-    def _erkennen(self, audio, info):
+    def _erkennen(self, audio, info, wach=False):
         self.melden({"ev": "erkenne"})
         stt = self.m.stt if self.m is not None else None
         if stt is None:
@@ -645,6 +780,11 @@ class Rechner:
             self.melden(dict(info, ev="text", text="", fehler="stt"))
             return
         self.melden(dict(info, ev="text", text=text[:2000], stt_s=round(self.uhr() - t0, 3)))
+        if wach:                                          # 3473: Wortzahl und Kennzahlen, nie der Text
+            try:
+                self.log(text_zeile(text, getattr(stt, "merkmale", None), info.get("dauer")))
+            except Exception:  # noqa: BLE001
+                pass
 
     # --- Befehle von saga-raum -----------------------------------------------------------------------------------------
     def befehl(self, d):
@@ -675,6 +815,7 @@ class Rechner:
             if self.aktiv and self.helfer is not None and self.zustand in ("lauschen", "warten", "spricht"):
                 self._stopp()
                 self._letzte = None
+                self._wach_offen = False                 # 3473: Antippen, kein Wake Word
                 self._piep("aufnahme")
         elif cmd == "abbrechen":
             self._stopp()
@@ -682,8 +823,8 @@ class Rechner:
             self._ruhe()
         elif cmd == "stt_lokal":
             if self._letzte is not None and self.zustand == "warten":
-                audio, self._letzte = self._letzte[0], None
-                self._erkennen(audio, {"t_satzende": None, "dauer": round(len(audio) / rahmen.PCM_RATE, 2)})
+                audio, wach, self._letzte = self._letzte[0], self._letzte[2], None
+                self._erkennen(audio, {"t_satzende": None, "dauer": round(len(audio) / rahmen.PCM_RATE, 2)}, wach)
         elif cmd == "verwerfen":
             self._letzte = None
         self._status_senden()
@@ -927,8 +1068,7 @@ class Rechner:
             if self._auf["gesprochen"]:                  # kein Audio mehr (Helfer haengt): mit dem Vorhandenen weiter
                 self._aufnahme_fertig()
             else:
-                self.melden({"ev": "leer"})
-                self._ruhe()
+                self._leer(self._auf)
         if self._letzte is not None and jetzt > self._letzte[1]:
             self._letzte = None
         self._status_senden()

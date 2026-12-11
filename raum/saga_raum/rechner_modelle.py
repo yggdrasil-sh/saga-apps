@@ -141,6 +141,7 @@ class Erkennung:
     """text(audio_float32, sprache) -> str (Whisper int8, Beam 1, feste Sprache, VAD-Filter wie hoerprobe)."""
 
     def __init__(self, ordner, threads=0):
+        self.merkmale = None                                             # 3473: Kennzahlen der letzten Erkennung
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         _platzhalter()
         for lg in ("faster_whisper", "ctranslate2"):
@@ -150,9 +151,81 @@ class Erkennung:
         list(self._m.transcribe(np.zeros(16000, dtype=np.float32), language="de", beam_size=1)[0])   # aufwaermen
 
     def text(self, audio, sprache):
-        segs, _ = self._m.transcribe(audio, language=sprache, beam_size=1, vad_filter=True,
-                                     condition_on_previous_text=False)
+        segs, info = self._m.transcribe(audio, language=sprache, beam_size=1, vad_filter=True,
+                                        condition_on_previous_text=False)
+        segs = list(segs)
+        self.merkmale = erkennung_merkmale(segs, info)                  # 3473: nur Zahlen, nie Text
         return " ".join(s.text.strip() for s in segs).strip()
+
+
+def erkennung_merkmale(segs, info):
+    """3473: Kennzahlen einer Erkennung fuer das Journal, ohne Text: Zahl der Segmente, Sprachdauer nach dem VAD-Filter
+    von faster-whisper (0 = Silero hat keine Sprache gefunden, Whisper lief dann gar nicht), groesste no_speech_prob und
+    mittlere avg_logprob der Segmente. Fehlt ein Wert (andere faster-whisper-Version), faellt er weg."""
+    m = {"segmente": len(segs)}
+    v = getattr(info, "duration_after_vad", None)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        m["sprache_s"] = round(float(v), 2)
+    ns = [float(s.no_speech_prob) for s in segs if isinstance(getattr(s, "no_speech_prob", None), (int, float))]
+    lp = [float(s.avg_logprob) for s in segs if isinstance(getattr(s, "avg_logprob", None), (int, float))]
+    if ns:
+        m["no_speech"] = round(max(ns), 2)
+    if lp:
+        m["logprob"] = round(sum(lp) / len(lp), 2)
+    return m
+
+
+# --- Sprach-Tor im Schatten (3473, nur Messung) ------------------------------------------------------------------------
+VAD_DATEI = "silero_vad_v6.onnx"
+
+
+def vad_pfad():
+    """Silero VAD v6, das faster-whisper mitbringt (faster_whisper/assets, Teil des Rechner-Pakets wie der Code selbst,
+    daher ohne Eintrag in der Pruefsummenliste). Sucht das Paket, ohne es zu importieren."""
+    spec = importlib.util.find_spec("faster_whisper")
+    if spec is None or not spec.origin:
+        raise ModellFehler("faster_whisper fehlt")
+    p = os.path.join(os.path.dirname(spec.origin), "assets", VAD_DATEI)
+    if not os.path.isfile(p):
+        raise ModellFehler(f"{VAD_DATEI} fehlt")
+    return p
+
+
+class SprachTor:
+    """Silero VAD v6 wie faster_whisper.vad.SileroVADModel 1.2.1 (dort gegengelesen, Eingaenge an der Datei geprueft):
+    Eingaenge input [n, 576] (je Fenster 64 Samples Kontext aus dem Vorgaenger + 512 Samples bei 16 kHz, float -1..1),
+    h und c [1, 1, 128]; Ausgang speech_probs [n] = Sprachwahrscheinlichkeit je 32-ms-Fenster. Kein sr-Eingang.
+    Ein Thread, kein Speicher-Arena. Nur fuer die Messung beim Wake Word, nie in jedem Block."""
+    FENSTER = 512
+    KONTEXT = 64
+
+    def __init__(self, pfad):
+        ort = _ort()
+        so = ort.SessionOptions()
+        so.inter_op_num_threads = 1
+        so.intra_op_num_threads = 1
+        so.enable_cpu_mem_arena = False
+        so.log_severity_level = 3
+        self._s = ort.InferenceSession(pfad, sess_options=so, providers=["CPUExecutionProvider"])
+        namen = sorted(i.name for i in self._s.get_inputs())
+        if namen != ["c", "h", "input"]:
+            raise ModellFehler("VAD: Eingaenge unerwartet")
+
+    def wahrscheinlichkeiten(self, audio):
+        """audio: float32 mono 16 kHz (-1..1) -> np.ndarray der Sprachwahrscheinlichkeiten je 512 Samples."""
+        a = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if a.size == 0:
+            return np.zeros(0, dtype=np.float32)
+        a = np.pad(a, (0, (-a.size) % self.FENSTER))
+        b = a.reshape(-1, self.FENSTER)
+        ktx = b[:, -self.KONTEXT:].copy()
+        ktx[-1] = 0
+        ktx = np.roll(ktx, 1, 0)                                      # Fenster i bekommt das Ende von Fenster i-1
+        x = np.concatenate([ktx, b], 1).astype(np.float32)
+        h = np.zeros((1, 1, 128), dtype=np.float32)
+        c = np.zeros((1, 1, 128), dtype=np.float32)
+        out = self._s.run(None, {"input": x, "h": h, "c": c})[0]
+        return np.asarray(out, dtype=np.float32).reshape(-1)
 
 
 # --- Sprachausgabe -----------------------------------------------------------------------------------------------------
