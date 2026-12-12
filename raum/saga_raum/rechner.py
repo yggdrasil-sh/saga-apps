@@ -44,6 +44,12 @@ Verlauf, Pegel, Silero VAD im Schatten ueber die letzten 1,5 s, wach_zeile), dan
 Word nichts gehoert" oder "Text nach Wake Word: woerter=N ..." (text_zeile). Nie Ton, nie Text. Beim Rueckfall ueber Saga
 kennt der Rechner den Text nicht; die Aufnahme traegt dann wach=true, und saga-raum loggt die Wortzahl.
 
+Lautstaerke-Grenze (3473, Standard aus): Der Score misst die Aehnlichkeit, nicht die Lautstaerke; ein Ruf aus einem anderen
+Raum loest mit hohem Score aus. Mit [sprache] min_pegel_db (dBFS) bzw. min_abstand_db (dB ueber dem Ruhepegel) verwirft der
+Rechner eine Ausloesung, deren pegel_db (wie in der Messzeile) darunter liegt: kein Piep, keine Aufnahme, nichts an
+saga-raum, weiter lauschen. Die Messzeile kommt trotzdem, mit "verworfen=leise" bzw. "verworfen=abstand". Antippen und
+Folgemodus laufen nicht ueber das Wake Word und sind nicht betroffen.
+
 Stille-Erkennung (Werte aus der Demo hoerprobe.py, Nachtrag 02.12.): Grundpegel aus 0,3 s Ruhe nach dem Piep (nie
 hoeher als der Ruhepegel vor dem Wake Word, mindestens 150), Sprache = Energie > 2,5 x Grundpegel, Ende nach 1,4 s
 Stille, hoechstens 8 s; ohne Sprache Ende nach 4 s (Folgemodus ohne Wake Word 5 s, Ticket 3045)."""
@@ -88,7 +94,11 @@ STANDARD = {
     "nachlauf_s": 0.3,
     "steuer_benutzer": "saga-raum",
     "audio_gruppe": "saga-raum-audio",
+    "min_pegel_db": None,                               # 3473: Lautstaerke-Grenze beim Wake Word (dBFS), None = aus
+    "min_abstand_db": None,                             # 3473: Mindestabstand zum Ruhepegel (dB), None = aus
 }
+# 3473: zulaessige Bereiche der Lautstaerke-Grenzen; ausserhalb (oder kein Zahlwert) bleibt die Grenze aus
+WACH_GRENZEN = {"min_pegel_db": (-90.0, 0.0), "min_abstand_db": (0.0, 60.0)}
 TEXT_MAX = 1000                      # Zeichen, die gesprochen werden
 WARTEN_S = 70.0                      # so lange auf saga-raum warten (Antwort), dann wieder lauschen
 MAX_S_GRENZE = 30.0                 # Obergrenze fuer max_s: laenger wird die Rueckfall-WAV zu gross (rahmen.packen wirft)
@@ -125,6 +135,15 @@ def konfig_laden(pfad, log=log):
     if k["sprache"] not in SPRACHEN:
         k["sprache"] = "de"
     k["schwelle"] = min(0.99, max(0.05, k["schwelle"]))
+    for key, (lo, hi) in WACH_GRENZEN.items():           # 3473: Standard aus; nur eine Zahl im Bereich schaltet ein
+        v = d.get(key)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:   # auch nan faellt heraus
+            log(f"saga-raum-rechner: {key} {v!r} ungueltig (Zahl von {lo:g} bis {hi:g}) - Grenze aus")
+            continue
+        k[key] = float(v)
+        log(f"saga-raum-rechner: Wake Word nur ab {key} {k[key]:g}")
     if not MAX_S_MIN <= k["max_s"] <= MAX_S_GRENZE:       # auch nan faellt hier heraus
         neu = MAX_S_GRENZE if k["max_s"] > MAX_S_GRENZE else MAX_S_MIN if k["max_s"] < MAX_S_MIN else STANDARD["max_s"]
         log(f"saga-raum-rechner: max_s {k['max_s']:g} s ausserhalb von {MAX_S_MIN:g} bis {MAX_S_GRENZE:g} s - verwende {neu:g} s")
@@ -280,7 +299,32 @@ def _db(rms):
     return max(-90, int(round(20.0 * np.log10(max(rms, 1.0) / 32768.0))))
 
 
-def wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, vad, uhr=time.perf_counter):
+def wach_pegel(pegel_1s, pegel_ruhe):
+    """3473: (pegel_db, grund_db) wie in der Messzeile: RMS der letzten ~1 s und 20. Perzentil des Ruhepegels, je als
+    ganze dBFS; None, wenn der Puffer leer ist. Die Lautstaerke-Grenze vergleicht genau diese Zahlen."""
+    p1 = np.array(pegel_1s, dtype=np.float64)
+    pegel = _db(np.sqrt(np.mean(p1 ** 2))) if p1.size else None
+    grund = _db(np.percentile(np.array(pegel_ruhe, dtype=np.float64), 20)) if len(pegel_ruhe) else None
+    return pegel, grund
+
+
+def wach_grenze(k, pegel_db, grund_db):
+    """3473: Grund, eine Ausloesung zu verwerfen, oder None. "leise": pegel_db unter min_pegel_db (Ruf aus einem anderen
+    Raum, Fluestern). "abstand": pegel_db - grund_db unter min_abstand_db (Fernseher, Dunstabzug heben den Ruhepegel). Ohne
+    Schluessel oder ohne Messwert wird nie verworfen. Beide Werte sind ganzzahlig gerundet wie in der Zeile; gleich der Grenze
+    zaehlt als laut genug."""
+    if pegel_db is None:
+        return None
+    mp = k.get("min_pegel_db")
+    if mp is not None and pegel_db < mp:
+        return "leise"
+    ma = k.get("min_abstand_db")
+    if ma is not None and grund_db is not None and pegel_db - grund_db < ma:
+        return "abstand"
+    return None
+
+
+def wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, vad, uhr=time.perf_counter, verworfen=None):
     """3473: eine Journal-Zeile je Ausloesung mit Merkmalen, nie Ton, nie Text. Beginnt wie bisher mit
     "Wake Word (0.92)" (vorhandene Auswertung greift per regulaerem Ausdruck darauf), danach schluessel=wert:
 
@@ -296,7 +340,8 @@ def wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, vad, uhr=time.perf_counter)
       grund_db  20. Perzentil des Ruhepegels (3,2 s, wie die Stille-Erkennung) in dBFS
       vad_max, vad_mittel, vad_s, vad_ms
                 Silero VAD ueber die letzten ~1,5 s Audio: hoechste und mittlere Sprachwahrscheinlichkeit, Sekunden mit
-                Wahrscheinlichkeit >= 0,5 und Rechenzeit in ms. Ohne Modell oder bei einem Fehler: vad=-"""
+                Wahrscheinlichkeit >= 0,5 und Rechenzeit in ms. Ohne Modell oder bei einem Fehler: vad=-
+      verworfen leise | abstand: die Lautstaerke-Grenze hat die Ausloesung verworfen (nur dann; wach_grenze)"""
     teile = [f"Wake Word ({s:.2f})"]
     sc = [float(v) for v in scores]
     n = 0
@@ -308,10 +353,12 @@ def wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, vad, uhr=time.perf_counter)
     teile.append(f"max1s={max(sc):.2f}" if sc else "max1s=-")
     teile.append(f"ueber03={sum(1 for v in sc if v >= WACH_ANSTIEG)}")
     teile.append("verlauf=" + (",".join(f"{v:.2f}" for v in sc[-WACH_VERLAUF_LOG:]) or "-"))
-    p1 = np.array(pegel_1s, dtype=np.float64)
-    teile.append(f"pegel_db={_db(np.sqrt(np.mean(p1 ** 2)))}" if p1.size else "pegel_db=-")
-    teile.append(f"grund_db={_db(np.percentile(np.array(pegel_ruhe, dtype=np.float64), 20))}" if len(pegel_ruhe) else "grund_db=-")
+    pegel, grund = wach_pegel(pegel_1s, pegel_ruhe)
+    teile.append(f"pegel_db={pegel}" if pegel is not None else "pegel_db=-")
+    teile.append(f"grund_db={grund}" if grund is not None else "grund_db=-")
     teile.append(vad_merkmale(vad, ton, uhr))
+    if verworfen:
+        teile.append(f"verworfen={verworfen}")
     return "saga-raum-rechner: " + " ".join(teile)
 
 
@@ -411,7 +458,7 @@ class Rechner:
         self._wach_offen = False
         self._rest = b""
         self.halt = threading.Event()
-        self.zaehler = {"wach": 0, "aufnahmen": 0, "verworfen": 0}
+        self.zaehler = {"wach": 0, "aufnahmen": 0, "verworfen": 0, "wach_verworfen": 0}
         self.cloud_frist_s = cloud_frist_s  # 3172 (Tests: kurz)
         self._cloud = {}               # (sid, n) -> CloudSatz, nur waehrend der Satz geholt wird
         self._cloud_lock = threading.Lock()
@@ -694,8 +741,14 @@ class Rechner:
             self._pegel_1s.append(rms)
             self._ton.append(x)
             if s >= self.k["schwelle"]:
-                self.zaehler["wach"] += 1
                 messung = (list(self._scores), list(self._pegel_1s), list(self._pegel), list(self._ton))
+                grund = self._wach_grenze(messung[1], messung[2])
+                if grund is not None:                    # 3473: zu leise - kein Piep, keine Aufnahme, nichts an Saga
+                    self.zaehler["wach_verworfen"] += 1
+                    self._wach_loggen(s, *messung, verworfen=grund)
+                    self._setze("lauschen")              # Modell und Messpuffer neu, sonst loest derselbe Ruf gleich wieder aus
+                    return
+                self.zaehler["wach"] += 1
                 self.melden({"ev": "wach", "score": round(s, 3)})
                 self._wach_offen = True
                 self._piep("aufnahme")
@@ -734,12 +787,22 @@ class Rechner:
         elif not a["gesprochen"] and (seit > start_s or seit >= k["max_s"]):
             self._leer(a)
 
-    def _wach_loggen(self, s, scores, pegel_1s, pegel_ruhe, ton):
+    def _wach_grenze(self, pegel_1s, pegel_ruhe):
+        """3473: "leise"/"abstand", wenn die Lautstaerke-Grenze die Ausloesung verwirft, sonst None. Ein Fehler in der
+        Rechnung verwirft nie (lieber einmal zu oft antworten als das Display taub machen)."""
+        if self.k.get("min_pegel_db") is None and self.k.get("min_abstand_db") is None:
+            return None
+        try:
+            return wach_grenze(self.k, *wach_pegel(pegel_1s, pegel_ruhe))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _wach_loggen(self, s, scores, pegel_1s, pegel_ruhe, ton, verworfen=None):
         """3473: Merkmale der Ausloesung ins Journal; scheitert die Messung, bleibt die alte Zeile."""
         try:
-            zeile = wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, getattr(self.m, "vad", None))
+            zeile = wach_zeile(s, scores, pegel_1s, pegel_ruhe, ton, getattr(self.m, "vad", None), verworfen=verworfen)
         except Exception:  # noqa: BLE001 - die Messung darf den Rechner nie stoeren
-            zeile = f"saga-raum-rechner: Wake Word ({s:.2f}) merkmale=-"
+            zeile = f"saga-raum-rechner: Wake Word ({s:.2f}) merkmale=-" + (f" verworfen={verworfen}" if verworfen else "")
         self.log(zeile)
 
     def _leer(self, a):

@@ -53,6 +53,11 @@ speicher = "auto"
 # Standard-Wake-Word; weitere Modelle mit Pruefsumme im selben Ordner kann Saga waehlen (README, Aktivierungswort)
 # wachwort = "wach/hey_jarvis_v0.1.onnx"
 # schwelle = 0.5
+# Lautstaerke-Grenze beim Wake Word (Standard aus, README): Ausloesungen mit pegel_db unter min_pegel_db (dBFS) bzw. weniger
+# als min_abstand_db ueber dem Ruhepegel (grund_db) verwerfen - gegen Rufe aus anderen Raeumen und Fernseher. Werte aus der
+# Messzeile "Wake Word (...)" im Journal von saga-raum-rechner ablesen.
+# min_pegel_db = -33
+# min_abstand_db = 10
 # Ende der Aeusserung: Stille in Sekunden, Faktor ueber dem Grundpegel, hoechstens max_s Sekunden
 # stille_s = 1.4
 # faktor = 2.5

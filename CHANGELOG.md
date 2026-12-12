@@ -8,6 +8,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Neu
 
+- **Raumdisplay: Lautstärke-Grenze beim Wake Word (3473):** Neue Schlüssel `min_pegel_db` und `min_abstand_db` in `[sprache]` von
+  `raum.toml`, beide standardmäßig aus. Ist die Auslösung leiser als die Grenze (oder nicht weit genug über dem Ruhepegel), verwirft der
+  Rechner sie: kein Piep, keine Aufnahme, kein „nicht verstanden“, er lauscht weiter. Gegen Rufe aus anderen Räumen, die das Wake Word
+  mit hohem Score auslösen. Die Messzeile im Journal bleibt und trägt dann `verworfen=leise` bzw. `verworfen=abstand`. Antippen und
+  Folgemodus sind nicht betroffen.
+
 - **Raumdisplay: Messung der Wake-Word-Auslösungen im Journal (3473):** Je Auslösung eine Zeile mit Merkmalen (Score-Verlauf der letzten
   Sekunde, Pegel und Grundpegel, Silero VAD im Schatten über die letzten 1,5 s) und danach das Ergebnis („nichts gehört“ bzw. Wortzahl mit
   Kennzahlen von Whisper). Nie Ton, nie Text. Grundlage, um Fehlauslösungen (Fernseher, Geräusche) später gezielt zu verhindern; am Verhalten

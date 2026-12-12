@@ -2093,6 +2093,132 @@ def test_kette_rueckfall_loggt_wortzahl_nach_wake_word():
     run(t())
 
 
+# --- 3473: Lautstaerke-Grenze beim Wake Word (min_pegel_db, min_abstand_db; Standard aus) -------------------------
+def test_wach_grenze_konfig_standard_aus_und_ungueltige_werte(tmp_path):
+    p = tmp_path / "raum.toml"
+    meldungen = []
+    k = rmod.konfig_laden(str(tmp_path / "fehlt.toml"), log=meldungen.append)
+    assert k["min_pegel_db"] is None and k["min_abstand_db"] is None and not meldungen
+    p.write_text("[sprache]\nschwelle = 0.8\n")                    # wie heute in der Kueche: nichts aendert sich
+    assert rmod.konfig_laden(str(p), log=meldungen.append)["min_pegel_db"] is None and not meldungen
+    p.write_text("[sprache]\nmin_pegel_db = -33\nmin_abstand_db = 10.5\n")
+    k = rmod.konfig_laden(str(p), log=meldungen.append)
+    assert k["min_pegel_db"] == -33.0 and isinstance(k["min_pegel_db"], float) and k["min_abstand_db"] == 10.5
+    assert meldungen == ["saga-raum-rechner: Wake Word nur ab min_pegel_db -33",
+                         "saga-raum-rechner: Wake Word nur ab min_abstand_db 10.5"]
+    for roh in ('"-33"', "true", "nan", "inf", "-inf", "5", "-91", "[-33]"):
+        p.write_text(f"[sprache]\nmin_pegel_db = {roh}\n")
+        meldungen.clear()
+        assert rmod.konfig_laden(str(p), log=meldungen.append)["min_pegel_db"] is None, roh
+        assert len(meldungen) == 1 and "min_pegel_db" in meldungen[0] and "Grenze aus" in meldungen[0], roh
+    for roh, soll in (("0", 0.0), ("-90", -90.0)):
+        p.write_text(f"[sprache]\nmin_pegel_db = {roh}\n")
+        assert rmod.konfig_laden(str(p), log=meldungen.append)["min_pegel_db"] == soll
+    for roh in ("-1", "61", "nan", "false"):
+        p.write_text(f"[sprache]\nmin_abstand_db = {roh}\n")
+        assert rmod.konfig_laden(str(p), log=meldungen.append)["min_abstand_db"] is None, roh
+
+
+def test_wach_grenze_entscheidung():
+    g = rmod.wach_grenze
+    aus = {"min_pegel_db": None, "min_abstand_db": None}
+    assert g(aus, -80, -90) is None and g({}, -80, -90) is None
+    k = {"min_pegel_db": -33.0, "min_abstand_db": None}
+    # Testreihe Kueche 12.12. 13:10: drei Rufe in der Kueche, einer aus dem Arbeitszimmer
+    assert [g(k, p, gr) for p, gr in ((-27, -42), (-27, -45), (-23, -45), (-39, -46))] == [None, None, None, "leise"]
+    assert g(k, -33, -50) is None and g(k, -34, -50) == "leise"     # gleich der Grenze ist laut genug
+    assert g(k, None, -50) is None                                   # ohne Messwert nie verwerfen
+    k = {"min_pegel_db": None, "min_abstand_db": 10.0}
+    assert g(k, -27, -42) is None and g(k, -39, -46) == "abstand" and g(k, -30, -40) is None and g(k, -31, -40) == "abstand"
+    assert g(k, -27, None) is None
+    k = {"min_pegel_db": -33.0, "min_abstand_db": 10.0}
+    assert g(k, -40, -42) == "leise" and g(k, -25, -30) == "abstand" and g(k, -25, -40) is None
+    # dieselben Zahlen wie in der Messzeile
+    pegel, grund = rmod.wach_pegel([1000.0] * 12, [100.0] * 40)
+    assert (pegel, grund) == (-30, -50) and rmod.wach_pegel([], []) == (None, None)
+
+
+def _wach_logs(logs):
+    return [x for x in logs if "Wake Word (" in x and "Text nach" not in x]
+
+
+def test_rechner_wach_grenze_leise_verwirft_ohne_piep_und_ohne_saga():
+    vad = VadAttrappe()
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.m.vad = vad
+        r.k["min_pegel_db"] = -33.0
+        resets = r.m.wach.resets
+        speisen(r, uhr, [block()] * 30 + [block(WACH)])          # leiser Ruf: 11 stille Bloecke + einer -> etwa -39 dBFS
+        z = _wach_logs(logs)
+        assert len(z) == 1 and z[0].startswith("saga-raum-rechner: Wake Word (0.90) ")
+        f = _felder(z[0])
+        assert f["verworfen"] == "leise" and int(f["pegel_db"]) < -33 and f["vad_max"] == "0.10"   # Messzeile vollstaendig
+        assert not steuer.evs("wach") and not steuer.evs("zuhoeren")      # kein Ducking, keine Aufnahme an saga-raum
+        assert not helfer.evs("spielen", "cmd")                        # kein Piep
+        assert r.zustand == "lauschen" and r._auf is None and r._wach_offen is False
+        assert r.m.wach.resets == resets + 1 and not r._scores and not r._ton and not r._pegel_1s
+        assert r.zaehler["wach_verworfen"] == 1 and r.zaehler["wach"] == 0
+        speisen(r, uhr, [block()] * int(5.0 / rmod.BLOCK_S))     # kein "nichts gehoert", kein "nicht verstanden"
+        assert not steuer.evs("leer") and not steuer.evs("sagen") and not [x for x in logs if "nichts gehoert" in x]
+        assert len(_wach_logs(logs)) == 1
+        # laute Ansprache: wie bisher, ohne verworfen
+        speisen(r, uhr, [block(laut=3000)] * 11 + [block(WACH)])
+        z = _wach_logs(logs)[-1]
+        assert "verworfen" not in z and int(_felder(z)["pegel_db"]) >= -33
+        assert steuer.evs("wach") and r.zustand == "ton" and helfer.evs("spielen", "cmd")
+        assert r.zaehler["wach"] == 1
+        fertig_melden(r, helfer)
+        uhr.t += 0.2
+        aeusserung(r, uhr)
+        assert steuer.evs("text")[-1]["text"] == "wie spät ist es"
+
+
+def test_rechner_wach_grenze_abstand_zum_ruhepegel():
+    with rechner() as (r, helfer, steuer, uhr):
+        logs = []
+        r.log = logs.append
+        r.k["min_abstand_db"] = 10.0
+        speisen(r, uhr, [block(laut=3000)] * 40 + [block(WACH)])  # laufender Fernseher: Pegel kaum ueber dem Ruhepegel
+        f = _felder(_wach_logs(logs)[-1])
+        assert f["verworfen"] == "abstand" and int(f["pegel_db"]) - int(f["grund_db"]) < 10
+        assert not steuer.evs("wach") and r.zustand == "lauschen"
+        speisen(r, uhr, [block()] * 40 + [block(laut=3000)] * 11 + [block(WACH)])   # ruhiger Raum, deutliche Ansprache
+        f = _felder(_wach_logs(logs)[-1])
+        assert "verworfen" not in f and steuer.evs("wach") and r.zustand == "ton"
+
+
+def test_rechner_wach_grenze_gilt_nicht_fuer_antippen_und_folgemodus():
+    with rechner() as (r, helfer, steuer, uhr):
+        r.k["min_pegel_db"] = -1.0                                # so streng, dass jedes Wake Word verworfen wuerde
+        r.k["min_abstand_db"] = 60.0
+        r.befehl({"cmd": "zuhoeren"})                              # Antippen
+        fertig_melden(r, helfer)
+        assert r.zustand == "aufnahme"
+        aeusserung(r, uhr)
+        assert steuer.evs("text")[-1]["text"] == "wie spät ist es"
+        r.befehl({"cmd": "sagen", "text": "Noch etwas?", "sprache": "de", "danach": "zuhoeren"})
+        r.sprechen_warten()
+        fertig_melden(r, helfer)
+        assert r.zustand == "aufnahme" and steuer.evs("zuhoeren")[-1]["folge"] is True
+        uhr.t += 0.5                                               # Nachlauf nach der eigenen Ansage
+        aeusserung(r, uhr)
+        assert len(steuer.evs("text")) == 2
+        r.befehl({"cmd": "abbrechen"})
+        assert r.zustand == "lauschen"
+        speisen(r, uhr, [block(laut=3000)] * 11 + [block(WACH)])  # das Wake Word dagegen schon
+        assert not steuer.evs("wach") and r.zaehler["wach_verworfen"] == 1
+
+
+def test_rechner_wach_grenze_fehler_in_der_rechnung_verwirft_nicht(monkeypatch):
+    with rechner() as (r, helfer, steuer, uhr):
+        r.k["min_pegel_db"] = -33.0
+        monkeypatch.setattr(rmod, "wach_pegel", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+        speisen(r, uhr, [block()] * 30 + [block(WACH)])
+        assert steuer.evs("wach") and r.zustand == "ton"
+
+
 def test_erkennung_merkmale_und_text_zeile():
     from types import SimpleNamespace as NS
     from saga_raum import rechner_modelle as rm

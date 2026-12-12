@@ -193,6 +193,22 @@ Ergebnis: `nach Wake Word nichts gehoert` oder `Text nach Wake Word: woerter=N d
 (Wortzahl und Kennzahlen von Whisper, nie der Text). Beim Rückfall über Saga loggt `saga-raum` die Wortzahl
 (`Text nach Wake Word (Saga): woerter=N`). Antippen und Folgemodus zählen nicht. Am Ablauf ändert die Messung nichts.
 
+**Lautstärke-Grenze beim Wake Word (3473, Standard aus):** Der Score des Wake Words misst die Ähnlichkeit, nicht die Lautstärke: Ein
+deutliches „Hey Jarvis“ aus dem Nebenraum oder ein Flüstern löst mit hohem Score aus. Zwei Schlüssel in `[sprache]` schalten eine
+Grenze ein:
+
+- `min_pegel_db` (dBFS, −90 bis 0): Liegt `pegel_db` der Auslösung darunter, wird sie verworfen (`verworfen=leise`).
+- `min_abstand_db` (dB, 0 bis 60): Liegt `pegel_db − grund_db` darunter, wird sie verworfen (`verworfen=abstand`). Gedacht für einen
+  angehobenen Ruhepegel (laufender Fernseher, Dunstabzug): Dann ist der absolute Pegel hoch, obwohl niemand nah am Display spricht.
+
+Verglichen werden genau die ganzzahligen Werte aus der Messzeile; gleich der Grenze gilt als laut genug. Eine verworfene Auslösung
+erzeugt keinen Piep, keine Aufnahme und nichts an `saga-raum` (kein Ducking, kein „nicht verstanden“). Der Rechner lauscht sofort
+weiter, das Wake-Word-Modell beginnt neu. Die Messzeile kommt trotzdem, mit `verworfen=leise` oder `verworfen=abstand` am Ende. Wer
+Auslösungen zählt, filtert diese Zeilen heraus. Antippen und Folgemodus laufen nicht über das Wake Word und sind nicht betroffen.
+Fehlt ein Schlüssel oder ist der Wert keine Zahl im Bereich, bleibt die Grenze aus (Logeintrag); ein gesetzter Wert steht beim Start
+im Journal (`Wake Word nur ab min_pegel_db -33`). Die Werte hängen von Mikrofon und Aufnahmepegel ab und gehören deshalb ans einzelne
+Gerät: erst einige Tage messen, dann die Grenze zwischen die `pegel_db` echter Ansprache und die der Fehlauslösungen legen.
+
 **Rückfall:** Gibt Saga die Spracherkennung für dieses Display frei (`GET /api/raum/v1/hoeren`, geprüft alle 10 min),
 schickt `saga-raum` die Aufnahme als WAV an `POST /api/raum/v1/hoeren` statt sie lokal zu erkennen. Scheitert das,
 erkennt der Rechner lokal.
