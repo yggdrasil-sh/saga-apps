@@ -37,6 +37,27 @@ class CallRoomTest {
         assertFalse("leere Liste", CallRoom.othersIn(emptyList(), "anna"))
     }
 
+    // ---------------------------------------------------------------- Bugs-DB 3294: "verbunden" erst mit dem Gegenueber
+
+    @Test
+    fun hornConnectedWaitsForOthersWhileRinging() {
+        val alone = listOf(leg("0e32"))
+        val both = listOf(leg("0e32"), leg("5cbb", who = "bert", name = "Bert"))
+        assertFalse("Anrufer, Knoten steht, noch allein: klingelt", CallRoom.hornConnected(true, true, alone, "anna"))
+        assertFalse("Anrufer, nur eigenes Begleitgeraet: klingelt", CallRoom.hornConnected(true, true, listOf(leg("0e32"), leg("a130", role = "companion")), "anna"))
+        assertFalse("Anrufer, leere Liste: klingelt", CallRoom.hornConnected(true, true, emptyList(), "anna"))
+        assertTrue("Anrufer, Gegenueber beigetreten: verbunden", CallRoom.hornConnected(true, true, both, "anna"))
+        assertFalse("kein Knoten: nie verbunden", CallRoom.hornConnected(false, true, both, "anna"))
+        assertFalse("kein Knoten, ohne Freizeichen", CallRoom.hornConnected(false, false, both, "anna"))
+    }
+
+    @Test
+    fun hornConnectedImmediateWithoutRingback() {
+        // angerufene Seite, Wiederverbinden mitten im Gespraech, Uebernahme: kein Freizeichen -> sofort verbunden, auch bei leerer Liste
+        assertTrue(CallRoom.hornConnected(true, false, emptyList(), "anna"))
+        assertTrue(CallRoom.hornConnected(true, false, listOf(leg("0e32")), "anna"))
+    }
+
     // ---------------------------------------------------------------- Faehigkeiten
 
     @Test

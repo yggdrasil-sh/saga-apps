@@ -4357,8 +4357,11 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         val ls = links(c)
         val p = primary(c) ?: c
         val horn = c.rs.horn
-        val anyConn = ls.any { it.connected } || horn?.connected == true
-        if (horn?.connected == true && c.t0 == 0L) {
+        // Bugs-DB 3294: mit dem Knoten gilt der Anruf erst als verbunden, wenn jemand anderes da ist (solange das Freizeichen laeuft)
+        val hornOn = horn?.connected == true && CallRoom.hornConnected(true, ringback, c.rs.roster.legs, myUser())
+        val holdRing = horn?.connected == true && !hornOn
+        val anyConn = ls.any { it.connected } || hornOn
+        if (hornOn && c.t0 == 0L) {
             c.t0 = System.currentTimeMillis()
             watchNetwork(c)
             CallTelecom.active()
@@ -4385,7 +4388,7 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             CallRoom.Wait.RINGING -> UiText.Res(if (c.rs.dm && c.rs.waiting) R.string.us_knocking else R.string.room_ringing_others)
             CallRoom.Wait.WAITING -> UiText.Res(R.string.room_waiting)
             CallRoom.Wait.NONE -> null
-        }
+        }.let { w -> if (holdRing && phase == CallPhase.CONNECTING && c.ready && c.rs.problem == null) UiText.Res(if (c.rs.dm && c.rs.waiting) R.string.us_knocking else R.string.room_ringing_others) else w }
         if (horn != null && horn.levelsAt != c.rs.pickFed) {
             c.rs.pickFed = horn.levelsAt
             feedPick(c, horn.levelsNow)

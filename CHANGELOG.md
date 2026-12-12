@@ -576,7 +576,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Laufzeit da (und CallKit meldete „verbunden“), während noch das Freizeichen lief. Jetzt bleibt es als Anrufer bei „Klingelt …“, bis
   jemand anderes (nicht ein eigenes Gerät) im Raum ist, also dieselbe Bedingung wie beim Ende des Freizeichens; Laufzeit, Verlauf und
   CallKit zählen erst ab da. Annahme, Beitritt und Wiederverbinden mitten im Gespräch sind unverändert.
-
+- **Android: Anruf über den Knoten gilt erst als verbunden, wenn jemand beigetreten ist (3294):** Der Anrufer sah bisher nach etwa
+  einer Sekunde „verbunden“ mit laufender Dauer, während noch das Freizeichen lief; die Dauer im Systemverlauf zählte die Klingelzeit mit.
+  Jetzt bleibt es bei „Klingelt bei den anderen …“ ohne Dauer und ohne Telecom „active“, bis ein anderer Teilnehmer in der Liste steht
+  (dieselbe Bedingung wie beim Ende des Freizeichens; eigene Geräte zählen nicht). Angerufene Seite, Wiederverbinden und direkte Anrufe
+  bleiben unverändert.
 - **Linux: Lesezeichen-Logo erst beim Speichern hochladen, Größe vor dem Lesen prüfen (3392):** Ein gewähltes Logo wird nur noch
   gelesen und mit Vorschau in der Zeile „Logo“ gezeigt; hochgeladen wird es erst mit „Add“/„Save“. „Cancel“ lässt damit keine
   unbenutzte Datei mehr im Konto. Scheitert das Hochladen beim Speichern, bleibt der Dialog mit der Fehlermeldung offen und das

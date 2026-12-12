@@ -330,6 +330,14 @@ object CallRoom {
     /** Bugs-DB 3141: Ist ausser mir (eigene Geraete zaehlen nicht) schon jemand im Raum? Dann endet das Freizeichen. */
     fun othersIn(legs: List<CallLeg>, me: String): Boolean = legs.any { it.who != me && (it.state.isEmpty() || it.state == "active") }
 
+    /**
+     * Bugs-DB 3294: Gilt die Verbindung zum Knoten schon als "verbunden" (Anzeige, Dauer, Telecom active)? Solange das
+     * Freizeichen laeuft ([ringingOut]) erst, wenn ausser mir jemand beigetreten ist ([othersIn]); danach (und ohne Freizeichen:
+     * angerufene Seite, Wiederverbinden, Uebernahme) sofort mit der Verbindung.
+     */
+    fun hornConnected(hornUp: Boolean, ringingOut: Boolean, legs: List<CallLeg>, me: String): Boolean =
+        hornUp && (!ringingOut || othersIn(legs, me))
+
     /** Hoert ein eigenes Geraet auf zu klingeln? Ja, sobald die Teilnehmerliste ein EIGENES Geraet zeigt */
     fun stopRinging(legs: List<CallLeg>, me: String): Boolean = legs.any { it.who == me }
 
