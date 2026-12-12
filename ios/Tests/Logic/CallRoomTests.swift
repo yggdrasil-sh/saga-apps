@@ -28,10 +28,20 @@ private func roomRingbackTests() {
     check(!CallRoom.othersIn(own, me: "anna"), "3141: nur eigene Geraete - Freizeichen laeuft weiter")
     check(CallRoom.othersIn(both, me: "anna"), "3141: Gegenueber beigetreten - Freizeichen aus")
     check(!CallRoom.othersIn([], me: "anna"), "3141: leere Liste - niemand da")
+    // Bugs-DB 3294: Anrufer ueber den Knoten gilt erst als verbunden (Anzeige, Laufzeit, CallKit), wenn othersIn erfuellt ist
+    check(CallRoom.hornHolds(callerRinging: true, connected: false, legs: alone, me: "anna"), "3294: Anrufer allein im Raum - klingelt noch")
+    check(CallRoom.hornHolds(callerRinging: true, connected: false, legs: own, me: "anna"), "3294: Anrufer, nur eigene Geraete - klingelt noch")
+    check(CallRoom.hornHolds(callerRinging: true, connected: false, legs: [], me: "anna"), "3294: Anrufer, noch keine Liste - klingelt noch")
+    check(!CallRoom.hornHolds(callerRinging: true, connected: false, legs: both, me: "anna"), "3294: Gegenueber beigetreten - verbunden")
+    let left = CallRoom.legs([leg("anna", "0e32"), leg("bert", "5cbb", state: "left")])
+    check(CallRoom.hornHolds(callerRinging: true, connected: false, legs: left, me: "anna"), "3294: Gegenueber nicht mehr aktiv - zaehlt nicht")
+    check(!CallRoom.hornHolds(callerRinging: false, connected: false, legs: alone, me: "anna"), "3294: Angerufener/Beitretender wartet nie (Annahme, Gruppe, Uebernahme)")
+    check(!CallRoom.hornHolds(callerRinging: true, connected: true, legs: alone, me: "anna"), "3294: einmal verbunden nie zurueck auf klingelt (Gegenueber kurz weg), connectedAt bleibt")
+    check(!CallRoom.hornHolds(callerRinging: false, connected: true, legs: both, me: "anna"), "3294: verbunden bleibt verbunden")
 }
 
-private func leg(_ who: String, _ dev: String, role: String = "member", name: String? = nil, devName: String = "", caps: [String] = ["reneg", "want", "bye", "screen2", "multi"]) -> [String: Any] {
-    ["who": who, "name": name ?? who.capitalized, "device": dev, "dev_name": devName, "role": role, "state": "active", "caps": caps, "joined": 1792458574.1, "me": false]
+private func leg(_ who: String, _ dev: String, role: String = "member", state: String = "active", name: String? = nil, devName: String = "", caps: [String] = ["reneg", "want", "bye", "screen2", "multi"]) -> [String: Any] {
+    ["who": who, "name": name ?? who.capitalized, "device": dev, "dev_name": devName, "role": role, "state": state, "caps": caps, "joined": 1792458574.1, "me": false]
 }
 
 private func roomLegTests() {

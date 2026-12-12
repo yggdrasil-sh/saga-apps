@@ -572,6 +572,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **iOS: Anruf über den Knoten zeigt „verbunden“ erst, wenn jemand abgenommen hat (3294):** Bisher stand schon nach etwa einer Sekunde die
+  Laufzeit da (und CallKit meldete „verbunden“), während noch das Freizeichen lief. Jetzt bleibt es als Anrufer bei „Klingelt …“, bis
+  jemand anderes (nicht ein eigenes Gerät) im Raum ist, also dieselbe Bedingung wie beim Ende des Freizeichens; Laufzeit, Verlauf und
+  CallKit zählen erst ab da. Annahme, Beitritt und Wiederverbinden mitten im Gespräch sind unverändert.
+
 - **Linux: Lesezeichen-Logo erst beim Speichern hochladen, Größe vor dem Lesen prüfen (3392):** Ein gewähltes Logo wird nur noch
   gelesen und mit Vorschau in der Zeile „Logo“ gezeigt; hochgeladen wird es erst mit „Add“/„Save“. „Cancel“ lässt damit keine
   unbenutzte Datei mehr im Konto. Scheitert das Hochladen beim Speichern, bleibt der Dialog mit der Fehlermeldung offen und das

@@ -781,14 +781,13 @@ extension CallManager {
         H.rec.adopted(now: now)                                             // Wiederaufbau: erst nach 10 s Daten zurueckgestellt
         H.note(""); H.node = conn.node; H.path = conn.path; H.moving = !H.olds.isEmpty
         if !connected {
-            connected = true; connectedAt = Date(); phase = .active; status = ""
-            // Bugs-DB 3141: mit dem Knoten ist das eigene Geraet schon waehrend des Klingelns verbunden - das Freizeichen
-            // endet erst, wenn jemand anderes beigetreten ist (rosterIn), vorher verstummte es nach einem Ton
-            if CallRoom.othersIn(roster.legs, me: me) { CallTones.shared.stop() }
-            CallSystem.shared.connected(self)
-            screenOn()
+            // Bugs-DB 3294: Anrufer - solange niemand anderes im Raum ist, klingelt es noch: kein "verbunden", keine Laufzeit,
+            // kein CallKit-"connected" (Ton und Medien laufen schon; rosterIn holt hornConnect nach)
+            if CallRoom.hornHolds(callerRinging: phase == .ringingOut, connected: connected, legs: roster.legs, me: me) {
+                if status != String(localized: "Klopft an …") { status = hornRingText() }
+            } else { hornConnect() }
         } else { status = "" }
-        if phase != .active { phase = .active }
+        if connected, phase != .active { phase = .active }
         hornMap(); hornDraw(); hornAudioRoute()
         hornStateOut()                                                      // P9/P10: neue Kennung (state.hp) an alle
         Task { await hornRunes() }
@@ -804,6 +803,20 @@ extension CallManager {
         }
         if ho.active { hoCheck() }
         pipRefresh()
+    }
+    /// Verbunden: Anzeige, Laufzeit, CallKit (Bugs-DB 3294: erst wenn nicht mehr gewartet wird, sonst schon beim Knoten)
+    func hornConnect() {
+        guard !connected, horn?.cur != nil else { return }
+        connected = true; connectedAt = Date(); phase = .active; status = ""
+        // Bugs-DB 3141: das Freizeichen endet erst, wenn jemand anderes beigetreten ist (rosterIn)
+        if CallRoom.othersIn(roster.legs, me: me) { CallTones.shared.stop() }
+        CallSystem.shared.connected(self)
+        screenOn()
+        pipRefresh()
+    }
+    /// Text des Klingel-Zustands wie beim Start (Gruppe "bei den anderen", 1:1 ueber den Knoten "Klingelt …")
+    func hornRingText() -> String {
+        kind == "group" && !dmRoom ? String(localized: "Klingelt bei den anderen …") : String(localized: "Klingelt …")
     }
     /// why: lost | draining | better (to) | udp-loss / udp (path, selber Knoten) | moved (Saga: call.horn_move)
     func hornSwitch(_ why: HornLogic.Why, to: String? = nil, path: String? = nil) {

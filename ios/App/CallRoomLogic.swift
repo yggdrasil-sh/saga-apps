@@ -43,6 +43,12 @@ enum CallRoom {
     static func othersIn(_ legs: [Leg], me: String) -> Bool {
         legs.contains { $0.who != me && ($0.state.isEmpty || $0.state == "active") }
     }
+    /// Bugs-DB 3294: Als Anrufer ueber einen Knoten gilt der Anruf erst als verbunden (Anzeige, Laufzeit, CallKit), wenn
+    /// othersIn erfuellt ist - dieselbe Bedingung wie beim Ende des Freizeichens. Nur der Anrufer wartet (phase ringingOut);
+    /// wer beitritt (Annahme, Gruppe, Uebernahme) ist sofort verbunden, und was einmal verbunden ist, faellt nie zurueck.
+    static func hornHolds(callerRinging: Bool, connected: Bool, legs: [Leg], me: String) -> Bool {
+        callerRinging && !connected && !othersIn(legs, me: me)
+    }
     /// Geraete-ID wie im Chat: 1-64 Zeichen [A-Za-z0-9_-]
     static func validDevice(_ s: String) -> Bool {
         !s.isEmpty && s.count <= 64 && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }

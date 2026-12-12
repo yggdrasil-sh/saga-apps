@@ -387,6 +387,8 @@ extension CallManager {
         for x in legs where pend[x.device] != nil && link(x.device) == nil { admit(x.device) }   // Angebot kam vor der Liste
         // Bugs-DB 3141: ueber einen Knoten endet das Freizeichen, sobald jemand anderes beigetreten ist
         if horn != nil, CallTones.shared.playing == .ringback, CallRoom.othersIn(legs, me: me) { CallTones.shared.stop() }
+        // Bugs-DB 3294: Knoten steht schon, der Anrufer hat gewartet - jetzt ist jemand da: verbunden
+        if horn?.cur != nil, !connected, phase == .ringingOut, CallRoom.othersIn(legs, me: me) { hornConnect() }
         syncPrimary()
     }
     /// Verbindung zu einem Geraet trennen (hat den Anruf verlassen bzw. Fehler nur auf dieser Verbindung)
