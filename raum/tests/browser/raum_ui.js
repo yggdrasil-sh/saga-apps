@@ -605,6 +605,9 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
       await sleep(1200);
       const r = await page.evaluate(() => { cancelAnimationFrame(window.__blitz.lauf); return window.__blitz; });
       ok('3175: Deckkraft sprang nie nach oben (Start ' + (r.start || 0).toFixed(2) + ', Hoechstwert ' + r.max.toFixed(2) + ')', r.start !== null && r.max <= r.start + 0.03, r);
+      // Pruefer: der Start allein erkennt den alten Fehler nicht (alt beginnt jede Zeile bei .92, auch die erste); hoechstens der Stand
+      // der Restzeit (.92 * 25/30), sonst ist die Zeile irgendwann auf volle Deckkraft gesprungen
+      ok('3175: Deckkraft nie ueber dem Stand der Restzeit (Hoechstwert ' + r.max.toFixed(2) + ')', r.max <= 0.92 * 25 / 30 + 0.03, r);
       ok('3175: auch nach dem Neubau nie ohne Verblassen gezeichnet', r.ohne === 0, r);
       await ctl('/erledigt', { erledigt: [] });
       ok('3175: Aufraeumen', await until(async () => (await erl.count()) === 0));
