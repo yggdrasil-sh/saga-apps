@@ -581,6 +581,34 @@ const TEST_LAYOUT = { sprache: 'test', name: 'Test', kurz: 'TS',
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await ctl('/erledigt', { erledigt: [] });
     ok('keine erledigten Punkte mehr: keine Zeilen', await until(async () => (await erl.count()) === 0));
+    // 3175: abgehakter Punkt in den letzten 30 s bleibt ueber weitere Zustaende (Abfragen) verblasst: Zeile wird nicht neu gebaut und
+    // springt nicht auf volle Deckkraft; auch ein Neuzeichnen durch geaenderte Listen setzt dort an, wo das Verblassen steht
+    {
+      const t0 = Date.now();
+      await ctl('/erledigt', { erledigt: [{ id: 311, text: 'Blitz', rubrik: 'Backwaren', rest_s: 25 }] });
+      const blitz = () => page.evaluate(() => { const li = [...document.querySelectorAll('#listen .eintrag.nachlauf')].find((x) => x.textContent.includes('Blitz'));
+        return li ? { verblasst: li.classList.contains('verblasst'), o: parseFloat(getComputedStyle(li).opacity), alt: !!li.dataset.alt } : null; });
+      ok('3175: Rest 25 s: verblasst', await until(async () => { const b = await blitz(); return b && b.verblasst; }));
+      await page.evaluate(() => { for (const li of document.querySelectorAll('#listen .eintrag.nachlauf')) li.dataset.alt = '1';
+        window.__blitz = { max: 0, start: null, ohne: 0 };
+        const f = () => { const li = [...document.querySelectorAll('#listen .eintrag.nachlauf')].find((x) => x.textContent.includes('Blitz'));
+          if (li) { const o = parseFloat(getComputedStyle(li).opacity); if (window.__blitz.start === null) window.__blitz.start = o;
+            window.__blitz.max = Math.max(window.__blitz.max, o); if (!li.classList.contains('verblasst')) window.__blitz.ohne++; }
+          window.__blitz.lauf = requestAnimationFrame(f); };
+        f(); });
+      for (let i = 0; i < 4; i++) { await ctl('/zustand_extra', {}); await sleep(400); }
+      const b1 = await blitz();
+      ok('3175: nach mehreren Zustaenden dieselbe Zeile (nicht neu gebaut) und weiter verblasst', b1 && b1.alt && b1.verblasst, b1);
+      // geaenderte Listen (zweiter erledigter Punkt): die Zeile wird neu gebaut, setzt aber bei der Restzeit an
+      await ctl('/erledigt', { erledigt: [{ id: 311, text: 'Blitz', rubrik: 'Backwaren', rest_s: 25 - (Date.now() - t0) / 1000 }, { id: 312, text: 'Zweit', rubrik: 'Backwaren', rest_s: 600 }] });
+      ok('3175: zweiter Punkt erscheint', await until(async () => (await erl.filter({ hasText: 'Zweit' }).count()) === 1));
+      await sleep(1200);
+      const r = await page.evaluate(() => { cancelAnimationFrame(window.__blitz.lauf); return window.__blitz; });
+      ok('3175: Deckkraft sprang nie nach oben (Start ' + (r.start || 0).toFixed(2) + ', Hoechstwert ' + r.max.toFixed(2) + ')', r.start !== null && r.max <= r.start + 0.03, r);
+      ok('3175: auch nach dem Neubau nie ohne Verblassen gezeichnet', r.ohne === 0, r);
+      await ctl('/erledigt', { erledigt: [] });
+      ok('3175: Aufraeumen', await until(async () => (await erl.count()) === 0));
+    }
 
     ok('Tastatur in jedem Eingabefeld getestet', JSON.stringify([...getestet].sort()) === JSON.stringify(alleFelder), { getestet: [...getestet], alleFelder });
 

@@ -575,6 +575,11 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 - **Linux: späte Chat-Antwort landet nach Kontowechsel nicht mehr im neuen Konto (3411):** Meldet man sich ab und auf demselben Server als
   andere Person an, während der Abruf von `api/chat/me` noch läuft, ersetzte die späte Antwort den Chat-Stand (Geräte, Datenschutz) des neuen
   Kontos. Sie wird jetzt verworfen. Reihe `linux/tests/test_receipts.py`.
+- **Raumdisplay: Abgehakte Punkte blitzen in den letzten 30 Sekunden nicht mehr wieder auf (3175):** Die Listen wurden bei jedem Zustand vom
+  Dienst neu gezeichnet; die abgehakte Zeile verlor dabei das Verblassen, sprang auf volle Deckkraft und blendete erneut aus (mit
+  laufendem Player alle 10 s). Jetzt werden die Listen nur noch bei echten Änderungen neu gebaut; auch dann setzt das Verblassen dort an,
+  wo es steht. Alle Themes. Browser-Reihe `raum/tests/browser/raum_ui.js`.
+
 - **iOS: Anruf über den Knoten zeigt „verbunden“ erst, wenn jemand abgenommen hat (3294):** Bisher stand schon nach etwa einer Sekunde die
   Laufzeit da (und CallKit meldete „verbunden“), während noch das Freizeichen lief. Jetzt bleibt es als Anrufer bei „Klingelt …“, bis
   jemand anderes (nicht ein eigenes Gerät) im Raum ist, also dieselbe Bedingung wie beim Ende des Freizeichens; Laufzeit, Verlauf und

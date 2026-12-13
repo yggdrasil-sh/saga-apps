@@ -268,8 +268,13 @@
           ul.remove();
         }
       } else if (rest <= VERBLASSEN_S && !li.classList.contains("verblasst") && !wenigBewegung()) {
-        li.style.transitionDuration = rest.toFixed(1) + "s";
+        // 3175: eine neu gezeichnete Zeile (Listen aendern sich) setzt dort an, wo das Verblassen jetzt stehen muss (linear
+        // von .92 auf 0 ueber VERBLASSEN_S), statt bei voller Deckkraft neu zu beginnen
+        li.style.transitionDuration = "0s";
+        li.style.opacity = (0.92 * Math.min(1, rest / VERBLASSEN_S)).toFixed(3);
         void li.offsetWidth;
+        li.style.opacity = "";
+        li.style.transitionDuration = rest.toFixed(1) + "s";
         li.classList.add("verblasst");
       }
     });
@@ -277,6 +282,11 @@
 
   function listenZeichnen(z) {
     const box = $("listen");
+    // 3175: nur bei geaenderten Listen neu bauen (der Zustand kommt oft); das zeitabhaengige Verblassen und Entfernen
+    // erledigt nachlaufPruefen an den vorhandenen Zeilen, es braucht keinen neuen Zustand
+    const marke = JSON.stringify(z.listen || []);
+    if (box.dataset.marke === marke) return;
+    box.dataset.marke = marke;
     leeren(box);
     const listen = z.listen || [];
     if (!listen.length) {
@@ -322,6 +332,7 @@
       if (l.mehr) k.appendChild(el("p", "leise", "… weitere Einträge"));
       box.appendChild(k);
     }
+    nachlaufPruefen();
   }
 
   // --- Raster des Ruhezustands (3027) -------------------------------------------------------------------------
