@@ -944,5 +944,12 @@ def edit_contact(widget, cid):
             d.close()
             return
         ContactEditor(d.host, c).show()
-    book.get(cid, got)
+
+    def err(e):                                    # nur 404 heisst "nicht gefunden"; Netzfehler: Netzfehler-Hinweis
+        if isinstance(e, APIError) and e.code == 404:
+            got(None)
+            return
+        d.host.toast(e)
+        d.close()
+    book.get(cid, got, error=err)
     return d
