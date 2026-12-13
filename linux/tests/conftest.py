@@ -97,18 +97,47 @@ def srv():
     idle()
 
 
+MIN_SCREEN = (1280, 800)      # darunter brechen die Layout-Tests (Seitenleiste, Tabs, Galerie-Spalten, Glocke ...)
+WANT_SCREEN = (1400, 900)     # Sollgroesse wie tools/linux-pytest.sh und run-container.sh
+
+
+def _screen_size():
+    """Groesste Monitor-Geometrie (logische Pixel, also nach HiDPI-Skalierung wie die Fenstergroessen) oder None, wenn
+    es kein Display gibt oder Gdk keinen Monitor liefert (dann bleibt alles wie bisher, kein Fehlalarm)."""
+    try:
+        from gi.repository import Gdk
+        d = Gdk.Display.get_default()
+        mons = d.get_monitors() if d is not None else None
+        if mons is None or not mons.get_n_items():
+            return None
+        geos = [mons.get_item(i).get_geometry() for i in range(mons.get_n_items())]
+        g = max(geos, key=lambda x: x.width * x.height)
+        return g.width, g.height
+    except Exception:
+        return None
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _screen_size_check():
-    """Bugs-DB 2801: unter dem xvfb-run-Standard (640x480x8) schlagen ~15 Tests scheinbar grundlos fehl (Fenster gestaucht).
-    Bildschirm mindestens 1400x900: tools/linux-pytest.sh oder xvfb-run -s "-screen 0 1400x900x24"."""
+    """Bugs-DB 2801/3615: unter dem xvfb-run-Standard (640x480x8) schlagen ~15 Tests scheinbar grundlos fehl (Fenster
+    gestaucht) und sehen wie Produktfehler aus. Deshalb Abbruch mit klarer Meldung statt Rauschen in 1250 Zeilen.
+    Unter 1280x800: Abbruch (Ausweg: SAGA_TEST_SMALL_SCREEN=1). Unter 1400x900: nur Warnung."""
     import warnings
-    from gi.repository import Gdk
-    d = Gdk.Display.get_default()
-    mons = d.get_monitors() if d is not None else None
-    if mons is not None and mons.get_n_items():
-        g = mons.get_item(0).get_geometry()
-        if g.width < 1400 or g.height < 900:
-            warnings.warn(f"Bildschirm nur {g.width}x{g.height}: Tests brauchen 1400x900 (tools/linux-pytest.sh, Bugs-DB 2801)")
+    size = _screen_size()
+    if size is None:
+        return
+    w, h = size
+    if w < MIN_SCREEN[0] or h < MIN_SCREEN[1]:
+        if os.environ.get("SAGA_TEST_SMALL_SCREEN") == "1":
+            warnings.warn(f"Bildschirm nur {w}x{h} (SAGA_TEST_SMALL_SCREEN=1): Layout-Tests koennen scheinbar grundlos rot werden")
+            return
+        pytest.exit(
+            f"Abbruch: Bildschirm nur {w}x{h}, die Linux-Tests brauchen mindestens {MIN_SCREEN[0]}x{MIN_SCREEN[1]} "
+            f"(Soll {WANT_SCREEN[0]}x{WANT_SCREEN[1]}). Ein blosses 'xvfb-run -a' gibt 640x480 und macht ~15 Layout-Tests rot "
+            "(Bugs-DB 2801, 3615). Richtig: tools/linux-pytest.sh --inside [Argumente] (Xvfb 1400x900x24), oder "
+            "xvfb-run -a -s '-screen 0 1400x900x24'. Bewusst klein testen: SAGA_TEST_SMALL_SCREEN=1.", returncode=3)
+    if w < WANT_SCREEN[0] or h < WANT_SCREEN[1]:
+        warnings.warn(f"Bildschirm nur {w}x{h}: Soll {WANT_SCREEN[0]}x{WANT_SCREEN[1]} (tools/linux-pytest.sh, Bugs-DB 2801)")
 
 
 @pytest.fixture(scope="session")

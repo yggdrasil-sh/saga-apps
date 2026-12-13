@@ -175,6 +175,8 @@ zurück (ca. 10 Minuten). Weitere Argumente gehen an pytest (`tools/linux-pytest
 `tools/linux-pytest.sh --inside` läuft direkt auf einem Fedora-Rechner mit den Paketen aus `tests/run-container.sh`.
 **Der Xvfb-Bildschirm muss mindestens 1400x900 groß sein** (das Skript setzt `-screen 0 1400x900x24`). Mit dem Standard von
 `xvfb-run` (640x480x8) schlagen rund 15 Tests scheinbar grundlos fehl (Seitenleiste, Tabs, Galerie-Spalten, Glocke).
+`tests/conftest.py` bricht deshalb unter 1280x800 mit einem Hinweis ab (Bugs-DB 3615; bewusst klein testen: `SAGA_TEST_SMALL_SCREEN=1`),
+zwischen 1280x800 und 1400x900 warnt es nur. Ohne Display bleibt alles wie bisher.
 
 ### Auf dem Testrechner
 
