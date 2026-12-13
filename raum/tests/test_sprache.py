@@ -1,5 +1,5 @@
 """Tests der Sprachkette (Ticket 2966): Rahmen-Protokoll, Sprach-Rechner mit Attrappen-Modellen, Audio-Helfer mit
-Attrappen fuer arecord/aplay, Sprachkette in saga-raum gegen die Server-Attrappe. Ports nur 9027-9028 auf 127.0.0.1,
+Attrappen fuer arecord/aplay, Sprachkette in saga-raum gegen die Server-Attrappe. Ports _P+6/_P+7 (RAUM_TEST_PORT, Standard 9027-9028) auf 127.0.0.1,
 Sockets in einem eigenen Temp-Ordner. Echte Modelle: nur der Abgleich des Wake Words (RAUM_MODELLE=<ordner>)."""
 import asyncio
 import contextlib
@@ -27,7 +27,8 @@ from saga_raum.web import app_bauen
 np = pytest.importorskip("numpy")
 from saga_raum import rechner as rmod  # noqa: E402
 
-P_ATT, P_UI = 9027, 9028
+_P = int(os.environ.get("RAUM_TEST_PORT", "9021"))       # 3501: wie test_raum, Standard 9027-9028
+P_ATT, P_UI = _P + 6, _P + 7
 UI = f"http://127.0.0.1:{P_UI}"
 WACH = 1234                      # Attrappe: Block voller 1234 = Wake Word
 

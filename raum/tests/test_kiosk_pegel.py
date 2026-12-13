@@ -1,5 +1,5 @@
 """Tests fuer Kiosk-Start und Pegel (Ticket 3011): Befehl und Warten von saga-raum-kiosk, Lesen von [pegel] und die
-Befehle von saga-raum-pegel (mit Attrappe statt wpctl/amixer/pactl), dazu die Units. Nur 127.0.0.1, Port 9029."""
+Befehle von saga-raum-pegel (mit Attrappe statt wpctl/amixer/pactl), dazu die Units. Nur 127.0.0.1, Port RAUM_TEST_PORT+8 (Standard 9029)."""
 import configparser
 import os
 import socket
@@ -11,7 +11,7 @@ from saga_raum.konfig import STANDARD_PORT, laden
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(os.path.dirname(HIER), "data")
-P_FREI = 9029
+P_FREI = int(os.environ.get("RAUM_TEST_PORT", "9021")) + 8   # 3501: Standard 9029
 
 
 def _toml(tmp_path, text):
