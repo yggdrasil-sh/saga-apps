@@ -201,6 +201,9 @@ final class CallManager: NSObject, ObservableObject {
     /// irgendeine Verbindung stand schon (Dauer, Phase "aktiv")
     var connected = false
     var ending = false
+    /// 3627: Sitzung (bei jedem reset neu) - die Wartezeit nach einem 429 auf /join gehoert genau zu ihr; Auflegen und erneutes
+    /// Beitreten in denselben Anruf (gleiche id) waehrend der Wartezeit darf den alten Versuch nicht wieder aufleben lassen
+    var joinGen = 0
     var answered = false
     var audioTrack: RTCAudioTrack?
     var camera: CallCamera?
@@ -1888,7 +1891,7 @@ final class CallManager: NSObject, ObservableObject {
         meet = MeetState(); meetSpk = Meeting.Speakers(); meetSelfRing = Meeting.SelfRing(); meetSelfTile = false; meetShareAt = [:]; meetOrder = Meeting.Order()
         id = nil; chatID = 0; peer = ""; links = []; seen = []; early = []
         v2 = nil; roomHandle = nil
-        ready = false; connected = false; ending = false; answered = false; keysRefreshed = []; failed = false
+        ready = false; connected = false; ending = false; answered = false; keysRefreshed = []; failed = false; joinGen &+= 1
         mic = true; cam = false; remote = CallRemoteState(); verified = false; relay = false; connectedAt = nil; speaker = false
         meter = CallLogic.AudioMeter(); audioIn = .unknown; audioMic = .unknown
         localVideo = nil; remoteVideo = nil; incoming = nil; minimized = false

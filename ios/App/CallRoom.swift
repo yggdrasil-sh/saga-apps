@@ -268,9 +268,10 @@ extension CallManager {
     /// Beide Wege (Mesh offerAll, Knoten hornJoin) laufen hier durch, auch Wiedereintritt und Annehmen aus CallKit/Mitteilung.
     func postJoin(_ id: String, _ body: [String: Any]) async throws -> (Data, Int)? {
         guard let store else { return nil }
+        let gen = joinGen                                                   // an diese Sitzung gebunden, nicht nur an die id
         return try await CallRoom.joinRetrying(
             send: { try await store.apiResponse("api/calls/\(id)/join", method: "POST", body: body) },
-            alive: { !self.ending && self.id == id && !Task.isCancelled },
+            alive: { !self.ending && self.id == id && self.joinGen == gen && !Task.isCancelled },
             pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
             hint: { self.status = $0 ? String(localized: "Zu viele Beitritte – Beitritt wird gleich wiederholt …") : String(localized: "Verbinde …") })
     }
