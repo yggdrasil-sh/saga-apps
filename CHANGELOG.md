@@ -581,6 +581,10 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Jetzt bleibt es bei „Klingelt bei den anderen …“ ohne Dauer und ohne Telecom „active“, bis ein anderer Teilnehmer in der Liste steht
   (dieselbe Bedingung wie beim Ende des Freizeichens; eigene Geräte zählen nicht). Angerufene Seite, Wiederverbinden und direkte Anrufe
   bleiben unverändert.
+- **Raumdisplay: Abbruch der Wiedergabe kommt bei Saga als Fehler an (3229):** Endete ein Strom mit Fehler (Abriss, Autoplay
+  blockiert), während noch eine ältere Meldung (z. B. „buffering“) unterwegs war, löschte deren Quittung den Fehler; Saga bekam dann
+  „idle“ ohne Fehler und hielt den Strom für sauber beendet. Jetzt löscht nur die Quittung der idle-Meldung, die den Fehler getragen hat.
+  Reihe `raum/tests/test_wiedergabe.py`.
 - **Linux: Lesezeichen-Logo erst beim Speichern hochladen, Größe vor dem Lesen prüfen (3392):** Ein gewähltes Logo wird nur noch
   gelesen und mit Vorschau in der Zeile „Logo“ gezeigt; hochgeladen wird es erst mit „Add“/„Save“. „Cancel“ lässt damit keine
   unbenutzte Datei mehr im Konto. Scheitert das Hochladen beim Speichern, bleibt der Dialog mit der Fehlermeldung offen und das

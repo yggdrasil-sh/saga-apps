@@ -369,6 +369,10 @@ def test_fehler_geht_nicht_verloren_wenn_eine_aeltere_meldung_noch_unterwegs_ist
             assert w.sid == "" and w.fehler == "autoplay_blockiert"
             await warte_bis(lambda: any(m["state"] == "idle" and m["fehler"] == "autoplay_blockiert" for m in att.br_meldungen),
                             timeout=5, was="idle + Fehler gemeldet")
+            # erst die Quittung genau dieser Meldung loescht den Fehler - er bleibt nicht kleben, danach kommt keine leere Meldung
+            await warte_bis(lambda: w.fehler == "" and w._alt_sid == "", timeout=5, was="Fehler nach der Quittung geloescht")
+            await asyncio.sleep(0.2)
+            assert att.br_meldungen[-1]["state"] == "idle" and att.br_meldungen[-1]["fehler"] == "autoplay_blockiert"
     run(t())
 
 
