@@ -30447,6 +30447,40 @@
         }
       }
     },
+    "Zu viele Beitritte – Beitritt wird gleich wiederholt …" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Beitritte – Beitritt wird gleich wiederholt …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many join attempts – trying again shortly …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiados intentos de unirse – se reintentará en un momento …"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком много попыток входа – повтор через мгновение …"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พยายามเข้าร่วมบ่อยเกินไป – กำลังจะลองใหม่อีกครั้ง …"
+          }
+        }
+      }
+    },
     "Verbinde …" : {
       "localizations" : {
         "de" : {

@@ -89,6 +89,7 @@ chatStdTests()
 notionSidebarTests()
 callDiagTests()
 handoverTests()
+joinRetryTests()                                // 3627
 geraeteTests()
 clientLogTests()
 hangTests()                                     // 2897

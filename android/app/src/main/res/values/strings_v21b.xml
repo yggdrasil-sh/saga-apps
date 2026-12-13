@@ -59,6 +59,7 @@
     <string name="call_ringing">Ringing …</string>
     <string name="call_media">Camera and microphone …</string>
     <string name="call_rate">Too many calls in a short time – please wait a moment.</string>
+    <string name="call_join_retry">Too many join attempts – trying again shortly …</string>
     <string name="call_already">You\'re already on a call.</string>
     <string name="call_answered_elsewhere">The call was answered on another device.</string>
     <string name="call_already_ended">The call has already ended.</string>

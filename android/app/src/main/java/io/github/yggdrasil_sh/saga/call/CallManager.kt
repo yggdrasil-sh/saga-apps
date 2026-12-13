@@ -2438,6 +2438,16 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         }
     }
 
+    /**
+     * 3627: POST /join; bei 429 einmal nach retry_after wiederholen (wie Web joinPost). Beide Wege (Mesh offerAll, Knoten
+     * hornJoin) laufen hier durch, auch Wiedereintritt und Annehmen aus Benachrichtigung/Telecom. null = aufgelegt.
+     */
+    private suspend fun postJoin(c: Call, body: JsonObject): CallWrap? = CallRoom.joinRetrying(
+        live = { live(c) },
+        onWait = { update(c, UiText.Res(R.string.call_join_retry)) },
+        onGo = { update(c, UiText.Res(R.string.call_connecting)) },
+    ) { json.decodeFromString(CallWrap.serializer(), api.post("api/calls/${c.id}/join", body)) }
+
     /** Je anderem Endpunkt eine PeerConnection mit Angebot, alles in einem POST /join. 409 mit neuer Liste: einmal neu. */
     private suspend fun offerAll(c: Call, role: String, rep: String?, cfg: CallConfig, again: Boolean) {
         for (l in c.rs.links.values) {
@@ -2479,13 +2489,14 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
             sig[x.device] = JsonPrimitive(withContext(Dispatchers.Default) { seal(l, x.device, body.toString()) })
         }
         val r = try {
-            json.decodeFromString(CallWrap.serializer(), api.post("api/calls/${c.id}/join", buildJsonObject {
+            val jb = buildJsonObject {
                 put("device", me)
                 put("role", role)
                 put("caps", capsJson(c))
                 put("signals", JsonObject(sig))
                 if (rep != null && role == CallRoom.ROLE_HANDOVER) put("replaces", rep)
-            }))
+            }
+            postJoin(c, jb) ?: return                           // 3627: in der Wartezeit nach 429 aufgelegt
         } catch (e: ApiException) {
             val o = try {
                 Json.parseToJsonElement(e.body) as? JsonObject
@@ -4692,13 +4703,14 @@ class CallManager(private val repo: SagaRepository, private val app: Context, pr
         }
         val me = myDevId()
         val r = try {
-            json.decodeFromString(CallWrap.serializer(), api.post("api/calls/${c.id}/join", buildJsonObject {
+            val jb = buildJsonObject {
                 put("device", me)
                 put("role", if (rep != null) CallRoom.ROLE_HANDOVER else if (role == CallRoom.ROLE_HANDOVER) CallRoom.ROLE_MEMBER else role)
                 if (rep != null) put("replaces", rep)
                 put("caps", capsJson(c))
                 put("dev_class", hornClass())
-            }))
+            }
+            postJoin(c, jb) ?: return                           // 3627: in der Wartezeit nach 429 aufgelegt
         } catch (e: ApiException) {
             val o = try {
                 Json.parseToJsonElement(e.body) as? JsonObject

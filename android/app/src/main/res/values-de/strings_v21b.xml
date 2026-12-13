@@ -59,6 +59,7 @@
     <string name="call_ringing">Klingelt …</string>
     <string name="call_media">Kamera und Mikrofon …</string>
     <string name="call_rate">Zu viele Anrufe in kurzer Zeit – bitte kurz warten.</string>
+    <string name="call_join_retry">Zu viele Beitritte – Beitritt wird gleich wiederholt …</string>
     <string name="call_already">Du telefonierst gerade schon.</string>
     <string name="call_answered_elsewhere">Der Anruf wurde auf einem anderen Gerät angenommen.</string>
     <string name="call_already_ended">Der Anruf ist schon beendet.</string>

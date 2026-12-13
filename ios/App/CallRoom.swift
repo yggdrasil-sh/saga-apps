@@ -206,7 +206,7 @@ extension CallManager {
     }
     /// Je anderem Endpunkt eine PeerConnection mit Angebot, alles in einem POST /join. 409 mit neuer Liste: einmal neu.
     func offerAll(role r: String, rep: String?, again: Bool) async throws {
-        guard let store, let id, let dev = myDevice else { return }
+        guard let id, let dev = myDevice else { return }
         if topo == "horn" { try await hornJoin(role: r, rep: rep); return }   // 2.5: Knoten - join ohne Angebote
         for L in links { L.close() }
         links = []
@@ -231,7 +231,7 @@ extension CallManager {
         var body: [String: Any] = ["device": dev, "role": r, "caps": myCaps, "signals": sig]
         if r == "handover", let rep { body["replaces"] = rep; hoArm(rep) }
         let asked = Date().timeIntervalSince1970
-        let (d, code) = try await store.apiResponse("api/calls/\(id)/join", method: "POST", body: body)
+        guard let (d, code) = try await postJoin(id, body) else { return }      // 3627: in der Wartezeit nach 429 aufgelegt
         let j = ShareJSON.obj(d)
         switch CallRoom.joinOutcome(code: code, body: j) {
         case .ok: break
@@ -263,6 +263,16 @@ extension CallManager {
     /// Geraet beendet den Anruf hier nicht)
     func hoArm(_ rep: String) {
         if !ho.active { ho.begin(rep: rep, now: Date().timeIntervalSince1970, timeout: handoverSeconds) }
+    }
+    /// 3627: POST /join; bei 429 einmal nach retry_after wiederholen (wie Web). nil = aufgelegt, nichts weiter tun.
+    /// Beide Wege (Mesh offerAll, Knoten hornJoin) laufen hier durch, auch Wiedereintritt und Annehmen aus CallKit/Mitteilung.
+    func postJoin(_ id: String, _ body: [String: Any]) async throws -> (Data, Int)? {
+        guard let store else { return nil }
+        return try await CallRoom.joinRetrying(
+            send: { try await store.apiResponse("api/calls/\(id)/join", method: "POST", body: body) },
+            alive: { !self.ending && self.id == id && !Task.isCancelled },
+            pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+            hint: { self.status = $0 ? String(localized: "Zu viele Beitritte – Beitritt wird gleich wiederholt …") : String(localized: "Verbinde …") })
     }
     /// Fehlerantwort eines join als Fehler (handover_busy nur als Hinweis)
     func joinThrow(code: Int, _ j: [String: Any]?) throws -> Never {

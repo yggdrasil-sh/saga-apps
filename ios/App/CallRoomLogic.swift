@@ -295,6 +295,33 @@ enum CallRoom {
         if code == 409, let blk { return .blocked(blk, err) }
         return .failed(code, err)
     }
+    /// 3627 (wie Web joinPost, 2785): Wartezeit in Sekunden, nach der ein /join mit 429 einmal wiederholt wird, sonst nil (Fehler zeigen).
+    /// retry_after (Body; der Server setzt es zusammen mit dem Kopf Retry-After): fehlt es oder ist es ungueltig/0/negativ, gelten 3 s;
+    /// nennt der Server mehr als 15 s, ist es sicher wieder 429 - gleich der Fehler.
+    static let joinRetryMax = 15.0, joinRetryDef = 3.0
+    static func joinRetryWait(code: Int, body: [String: Any]?) -> Double? {
+        guard code == 429 else { return nil }
+        var w = joinRetryDef
+        if let n = body?["retry_after"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 { w = n.doubleValue }
+        return w > joinRetryMax ? nil : w
+    }
+    /// 3627: POST /join mit hoechstens einer Wiederholung nach 429. nil = in der Wartezeit aufgelegt (kein zweiter Versuch, nichts
+    /// weiter tun). alive prueft Auflegen/Abbruch; die Wartezeit laeuft in kleinen Stuecken, damit Auflegen sofort greift.
+    @MainActor static func joinRetrying(send: () async throws -> (Data, Int), alive: () -> Bool,
+                                        pause: (Double) async -> Void, hint: (Bool) -> Void) async throws -> (Data, Int)? {
+        let first = try await send()
+        guard first.1 == 429, alive(), let w = joinRetryWait(code: first.1, body: ShareJSON.obj(first.0)) else { return first }
+        hint(true)
+        var left = w
+        while left > 0 {
+            guard alive() else { return nil }
+            let s = min(0.25, left)
+            await pause(s); left -= s
+        }
+        guard alive() else { return nil }
+        hint(false)
+        return try await send()
+    }
     /// Antwort auf POST /promote
     enum PromoteOutcome: Equatable {
         case ok(already: Bool)      // horn/call stehen in der Antwort

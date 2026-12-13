@@ -377,6 +377,58 @@ object CallRoom {
     /** Text des Servers zu einer Ablehnung: getrimmt, hoechstens 400 Zeichen; leer -> null */
     fun serverText(s: String?): String? = s?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
 
+    const val JOIN_RETRY_MAX_S = 15.0
+    const val JOIN_RETRY_DEF_S = 3.0
+
+    /**
+     * 3627 (wie Web joinPost, 2785): Wartezeit in Millisekunden, nach der ein /join mit 429 einmal wiederholt wird, sonst null
+     * (Fehler zeigen). `retry_after` im Body (der Server setzt es zusammen mit dem Kopf Retry-After): fehlt es oder ist es
+     * ungueltig/0/negativ (auch Text, Bool, kein JSON), gelten 3 s; ueber 15 s ist es sicher wieder 429 - gleich der Fehler.
+     */
+    fun joinRetryWaitMs(code: Int, body: String?): Long? {
+        if (code != 429) return null
+        val o = try {
+            body?.let { Json.parseToJsonElement(it) as? JsonObject }
+        } catch (_: Exception) {
+            null
+        }
+        val p = o?.get("retry_after") as? JsonPrimitive
+        val v = if (p != null && !p.isString) p.doubleOrNull else null
+        val w = if (v != null && v.isFinite() && v > 0) v else JOIN_RETRY_DEF_S
+        return if (w > JOIN_RETRY_MAX_S) null else Math.round(w * 1000.0)
+    }
+
+    /**
+     * 3627: POST /join mit hoechstens einer Wiederholung nach 429. null = in der Wartezeit aufgelegt (kein zweiter Versuch, nichts
+     * weiter tun). Die Wartezeit laeuft in kleinen Stuecken, damit Auflegen sofort greift; `onWait` zeigt den Hinweis, `onGo` nimmt
+     * ihn zurueck. Ein zweites 429 geht als ApiException weiter wie jeder andere Fehler.
+     */
+    suspend fun <T> joinRetrying(
+        live: () -> Boolean,
+        onWait: () -> Unit,
+        onGo: () -> Unit,
+        pause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+        send: suspend () -> T,
+    ): T? {
+        try {
+            return send()
+        } catch (e: io.github.yggdrasil_sh.saga.data.ApiException) {
+            val ms = joinRetryWaitMs(e.code, e.body)
+            if (ms == null || !live()) throw e
+            onWait()
+            var left = ms
+            while (left > 0) {
+                if (!live()) return null
+                val s = minOf(250L, left)
+                pause(s)
+                left -= s
+            }
+            if (!live()) return null
+            onGo()
+        }
+        return send()
+    }
+
     /** Text einer 409-Antwort des Beitritts (`error`, aeltere Fassungen `msg`) */
     fun joinError(o: kotlinx.serialization.json.JsonObject?): String? = serverText(str(o, "error")) ?: serverText(str(o, "msg"))
 

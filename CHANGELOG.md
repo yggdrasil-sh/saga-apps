@@ -572,6 +572,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **iOS und Android: Beitritt zu einem Anruf nach „Zu viele Anrufe“ (429) wird einmal wiederholt (3627):** Bisher endete der Beitritt
+  (`/join`) bei 429 sofort mit einem Fehler, etwa bei wackligem Netz mit mehreren Wiedereintritten je Minute. Jetzt wartet die App
+  `retry_after` des Servers ab (fehlt der Wert oder ist er ungültig, 0 oder negativ: 3 s), zeigt im Anruf „Zu viele Beitritte – Beitritt
+  wird gleich wiederholt …“ und versucht es genau einmal erneut. Nennt der Server mehr als 15 s, kommt sofort die bisherige Meldung; ein
+  zweites 429 ebenso. Wer in der Wartezeit auflegt, bekommt keine Wiederholung. Gilt für Mesh und Knoten, Wiedereintritt und Annehmen
+  (wie im Web, 2785). iOS: `Tests/Logic/JoinRetryTests.swift`, Android: `JoinRetry3627Test`.
+
 - **Linux: späte Chat-Antwort landet nach Kontowechsel nicht mehr im neuen Konto (3411):** Meldet man sich ab und auf demselben Server als
   andere Person an, während der Abruf von `api/chat/me` noch läuft, ersetzte die späte Antwort den Chat-Stand (Geräte, Datenschutz) des neuen
   Kontos. Sie wird jetzt verworfen. Reihe `linux/tests/test_receipts.py`.

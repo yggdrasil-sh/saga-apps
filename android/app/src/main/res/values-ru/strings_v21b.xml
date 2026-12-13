@@ -59,6 +59,7 @@
     <string name="call_ringing">Вызов …</string>
     <string name="call_media">Камера и микрофон …</string>
     <string name="call_rate">Слишком много звонков за короткое время – подожди немного.</string>
+    <string name="call_join_retry">Слишком много попыток входа – повтор через мгновение …</string>
     <string name="call_already">Ты уже разговариваешь по телефону.</string>
     <string name="call_answered_elsewhere">Звонок принят на другом устройстве.</string>
     <string name="call_already_ended">Звонок уже завершён.</string>

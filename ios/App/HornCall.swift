@@ -261,12 +261,12 @@ extension CallManager {
 
     /// POST /join ohne Angebote (topo=horn), danach Knoten waehlen und verbinden
     func hornJoin(role r: String, rep: String?) async throws {
-        guard let store, let id, let dev = myDevice else { return }
+        guard let id, let dev = myDevice else { return }
         guard myCaps.contains("horn") else { throw APIError.other(String(localized: "Dafür braucht dieses Gerät Saga 2.5.")) }
         var body: [String: Any] = ["device": dev, "role": r, "caps": myCaps, "dev_class": hornDevClass]
         if r == "handover", let rep { body["replaces"] = rep; hoArm(rep) }
         let asked = Date().timeIntervalSince1970
-        let (d, code) = try await store.apiResponse("api/calls/\(id)/join", method: "POST", body: body)
+        guard let (d, code) = try await postJoin(id, body) else { return }      // 3627: nach 429 einmal wiederholt; aufgelegt: nichts weiter
         let j = ShareJSON.obj(d)
         guard (200..<300).contains(code) else { try joinThrow(code: code, j) }   // 2.5: handover_busy nur als Hinweis
         guard !ending, self.id == id else {
