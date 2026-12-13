@@ -749,7 +749,7 @@ def test_checklisten_seite_abhaken_und_rueckgaengig():
             att.listen.append({"id": 21, "art": "seite", "titel": "Zettel", "icon": "", "bearbeiten": True, "mehr": False,
                                "eintraege": e, "gruppen": [{"titel": "Obst", "eintraege": [e[0]]}, {"titel": "Backwaren", "eintraege": [e[1]]}]})
             d.starten()
-            await warte_bis(lambda: d.ansicht() == "ruhe" and len(d.zustand["listen"]) == 2)
+            await warte_bis(lambda: d.ansicht() == "ruhe" and d.zustand is not None and len(d.zustand["listen"]) == 2)
             assert [g["titel"] for g in d.zustand["listen"][1]["gruppen"]] == ["Obst", "Backwaren"]
             st, r = await d.abhaken(21, 202)
             assert st == 200 and r["undo"]
@@ -810,7 +810,7 @@ def test_checklisten_seite_erledigt_und_wieder_aufhaken():
             att.listen.append({"id": 21, "art": "seite", "titel": "Zettel", "icon": "", "bearbeiten": True, "mehr": False,
                                "eintraege": e, "gruppen": [{"titel": "Obst", "eintraege": [e[0]]}, {"titel": "Backwaren", "eintraege": [e[1]]}]})
             d.starten()
-            await warte_bis(lambda: d.ansicht() == "ruhe" and len(d.zustand["listen"]) == 2)
+            await warte_bis(lambda: d.ansicht() == "ruhe" and d.zustand is not None and len(d.zustand["listen"]) == 2)
             st, r = await d.abhaken(21, 202)
             assert st == 200
             await warte_bis(lambda: [x["id"] for x in d.zustand["listen"][1]["erledigt"]] == [202])
