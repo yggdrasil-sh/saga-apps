@@ -422,24 +422,49 @@ def test_late_answers_after_session_change_dropped(win, srv, monkeypatch):
     assert not BK.known_cc() and BK.cc is None
 
 
-def _edit_contact_with_error(win, monkeypatch, err):
-    """edit_contact, wenn das Laden des Kontakts mit err scheitert; liefert (Meldungen, Dialog)"""
+def _edit_contact_with_error(win, monkeypatch, cid, err=None, close_first=False):
+    """edit_contact ueber den echten Weg (book.get, bg, Schein-Server); err: Fehler beim Senden (sonst antwortet der
+    Schein-Server, unbekannte cid -> 404). Liefert (Meldungen im Fenster, Meldungen im Dialog, close auf geschlossenem Dialog)"""
     from hlidskjalf import contactbook as B
-    monkeypatch.setattr(B.book, "get", lambda cid, done, error=None: (error or (lambda e: done(None)))(err))   # wie ContactBook.get
-    toasts = []
-    monkeypatch.setattr(B.Host, "toast", lambda self, t: toasts.append(str(t)))
-    d = B.edit_contact(win, 7)
-    pump(lambda: toasts, 3)
-    idle()
-    return toasts, d
+    from hlidskjalf.api import client
+    from hlidskjalf.store import store
+    store.features = frozenset({"contacts2"})
+    with monkeypatch.context() as mp:              # je Aufruf eigene Ersetzungen (zweiter Aufruf ohne Sendefehler)
+        if err is not None:
+            def boom(*a, **k):
+                raise err
+            mp.setattr(client, "_send", boom)
+        wt, dt, stale = [], [], []
+        mp.setattr(win, "toast", lambda t: wt.append(str(t)))
+        mp.setattr(B.Host, "toast", lambda self, t: dt.append(str(t)))
+        close = B.ContactDialog.close
+        mp.setattr(B.ContactDialog, "close", lambda self: (stale.append(1) if self.get_parent() is None else None, close(self)))
+        d = B.edit_contact(win, cid)
+        if close_first:
+            d.force_close()
+            idle()
+        pump(lambda: wt, 3)
+        pump(None, 0.5)
+        idle()
+        assert d.get_parent() is None, "Dialog schliesst"
+    return wt, dt, stale
 
 
 def test_edit_contact_network_error_is_not_not_found(win, srv, monkeypatch):
-    """Bugs-DB 2402: Netzfehler beim Laden ist kein "Kontakt nicht gefunden" (nur 404), der Dialog schliesst trotzdem"""
+    """Bugs-DB 2402: Netzfehler beim Laden ist kein "Kontakt nicht gefunden" (nur 404), der Dialog schliesst trotzdem.
+    Die Meldung steht im Fenster (im sofort schliessenden Dialog saehe sie niemand)."""
     from hlidskjalf.api import APIError
-    toasts, d = _edit_contact_with_error(win, monkeypatch, APIError(0, "Connection refused"))
-    assert toasts and "Contact not found" not in toasts[0] and "Connection refused" in toasts[0], toasts
-    d.force_close()
-    toasts, d = _edit_contact_with_error(win, monkeypatch, APIError(404, "not found"))
-    assert toasts == ["Contact not found"], toasts
-    d.force_close()
+    wt, dt, stale = _edit_contact_with_error(win, monkeypatch, 5, APIError(0, "Connection refused"))
+    assert wt == ["Connection refused"] and not dt and not stale, (wt, dt)
+    wt, dt, stale = _edit_contact_with_error(win, monkeypatch, 987654)
+    assert wt == ["Contact not found"] and not dt and not stale, (wt, dt)
+
+
+def test_edit_contact_answer_after_dialog_closed(win, srv, monkeypatch):
+    """Bugs-DB 2402: schliesst man den Dialog vor der Antwort, kein close auf dem geschlossenen Dialog
+    (Adwaita-CRITICAL "not presented") und keine Meldung mehr"""
+    from hlidskjalf.api import APIError
+    wt, dt, stale = _edit_contact_with_error(win, monkeypatch, 5, APIError(0, "Connection refused"), close_first=True)
+    assert not wt and not dt and not stale, (wt, dt, stale)
+    wt, dt, stale = _edit_contact_with_error(win, monkeypatch, 987654, close_first=True)
+    assert not wt and not dt and not stale, (wt, dt, stale)

@@ -587,7 +587,8 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   laufendem Player alle 10 s). Jetzt werden die Listen nur noch bei echten Änderungen neu gebaut; auch dann setzt das Verblassen dort an,
   wo es steht. Alle Themes. Browser-Reihe `raum/tests/browser/raum_ui.js`.
 - **Linux: „Kontakt bearbeiten …“ meldet bei Netzfehler nicht mehr „Kontakt nicht gefunden“ (2402):** Nur eine 404-Antwort gilt als
-  „nicht gefunden“. Scheitert das Laden am Netz, zeigt die App den üblichen Netzfehler-Hinweis (der Dialog schließt wie bisher).
+  „nicht gefunden“. Scheitert das Laden am Netz, zeigt die App den Netzfehler-Hinweis. Beide Meldungen stehen jetzt im Fenster;
+  bisher erschienen sie im sofort schließenden Dialog und waren nicht zu lesen. Schließt man den Dialog vor der Antwort, kommt keine Meldung mehr.
   Das Trennen der Kontakte- und Erreichbarkeitsseite beim Schließen des Einstellungsdialogs war schon mit 2344 behoben.
 
 - **iOS: Anruf über den Knoten zeigt „verbunden“ erst, wenn jemand abgenommen hat (3294):** Bisher stand schon nach etwa einer Sekunde die

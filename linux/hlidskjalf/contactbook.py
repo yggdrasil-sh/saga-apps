@@ -938,10 +938,15 @@ def edit_contact(widget, cid):
     d = ContactDialog(win)
     d.present(widget)
 
+    def fail(msg):                                 # Meldung im Fenster (der Dialog schliesst); schon geschlossen: nichts
+        if d.get_parent() is None:
+            return
+        d.host.toast_after(msg)
+        d.close()
+
     def got(c):
         if c is None:
-            d.host.toast(_("Contact not found"))
-            d.close()
+            fail(_("Contact not found"))
             return
         ContactEditor(d.host, c).show()
 
@@ -949,7 +954,6 @@ def edit_contact(widget, cid):
         if isinstance(e, APIError) and e.code == 404:
             got(None)
             return
-        d.host.toast(e)
-        d.close()
+        fail(e)
     book.get(cid, got, error=err)
     return d
