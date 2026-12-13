@@ -9,7 +9,7 @@ import os
 from gi.repository import Gtk
 
 import mockv2
-from hk_helpers import idle, pump
+from hk_helpers import idle, pump, pump_until
 from hlidskjalf import chatmedia
 from test_chat import _labels, _ready, _walk
 from test_v21c import _img
@@ -31,6 +31,19 @@ def _load(chat, *cids):
     chat.load_chats()
     pump(lambda: all(chat.chat(c) for c in cids), 4)
     idle()
+
+
+def _show_chats(win, cid=None):
+    """Chatliste zeigen und auf den Zustand warten (Bugs-DB 3617): Bildschirm da und abgebildet - erst dann haengt er am
+    Signal "changed" (watch_chat), und die Liste baut sich bei Aenderungen neu auf; mit cid zusaetzlich: Zeile des Chats da"""
+    from hlidskjalf.chatview import ChatsScreen
+    win.show_root(("chats",))
+    pump_until(lambda: isinstance(win.current, ChatsScreen) and win.current.get_mapped() and win.current.list.get_mapped(),
+               what="Chatliste nicht abgebildet")
+    if cid is not None:
+        pump_until(lambda: [r for r in _walk_rows(win.current.list.box) if getattr(r, "cid", None) == cid],
+                   what=f"Zeile fuer Chat {cid} fehlt in der Liste")
+    return win.current.list
 
 
 def _toasts(win, monkeypatch):
@@ -55,15 +68,13 @@ def test_archive_section_unread_and_revive(win, srv, monkeypatch):
     _load(chat, a, b)
     assert chat.unread == 3 and chat.can_archive(chat.chat(a)) and chat.can_delete(chat.chat(a))
     ChatList.arch_open = False
-    win.show_root(("chats",))
-    pump(None, 0.3)
+    lst = _show_chats(win, b)
     assert isinstance(win.current, ChatsScreen)
     archive_chat(win, b, True)
-    pump(lambda: chat.chat(b) and chat.chat(b).get("archived") and chat.unread == 1, 5)
+    pump_until(lambda: chat.chat(b) and chat.chat(b).get("archived") and chat.unread == 1, what="Chat nicht archiviert")
     assert chat.unread == 1                                        # Ungelesen ohne Archiv (Seitenleiste)
     assert "Chat archived – it comes back with the next message." in toasts
-    lst = win.current.list
-    pump(lambda: "Archived (1)" in _labels(lst), 3)
+    pump_until(lambda: "Archived (1)" in _labels(lst), what=lambda: f"Liste baut sich nicht neu auf: {_labels(lst)}")
     labels = _labels(lst)
     assert "Archived (1)" in labels and "Bert Beispiel" not in labels and "Anna Beispiel" in labels
     assert "2" in labels                                           # Ungelesen am Bereich "Archiviert"
@@ -346,9 +357,7 @@ def test_old_server_hides_archive_and_delete(win, srv):
     _load(chat, a)
     c = chat.chat(a)
     assert not chat.can_archive(c) and not chat.can_delete(c) and manage_entries(win, c) == []
-    win.show_root(("chats",))
-    pump(None, 0.3)
-    lst = win.current.list
+    lst = _show_chats(win, a)
     rows = [r for r in _walk_rows(lst.box) if getattr(r, "cid", None) == a]
     labels = _menu_labels(lst._menu(rows[0], c, 5, 5))
     assert "Archive" not in labels and "Delete chat …" not in labels and "Open" in labels
