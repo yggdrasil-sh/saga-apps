@@ -420,3 +420,26 @@ def test_late_answers_after_session_change_dropped(win, srv, monkeypatch):
     pump(None, 1.0)
     assert lst == [] and cc2 == []
     assert not BK.known_cc() and BK.cc is None
+
+
+def _edit_contact_with_error(win, monkeypatch, err):
+    """edit_contact, wenn das Laden des Kontakts mit err scheitert; liefert (Meldungen, Dialog)"""
+    from hlidskjalf import contactbook as B
+    monkeypatch.setattr(B.book, "get", lambda cid, done, error=None: (error or (lambda e: done(None)))(err))   # wie ContactBook.get
+    toasts = []
+    monkeypatch.setattr(B.Host, "toast", lambda self, t: toasts.append(str(t)))
+    d = B.edit_contact(win, 7)
+    pump(lambda: toasts, 3)
+    idle()
+    return toasts, d
+
+
+def test_edit_contact_network_error_is_not_not_found(win, srv, monkeypatch):
+    """Bugs-DB 2402: Netzfehler beim Laden ist kein "Kontakt nicht gefunden" (nur 404), der Dialog schliesst trotzdem"""
+    from hlidskjalf.api import APIError
+    toasts, d = _edit_contact_with_error(win, monkeypatch, APIError(0, "Connection refused"))
+    assert toasts and "Contact not found" not in toasts[0] and "Connection refused" in toasts[0], toasts
+    d.force_close()
+    toasts, d = _edit_contact_with_error(win, monkeypatch, APIError(404, "not found"))
+    assert toasts == ["Contact not found"], toasts
+    d.force_close()
