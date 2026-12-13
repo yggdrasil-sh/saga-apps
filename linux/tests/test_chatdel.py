@@ -23,13 +23,16 @@ def _setup(win, srv):
     _ready(srv)
     srv.chat_peer("anna", "Anna Beispiel")
     srv.chat_peer("bert", "Bert Beispiel")
-    pump(lambda: live.connected, 5)
+    pump_until(lambda: live.connected, what='nicht eingetreten: live.connected')
     return chat
 
 
-def _load(chat, *cids):
+def _load(chat, *cids, unread=None):
+    """Chats laden und auf den Zustand warten (Bugs-DB 3617): alle da, bei unread zusaetzlich die Ungelesen-Zahl"""
     chat.load_chats()
-    pump(lambda: all(chat.chat(c) for c in cids), 4)
+    pump_until(lambda: all(chat.chat(c) for c in cids), what=lambda: f"Chats {cids} nicht geladen")
+    if unread is not None:
+        pump_until(lambda: chat.unread == unread, what=lambda: f"Ungelesen {chat.unread} statt {unread}")
     idle()
 
 
@@ -65,7 +68,7 @@ def test_archive_section_unread_and_revive(win, srv, monkeypatch):
     srv.peer_send(a, "anna", "Hallo von Anna")
     srv.peer_send(b, "bert", "Hallo von Bert")
     srv.peer_send(b, "bert", "Noch was")
-    _load(chat, a, b)
+    _load(chat, a, b, unread=3)
     assert chat.unread == 3 and chat.can_archive(chat.chat(a)) and chat.can_delete(chat.chat(a))
     ChatList.arch_open = False
     lst = _show_chats(win, b)
@@ -84,25 +87,25 @@ def test_archive_section_unread_and_revive(win, srv, monkeypatch):
     # anderes eigenes Geraet holt ihn zurueck: Live chat.changed {archived}
     mockv2._pref(srv.chats[b], "test")["archived"] = None
     srv.push_event("chat.changed", {"chat_id": b, "archived": False})
-    pump(lambda: not chat.chat(b).get("archived"), 5)
-    pump(lambda: chat.unread == 3, 4)
+    pump_until(lambda: not chat.chat(b).get("archived"), what='nicht eingetreten: not chat.chat(b).get("archived")')
+    pump_until(lambda: chat.unread == 3, what='nicht eingetreten: chat.unread == 3')
     assert chat.unread == 3
     # neue Nachricht holt aus dem Archiv - stumm + archiviert bleibt archiviert
     archive_chat(win, b, True)
-    pump(lambda: chat.chat(b).get("archived"), 4)
+    pump_until(lambda: chat.chat(b).get("archived"), what='nicht eingetreten: chat.chat(b).get("archived")')
     m = srv.peer_send(b, "bert", "Wieder da?")
     srv.push_event("chat.message", {"chat_id": b, "seq": m["seq"], "id": m["id"], "sender": "bert"})
-    pump(lambda: not chat.chat(b).get("archived"), 5)
+    pump_until(lambda: not chat.chat(b).get("archived"), what='nicht eingetreten: not chat.chat(b).get("archived")')
     assert not chat.chat(b).get("archived")
     srv.chats[a]["muted"].add("test")
     archive_chat(win, a, True)
-    pump(lambda: chat.chat(a).get("archived"), 4)
+    pump_until(lambda: chat.chat(a).get("archived"), what='nicht eingetreten: chat.chat(a).get("archived")')
     m = srv.peer_send(a, "anna", "Stumm")
     srv.push_event("chat.message", {"chat_id": a, "seq": m["seq"], "id": m["id"], "sender": "anna"})
     pump(None, 1.0)
     assert chat.chat(a).get("archived")
     archive_chat(win, a, False)
-    pump(lambda: not chat.chat(a).get("archived"), 4)
+    pump_until(lambda: not chat.chat(a).get("archived"), what='nicht eingetreten: not chat.chat(a).get("archived")')
     assert "Chat unarchived." in toasts
     ChatList.arch_open = False
 
@@ -113,7 +116,7 @@ def test_menus_offer_archive_and_delete(win, srv, monkeypatch):
     srv.peer_send(a, "anna", "Hallo")
     _load(chat, a)
     win.show_route(("chat", a))
-    pump(lambda: win.current.conv and win.current.conv.loaded, 5)
+    pump_until(lambda: win.current.conv and win.current.conv.loaded, what='nicht eingetreten: win.current.conv and win.current.conv.loaded')
     scr = win.current
     rows = [r for r in _walk_rows(scr.list.box) if getattr(r, "cid", None) == a]
     pop = scr.list._menu(rows[0], chat.chat(a), 10, 10)
@@ -157,7 +160,7 @@ def test_delete_dialog_choices(win, srv):
     srv.saga_admins.add("test")
     _load(chat, grp)
     chat.load_chat(grp)
-    pump(lambda: chat.chat(grp).get("delete_for_all") == "history", 4)
+    pump_until(lambda: chat.chat(grp).get("delete_for_all") == "history", what='nicht eingetreten: chat.chat(grp).get("delete_for_all") == "history"')
     d = DeleteChatDialog(win, grp)
     d.r_all.set_active(True)
     assert d.row_all.get_sensitive() and d.get_response_label("delete") == "Delete history for everyone"
@@ -182,13 +185,13 @@ def test_delete_for_me_dm_purges_everything(win, srv, monkeypatch):
     _load(chat, a)
     win.show_route(("chat", a))
     conv = win.current.conv
-    pump(lambda: conv.loaded, 5)
+    pump_until(lambda: conv.loaded, what='nicht eingetreten: conv.loaded')
     # eigenes Bild senden: Original + Vorschaubild liegen verschluesselt im Platten-Zwischenspeicher (mit Chat-Kennung)
     conv._add_ready([("bild.jpg", "image/jpeg", _img(800, 600, fmt="JPEG"))])
     conv.send()
-    pump(lambda: any(m["sender"] == "test" for m in srv.chats[a]["msgs"]), 6)
-    pump(lambda: any(m.get("mine") and m.get("files") for m in chat.cache[a]["msgs"]), 5)
-    pump(lambda: any(w.state == "ok" for w in conv.img_widgets), 6)
+    pump_until(lambda: any(m["sender"] == "test" for m in srv.chats[a]["msgs"]), what='nicht eingetreten: any(m["sender"] == "test" for m in srv.chats[a]["msgs"])')
+    pump_until(lambda: any(m.get("mine") and m.get("files") for m in chat.cache[a]["msgs"]), what='nicht eingetreten: any(m.get("mine") and m.get("files") for m in chat.cache[a]["msgs"])')
+    pump_until(lambda: any(w.state == "ok" for w in conv.img_widgets), what='nicht eingetreten: any(w.state == "ok" for w in conv.img_widgets)')
     f = [m for m in chat.cache[a]["msgs"] if m.get("mine")][-1]["files"][0]
     fids = {f["id"], f["th"]["id"]}
     names = os.listdir(chatmedia._DIR)
@@ -197,18 +200,18 @@ def test_delete_for_me_dm_purges_everything(win, srv, monkeypatch):
     srv.add_notif("chat.message", chat={"id": a, "kind": "dm"})
     n2 = srv.add_notif("comment.new")
     notifications.load()
-    pump(lambda: len(notifications.items) == 2, 4)
+    pump_until(lambda: len(notifications.items) == 2, what='nicht eingetreten: len(notifications.items) == 2')
     conv.entry.get_buffer().set_text("Entwurf")
     d = DeleteChatDialog(win, a)
     d._go()
-    pump(lambda: chat.chat(a) is None and a not in chat.cache, 5)
+    pump_until(lambda: chat.chat(a) is None and a not in chat.cache, what='nicht eingetreten: chat.chat(a) is None and a not in chat.cache')
     assert chat.chat(a) is None and a not in chat.cache
-    pump(lambda: win.current is not None and getattr(win.current, "cid", 0) is None, 4)
+    pump_until(lambda: win.current is not None and getattr(win.current, "cid", 0) is None, what='nicht eingetreten: win.current is not None and getattr(win.current, "cid", 0) is None')
     assert getattr(win.current, "cid", 0) is None                   # Unterhaltung geschlossen
     left = os.listdir(chatmedia._DIR) if os.path.isdir(chatmedia._DIR) else []
     assert not any(fid in n for n in left for fid in fids)          # Anhang + Vorschaubild von der Platte
     assert not any(k in fids for k in chatmedia._mem)               # und aus dem Speicher
-    pump(lambda: [x["id"] for x in notifications.items] == [n2["id"]], 4)
+    pump_until(lambda: [x["id"] for x in notifications.items] == [n2["id"]], what='nicht eingetreten: [x["id"] for x in notifications.items] == [n2["id"]]')
     assert [x["id"] for x in notifications.items] == [n2["id"]]
     assert "Chat deleted for you." in toasts
     # Server: fuer mich ausgeblendet, Schluessel weg; die andere Person behaelt alles
@@ -220,9 +223,9 @@ def test_delete_for_me_dm_purges_everything(win, srv, monkeypatch):
     assert chat.chat(a) is None                                     # bleibt weg, bis etwas Neues kommt
     m = srv.peer_send(a, "anna", "Neu")
     srv.push_event("chat.message", {"chat_id": a, "seq": m["seq"], "id": m["id"], "sender": "anna"})
-    pump(lambda: chat.chat(a) is not None, 5)
+    pump_until(lambda: chat.chat(a) is not None, what='nicht eingetreten: chat.chat(a) is not None')
     chat.load_messages(a)
-    pump(lambda: chat.cache.get(a, {}).get("loaded"), 4)
+    pump_until(lambda: chat.cache.get(a, {}).get("loaded"), what='nicht eingetreten: chat.cache.get(a, {}).get("loaded")')
     assert [x["text"] for x in chat.cache[a]["msgs"]] == ["Neu"]    # leer bis auf das Neue
 
 
@@ -236,12 +239,12 @@ def test_delete_for_me_group_archives_and_leave(win, srv, monkeypatch):
     _load(chat, g)
     win.show_route(("chat", g))
     conv = win.current.conv
-    pump(lambda: conv.loaded and len(chat.cache[g]["msgs"]) == 2, 5)
+    pump_until(lambda: conv.loaded and len(chat.cache[g]["msgs"]) == 2, what='nicht eingetreten: conv.loaded and len(chat.cache[g]["msgs"]) == 2')
     conv.entry.get_buffer().set_text("halb geschrieben")
     d = DeleteChatDialog(win, g)
     d._go()
-    pump(lambda: chat.chat(g) and chat.chat(g).get("archived") and not chat.cache[g]["msgs"], 5)
-    pump(lambda: "The earlier history was deleted." in _labels(conv), 4)
+    pump_until(lambda: chat.chat(g) and chat.chat(g).get("archived") and not chat.cache[g]["msgs"], what='nicht eingetreten: chat.chat(g) and chat.chat(g).get("archived") and not chat.cache[g]["msgs"]')
+    pump_until(lambda: "The earlier history was deleted." in _labels(conv), what='nicht eingetreten: "The earlier history was deleted." in _labels(conv)')
     labels = _labels(conv)
     assert "The earlier history was deleted." in labels and "Alt 1" not in labels
     assert conv.entry.get_buffer().get_char_count() == 0            # Entwurf verworfen
@@ -250,15 +253,15 @@ def test_delete_for_me_group_archives_and_leave(win, srv, monkeypatch):
     # neue Nachricht danach ist sichtbar, die alten bleiben weg
     m = srv.peer_send(g, "bert", "Neu nach dem Loeschen")
     srv.push_event("chat.message", {"chat_id": g, "seq": m["seq"], "id": m["id"], "sender": "bert"})
-    pump(lambda: "Neu nach dem Loeschen" in _labels(conv), 5)
+    pump_until(lambda: "Neu nach dem Loeschen" in _labels(conv), what='nicht eingetreten: "Neu nach dem Loeschen" in _labels(conv)')
     assert [x["text"] for x in chat.cache[g]["msgs"]] == ["Neu nach dem Loeschen"]
     # nochmal, diesmal mit "Gruppe ausserdem verlassen"
     d = DeleteChatDialog(win, g)
     d.leave.set_active(True)
     d._go()
-    pump(lambda: chat.chat(g) is None, 5)
+    pump_until(lambda: chat.chat(g) is None, what='nicht eingetreten: chat.chat(g) is None')
     assert "test" not in srv.chats[g]["members"] and "History deleted, group left." in toasts
-    pump(lambda: getattr(win.current, "cid", 0) is None, 4)
+    pump_until(lambda: getattr(win.current, "cid", 0) is None, what='nicht eingetreten: getattr(win.current, "cid", 0) is None')
 
 
 def test_delete_for_all_and_403(win, srv, monkeypatch):
@@ -271,18 +274,18 @@ def test_delete_for_all_and_403(win, srv, monkeypatch):
     _load(chat, a, grp)
     done = []
     chat.delete_chat(grp, "all", done=done.append, error=lambda e: done.append(e))
-    pump(lambda: done, 4)
+    pump_until(lambda: done, what='nicht eingetreten: done')
     assert getattr(done[0], "code", None) == 403 and srv.chats[grp]["msgs"]   # ohne Recht
     chat.delete_chat(a, "all", done=done.append)
-    pump(lambda: len(done) == 2, 4)
+    pump_until(lambda: len(done) == 2, what='nicht eingetreten: len(done) == 2')
     assert done[1]["removed"] and a not in srv.chats and chat.chat(a) is None
     pump(None, 0.5)
     assert not [t for t in toasts if "deleted the chat" in t]       # eigener Loeschvorgang: kein "<Name> hat ..."
     srv.saga_admins.add("test")
     chat.delete_chat(grp, "all", done=done.append)
-    pump(lambda: len(done) == 3, 4)
+    pump_until(lambda: len(done) == 3, what='nicht eingetreten: len(done) == 3')
     assert done[2].get("deleted") == 1 and not srv.chats[grp]["msgs"] and chat.chat(grp) is not None
-    pump(lambda: int(chat.chat(grp).get("cleared_seq") or 0) > 0, 4)
+    pump_until(lambda: int(chat.chat(grp).get("cleared_seq") or 0) > 0, what='nicht eingetreten: int(chat.chat(grp).get("cleared_seq") or 0) > 0')
 
 
 def test_live_removed_and_cleared_by_others(win, srv, monkeypatch):
@@ -296,24 +299,24 @@ def test_live_removed_and_cleared_by_others(win, srv, monkeypatch):
     # Verlauf fuer alle geloescht (bert ist Saga-Admin) - offener Chat wird geleert, Hinweis mit Namen
     win.show_route(("chat", grp))
     conv = win.current.conv
-    pump(lambda: conv.loaded and "Altes Team-Thema" in _labels(conv), 5)
+    pump_until(lambda: conv.loaded and "Altes Team-Thema" in _labels(conv), what='nicht eingetreten: conv.loaded and "Altes Team-Thema" in _labels(conv)')
     srv.saga_admins.add("bert")
     srv.me = "bert"
     mockv2.delete_chat(srv, srv.chats[grp], "bert", "all")
     srv.me = "test"
-    pump(lambda: "Bert Beispiel deleted the history." in toasts, 5)
-    pump(lambda: "The earlier history was deleted." in _labels(conv), 5)
+    pump_until(lambda: "Bert Beispiel deleted the history." in toasts, what='nicht eingetreten: "Bert Beispiel deleted the history." in toasts')
+    pump_until(lambda: "The earlier history was deleted." in _labels(conv), what='nicht eingetreten: "The earlier history was deleted." in _labels(conv)')
     assert "Altes Team-Thema" not in _labels(conv) and not chat.cache[grp]["msgs"]
     assert getattr(win.current, "cid", None) == grp
     # Chat fuer alle geloescht - offener Chat schliesst, Hinweis
     win.show_route(("chat", a))
     conv = win.current.conv
-    pump(lambda: conv.loaded and "Bis gleich" in _labels(conv), 5)
+    pump_until(lambda: conv.loaded and "Bis gleich" in _labels(conv), what='nicht eingetreten: conv.loaded and "Bis gleich" in _labels(conv)')
     srv.me = "anna"
     mockv2.delete_chat(srv, srv.chats[a], "anna", "all")
     srv.me = "test"
-    pump(lambda: "Anna Beispiel deleted the chat." in toasts, 5)
-    pump(lambda: getattr(win.current, "cid", 0) is None, 4)
+    pump_until(lambda: "Anna Beispiel deleted the chat." in toasts, what='nicht eingetreten: "Anna Beispiel deleted the chat." in toasts')
+    pump_until(lambda: getattr(win.current, "cid", 0) is None, what='nicht eingetreten: getattr(win.current, "cid", 0) is None')
     assert chat.chat(a) is None and a not in chat.cache
 
 
@@ -326,11 +329,11 @@ def test_live_cleared_from_my_other_device(win, srv):
     _load(chat, a, g)
     for c in (a, g):
         chat.load_messages(c)
-    pump(lambda: all(chat.cache.get(c, {}).get("loaded") for c in (a, g)), 4)
+    pump_until(lambda: all(chat.cache.get(c, {}).get("loaded") for c in (a, g)), what='nicht eingetreten: all(chat.cache.get(c, {}).get("loaded") for c in (a, g))')
     chatmedia.put_blob("vonA", b"x" * 10, a)
     mockv2.delete_chat(srv, srv.chats[a], "test", "me")             # "anderes Geraet": nur das Ereignis kommt an
     mockv2.delete_chat(srv, srv.chats[g], "test", "me")
-    pump(lambda: chat.chat(a) is None and chat.chat(g) and chat.chat(g).get("archived"), 5)
+    pump_until(lambda: chat.chat(a) is None and chat.chat(g) and chat.chat(g).get("archived"), what='nicht eingetreten: chat.chat(a) is None and chat.chat(g) and chat.chat(g).get("archived")')
     assert a not in chat.cache and not chat.cache[g]["msgs"]
     assert not os.path.exists(chatmedia._path("vonA", "", a))
 
@@ -362,3 +365,30 @@ def test_old_server_hides_archive_and_delete(win, srv):
     labels = _menu_labels(lst._menu(rows[0], c, 5, 5))
     assert "Archive" not in labels and "Delete chat …" not in labels and "Open" in labels
     assert not [x for x in _labels(lst) if x.startswith("Archived")]
+
+
+def test_archive_list_rebuilds_via_changed_only(win, srv, monkeypatch):
+    """Zweiter Weg (Bugs-DB 3617): die Liste baut sich auch ueber die Praesenz neu auf (ChatsScreen -> list.fill). Hier ist
+    die Praesenz aus (presence_want leer): "Archived (1)" kann nur ueber das Signal "changed" (ChatsScreen.render) kommen"""
+    chat = _setup(win, srv)
+    from hlidskjalf.chatview import ChatList
+    monkeypatch.setattr(chat, "presence_want", lambda: [])
+    a = srv.new_chat("dm", ["test", "anna"])
+    b = srv.new_chat("dm", ["test", "bert"])
+    srv.peer_send(a, "anna", "Hallo von Anna")
+    srv.peer_send(b, "bert", "Hallo von Bert")
+    _load(chat, a, b, unread=2)
+    ChatList.arch_open = False
+    lst = _show_chats(win, b)
+    fills = []
+    orig = lst.fill
+    monkeypatch.setattr(lst, "fill", lambda: (fills.append(1), orig())[1])
+    pres = []
+    chat.connect("presence", lambda *_: pres.append(1))
+    from hlidskjalf.chatview import archive_chat
+    archive_chat(win, b, True)
+    pump_until(lambda: chat.chat(b) and chat.chat(b).get("archived") and chat.unread == 1, what="Chat nicht archiviert")
+    pump_until(lambda: "Archived (1)" in _labels(lst), timeout=8, what=lambda: f"Liste baut sich nicht neu auf: {_labels(lst)}")
+    assert fills and not pres                                      # Neuaufbau ohne jede Praesenz-Meldung
+    assert "Bert Beispiel" not in _labels(lst) and "Anna Beispiel" in _labels(lst)
+    ChatList.arch_open = False
