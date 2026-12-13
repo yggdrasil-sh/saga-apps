@@ -572,6 +572,9 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **Linux: späte Chat-Antwort landet nach Kontowechsel nicht mehr im neuen Konto (3411):** Meldet man sich ab und auf demselben Server als
+  andere Person an, während der Abruf von `api/chat/me` noch läuft, ersetzte die späte Antwort den Chat-Stand (Geräte, Datenschutz) des neuen
+  Kontos. Sie wird jetzt verworfen. Reihe `linux/tests/test_receipts.py`.
 - **iOS: Anruf über den Knoten zeigt „verbunden“ erst, wenn jemand abgenommen hat (3294):** Bisher stand schon nach etwa einer Sekunde die
   Laufzeit da (und CallKit meldete „verbunden“), während noch das Freizeichen lief. Jetzt bleibt es als Anrufer bei „Klingelt …“, bis
   jemand anderes (nicht ein eigenes Gerät) im Raum ist, also dieselbe Bedingung wie beim Ende des Freizeichens; Laufzeit, Verlauf und

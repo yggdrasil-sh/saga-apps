@@ -352,6 +352,37 @@ def test_slow_me_does_not_undo_live_privacy_event(win, srv):
         del srv.handle
 
 
+def test_slow_me_does_not_land_in_new_session(win, srv):
+    """Bugs-DB 3411: Eine langsame Antwort von GET api/chat/me darf nach Abmelden/Anmelden auf demselben Server (anderes Konto)
+    nicht in den neuen Stand geschrieben werden (vorher verglich refresh() nur den Server)."""
+    from hlidskjalf.chat import chat
+    _ready(srv)
+    settle()
+    hit, gate = _slow_me(srv)
+    try:
+        chat.refresh()
+        pump_until(hit.is_set, 10, "GET api/chat/me kam nicht an")
+        chat.reset()                                          # Abmelden (window._session_ended)
+        mine = {"uid": "konto-b", "identity": {"x": 1}, "privacy": {"receipts": False, "online": False}}
+        chat.me, chat.status = mine, "setup"                  # Anmelden als B auf demselben Server: B's Stand
+        gate.set()
+        settle()
+        assert chat.me is mine and chat.status == "setup"     # die alte Antwort (Konto A) ist verworfen
+        assert chat.me["uid"] == "konto-b"
+    finally:
+        gate.set()
+        del srv.handle
+
+
+def test_clear_keeps_counters_running(win, srv):
+    """Bugs-DB 3411: die Zaehler (Sitzung, Datenschutz) laufen ueber clear() weiter - kein Zurueck auf 0"""
+    from hlidskjalf.chat import chat
+    a, b = chat._epoch, chat._privacy_gen
+    chat._privacy_gen += 3
+    chat.clear()
+    assert chat._epoch == a + 1 and chat._privacy_gen == b + 3
+
+
 # --- Online-Status ---------------------------------------------------------------------------------------------------------
 def test_presence_subscription_lifecycle(win, srv):
     from hlidskjalf.chat import chat

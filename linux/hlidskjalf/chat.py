@@ -750,7 +750,10 @@ class ChatState(GObject.Object):
     def clear(self):
         self.status = "unknown"
         self.me = None
-        self._privacy_gen = 0                             # zaehlt lokale Aenderungen des Datenschutz-Stands (Bugs-DB 3400)
+        # Zaehler laufen ueber clear() hinweg weiter (Bugs-DB 3411): ein auf 0 zurueckgesetzter Zaehler koennte mit dem Stand einer
+        # alten Abfrage zusammenfallen
+        self._privacy_gen = getattr(self, "_privacy_gen", 0)  # zaehlt lokale Aenderungen des Datenschutz-Stands (Bugs-DB 3400)
+        self._epoch = getattr(self, "_epoch", 0) + 1      # neue Sitzung/neues Konto: Antworten aus der alten sind veraltet (Bugs-DB 3411)
         self.keys = None
         self.chats = []
         self._chats_at = 0.0       # letzte geladene Chat-Liste (monotonic)
@@ -837,6 +840,7 @@ class ChatState(GObject.Object):
             self.emit("changed")
             return
         srv = config.settings.server
+        epoch = self._epoch                               # Sitzung beim Start (3411): Abmelden/Anmelden auf demselben Server aendert sie
         gen = self._privacy_gen                           # Stand beim Start: aendert er sich unterwegs, ist "privacy" der Antwort veraltet
 
         def work():
@@ -852,7 +856,7 @@ class ChatState(GObject.Object):
 
         def fin(r):
             me, keys = r
-            if srv != config.settings.server:
+            if srv != config.settings.server or epoch != self._epoch:
                 return
             self.server = srv
             keep = self.me.get("privacy") if gen != self._privacy_gen and isinstance(self.me, dict) else None
