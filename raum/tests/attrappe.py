@@ -121,6 +121,7 @@ class Attrappe:
         self.br_seq = 0
         self.br_deckel = None
         self.br_meldungen = []            # Bodies von POST /medien/meldung
+        self.br_meldung_warten = 0.0      # so lange haengt die Antwort auf POST /medien/meldung (Meldung "in der Luft", 3229)
         self.br_polls = []                # (nach, epoche) je GET /medien/befehle
         self.br_stroeme = {}              # sid -> {typ, daten, endlos, status, kopf, chunk_s}
         self.br_strom_aufrufe = []        # (sid, Range, Authorization)
@@ -382,6 +383,8 @@ class Attrappe:
         if err:
             return err
         self.br_meldungen.append(request[BODY])
+        if self.br_meldung_warten:
+            await asyncio.sleep(self.br_meldung_warten)
         return web.json_response({"ok": True})
 
     async def h_br_strom(self, request):

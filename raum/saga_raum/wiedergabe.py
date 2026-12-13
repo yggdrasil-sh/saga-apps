@@ -373,7 +373,9 @@ class Wiedergabe:
             self.kontakt_ok = self._letzte
             self.meldungen.append(body)
             del self.meldungen[:-50]
-            if not self.sid:
+            # Nur die Meldung "idle" mit dem aktuellen Fehler loescht ihn. Eine Meldung, die vor dem Ende gebaut wurde und erst
+            # danach quittiert wird, darf den Fehler nicht verschlucken (3229).
+            if not self.sid and body["state"] == "idle" and body["fehler"] == self.fehler[:40]:
                 self._alt_sid = ""
                 self.fehler = ""
 

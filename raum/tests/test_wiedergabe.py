@@ -351,6 +351,27 @@ def test_abriss_verbindet_hoechstens_zweimal_neu_dann_idle_mit_fehler():
     run(t())
 
 
+def test_fehler_geht_nicht_verloren_wenn_eine_aeltere_meldung_noch_unterwegs_ist():
+    """3229: Eine vor dem Ende gebaute Meldung wird erst nach dem Ende quittiert; sie darf den Fehler nicht loeschen."""
+    async def t():
+        async with umgebung() as (att, d, sp, tmp, logs):
+            await _betrieb(att, d, sp)
+            w = await _laeuft(att, d)
+            ereignis(w, "playing", pos=5, dauer=None)
+            await warte_bis(lambda: att.br_meldungen and att.br_meldungen[-1]["state"] == "playing", was="playing gemeldet")
+            await asyncio.sleep(0.1)
+            att.br_meldung_warten = 0.5                                               # die naechste Meldung bleibt in der Luft
+            n = len(att.br_meldungen)
+            ereignis(w, "waiting")
+            await warte_bis(lambda: len(att.br_meldungen) > n, was="Meldung unterwegs")
+            assert att.br_meldungen[-1]["state"] == "buffering"
+            ereignis(w, "blockiert")                                                   # Ende mit Fehler, waehrend sie noch haengt
+            assert w.sid == "" and w.fehler == "autoplay_blockiert"
+            await warte_bis(lambda: any(m["state"] == "idle" and m["fehler"] == "autoplay_blockiert" for m in att.br_meldungen),
+                            timeout=5, was="idle + Fehler gemeldet")
+    run(t())
+
+
 def test_ende_mit_bekannter_laenge_ist_einfach_zu_ende_ohne_neuverbinden():
     async def t():
         async with umgebung() as (att, d, sp, tmp, logs):
