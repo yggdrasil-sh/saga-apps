@@ -2924,6 +2924,244 @@
           }
         }
       }
+    },
+    "Bitte im Browser bestätigen": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitte im Browser bestätigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please confirm in the browser"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirma en el navegador"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтвердите в браузере"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โปรดยืนยันในเบราว์เซอร์"
+          }
+        }
+      }
+    },
+    "Im Browser abgelehnt.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Browser abgelehnt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declined in the browser."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechazado en el navegador."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отклонено в браузере."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ถูกปฏิเสธในเบราว์เซอร์"
+          }
+        }
+      }
+    },
+    "Zwei Geräte haben diesen Code gescannt – aus Sicherheitsgründen abgebrochen. Bitte neuen Code erzeugen.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zwei Geräte haben diesen Code gescannt – aus Sicherheitsgründen abgebrochen. Bitte neuen Code erzeugen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two devices scanned this code – cancelled for security reasons. Please create a new code."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dos dispositivos han escaneado este código: se canceló por seguridad. Crea un código nuevo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот код отсканировали два устройства – отменено из соображений безопасности. Создайте новый код."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "มีสองอุปกรณ์สแกนรหัสนี้ – ยกเลิกเพื่อความปลอดภัย โปรดสร้างรหัสใหม่"
+          }
+        }
+      }
+    },
+    "Der Kopplungs-Code ist abgelaufen. Bitte neuen Code erzeugen.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Kopplungs-Code ist abgelaufen. Bitte neuen Code erzeugen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pairing code has expired. Please create a new code."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El código de vinculación ha caducado. Crea un código nuevo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Код связывания истёк. Создайте новый код."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รหัสจับคู่หมดอายุแล้ว โปรดสร้างรหัสใหม่"
+          }
+        }
+      }
+    },
+    "Diese App-Version kann die Kopplung noch nicht bestätigen lassen. Bitte die App aktualisieren oder über „Im Browser anmelden“ anmelden.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese App-Version kann die Kopplung noch nicht bestätigen lassen. Bitte die App aktualisieren oder über „Im Browser anmelden“ anmelden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app version cannot have the pairing confirmed yet. Please update the app or sign in with “Sign in with browser”."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versión de la app aún no puede pedir la confirmación de la vinculación. Actualiza la app o inicia sesión con «Iniciar sesión en el navegador»."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта версия приложения пока не может запросить подтверждение связывания. Обновите приложение или войдите через «Войти в браузере»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แอปเวอร์ชันนี้ยังขอให้ยืนยันการจับคู่ไม่ได้ โปรดอัปเดตแอปหรือเข้าสู่ระบบด้วย “เข้าสู่ระบบในเบราว์เซอร์”"
+          }
+        }
+      }
+    },
+    "Keine Bestätigung im Browser. Bitte neuen Code erzeugen.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Bestätigung im Browser. Bitte neuen Code erzeugen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No confirmation in the browser. Please create a new code."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin confirmación en el navegador. Crea un código nuevo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтверждения в браузере нет. Создайте новый код."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มีการยืนยันในเบราว์เซอร์ โปรดสร้างรหัสใหม่"
+          }
+        }
+      }
+    },
+    "Gerät „%@“ wartet auf die Zulassung. Öffne Saga im Browser unter Einstellungen → „Apps & Geräte“ und klicke auf „Zulassen“.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät „%@“ wartet auf die Zulassung. Öffne Saga im Browser unter Einstellungen → „Apps & Geräte“ und klicke auf „Zulassen“."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device “%@” is waiting to be allowed. Open Saga in the browser under Settings → “Apps & devices” and click “Allow”."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El dispositivo «%@» espera la autorización. Abre Saga en el navegador en Ajustes → «Apps y dispositivos» y haz clic en «Permitir»."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство «%@» ждёт разрешения. Откройте Saga в браузере: Настройки → «Приложения и устройства» и нажмите «Разрешить»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อุปกรณ์ “%@” รอการอนุญาต เปิด Saga ในเบราว์เซอร์ที่ การตั้งค่า → “แอปและอุปกรณ์” แล้วคลิก “อนุญาต”"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

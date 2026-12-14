@@ -245,6 +245,7 @@ targets:
       - Shared/MinAppLogic.swift                           # 2882: App zu alt fuer den Server (min_app/min_app_strict)
       - Shared/MinAppView.swift
       - Shared/MfaGateLogic.swift                          # 2786: zweiter Faktor verlangt (strenge Sperre): nichts loeschen, nicht wiederholen
+      - Shared/PairPollLogic.swift                         # 3660: QR-Kopplung wartet auf die Bestaetigung im Browser
       - App/UpdateLogic.swift                              # Sparkle nur, wenn das Bauskript den Appcast eintraegt
       - App/HornTunnelLogic.swift                          # 2.5 A3: Medien-Tunnel fuer Web-Anrufe (gemeinsam mit der iOS-App)
       - App/HornTunnel.swift                               #   (Shell/ShellTunnel.swift: Bruecke hkTunnel, Entitlement network.server)

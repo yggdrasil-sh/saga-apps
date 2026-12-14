@@ -315,11 +315,24 @@ final class ShellModel: NSObject, ObservableObject {
     private func pair(_ target: URL, code: String) async {
         busy = true; defer { busy = false }
         let oldTok = ShellKeys.deviceToken(), oldBase = AppConfig.hasServer ? server : nil
-        guard let (d, http) = await post("app/pair", ["code": code, "device": ShellKeys.deviceName, "app_key": true], base: target) else {
+        let device = ShellKeys.deviceName
+        guard let (d, http) = await post("app/pair", PairPoll.startBody(code: code, device: device), base: target) else {
             alert(String(localized: "Kopplung fehlgeschlagen"), String(localized: "Server nicht erreichbar – bitte die Adresse prüfen.")); return
         }
-        let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-        guard http.statusCode == 200, let tok = j?["device_token"] as? String, tok.hasPrefix("hkd_") else {
+        var j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        var status = http.statusCode
+        switch PairPoll.start(.init(status: status, body: j)) {
+        case .done: break                                                   // alter Server: sofort 200 mit Token, wie bisher
+        case .failed(let f): alert(String(localized: "Kopplung fehlgeschlagen"), PairPoll.message(f)); return
+        case .pending(let poll, let interval, let expiresIn):
+            // 3660: erst nach "Zulassen" im Browser gibt es den Token
+            switch await awaitApproval(target, poll: poll, interval: interval, expiresIn: expiresIn, device: device) {
+            case .approved(let pj): j = pj; status = 200
+            case .cancelled: return                                         // vom Nutzer abgebrochen: nichts veraendert
+            case .failed(let f): alert(String(localized: "Kopplung fehlgeschlagen"), PairPoll.message(f)); return
+            }
+        }
+        guard status == 200, let tok = j?["device_token"] as? String, tok.hasPrefix("hkd_") else {
             alert(String(localized: "Kopplung fehlgeschlagen"), j?["error"] as? String ?? String(localized: "Anmeldung fehlgeschlagen")); return
         }
         // bisherige Anmeldung sauber beenden (beim Server, der sie ausgestellt hat), dann die neue uebernehmen
@@ -329,6 +342,44 @@ final class ShellModel: NSObject, ObservableObject {
         adopt(target, token: tok, json: j)
         await resumeAndLoad(pendingPath ?? "/")
         pendingPath = nil
+    }
+
+    enum Approval { case approved([String: Any]?), failed(PairPoll.Failure), cancelled }
+
+    /// 3660: fragt `app/pair/poll` ab und zeigt "Bitte im Browser bestaetigen" mit Abbrechen. Der Dialog laeuft modal, die Abfrage
+    /// als eigene Aufgabe; Antwort oder Abbruch beenden beides sofort (kein verwaistes Abfragen). Anders als auf dem iPhone
+    /// bricht das Wechseln der App (zum Browser, um zuzulassen) hier nichts ab - es endet mit Abbrechen oder der Frist (`expires_in`, sonst 90 s).
+    private func awaitApproval(_ target: URL, poll: String, interval: TimeInterval, expiresIn: TimeInterval, device: String) async -> Approval {
+        final class Box { var json: [String: Any]?; var finished = false; var modal = false }
+        let box = Box()
+        let task = Task { @MainActor [weak self] () -> PairPoll.Outcome in
+            let o = await PairPoll.run(interval: interval, maxWait: expiresIn) {
+                guard let self, let (d, http) = await self.post("app/pair/poll", PairPoll.pollBody(poll), base: target) else { return PairPoll.Reply(status: nil) }
+                let r = PairPoll.Reply(status: http.statusCode, data: d)
+                if http.statusCode == 200 { box.json = r.body }
+                return r
+            }
+            box.finished = true
+            if box.modal { NSApp.abortModal() }
+            return o
+        }
+        let a = NSAlert()
+        a.messageText = String(localized: "Bitte im Browser bestätigen")
+        a.informativeText = String(localized: "Gerät „\(device)“ wartet auf die Zulassung. Öffne Saga im Browser unter Einstellungen → „Apps & Geräte“ und klicke auf „Zulassen“.")
+        a.addButton(withTitle: String(localized: "Abbrechen"))
+        NSApp.activate()
+        if !box.finished {
+            box.modal = true
+            let resp = a.runModal()
+            box.modal = false
+            if resp == .alertFirstButtonReturn { task.cancel() }
+            a.window.orderOut(nil)
+        }
+        switch await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() }) {
+        case .approved: return .approved(box.json)
+        case .failed(let f): return .failed(f)
+        case .cancelled: return .cancelled
+        }
     }
 
     func alert(_ title: String, _ text: String) {

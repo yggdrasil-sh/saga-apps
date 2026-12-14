@@ -127,5 +127,6 @@ todayLineTests()                 // Bugs-DB 2271: Tageszeile "Kurz gesagt" gegen
 sagaIntentTests()                // Bugs-DB 2275 K-G: Siri (Kuerzen, Sperren, RT-32), Widget-Zaehler, 2508, 2531
 shareDraftTests()                // Bugs-DB 2275 K-G: iOS-Teilen (Entwurf 24 h/einer/nie macOS, shared, Herkunft, share_contract)
 dictationTests()                 // Bugs-DB 2274 K-F: Diktat (decide, stt, Hinweis, Schreibmarke, input, WAV/Ogg, Bruecke, Texte)
+pairPollTests()                  // Bugs-DB 3660: QR-Kopplung wartet auf die Bestaetigung im Browser (202 -> Abfrage, 403/409/410/426, 90 s, Abbruch)
 print("Logik-Tests 2.0: \(passed) ok, \(failed) fehlgeschlagen")
 exit(failed == 0 ? 0 : 1)

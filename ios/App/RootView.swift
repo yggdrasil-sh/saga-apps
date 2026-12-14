@@ -577,10 +577,21 @@ struct PairRequest: Identifiable, Equatable {
 struct PairConfirm: ViewModifier {
     @Binding var ask: PairRequest?
     @ObservedObject var store: Store
+    /// Der Wartehinweis gehoert zu genau einer Ebene (Anmeldebildschirm oder Hauptansicht), nicht zu beiden
+    var onLogin = false
     @State private var error: String?
     @State private var shown: PairRequest?
+    @Environment(\.scenePhase) private var scenePhase
+    private var waiting: Bool { store.pairingDevice != nil && store.needsLogin == onLogin }
     func body(content: Content) -> some View {
         content
+            // 3660: im Hintergrund pausiert die Abfrage (zum Zulassen im Browser auf demselben Geraet), die Frist laeuft weiter
+            .onChange(of: scenePhase) { _, p in store.pairingPaused(p == .background) }
+            .alert("Bitte im Browser bestätigen", isPresented: Binding(get: { waiting }, set: { if !$0 { store.cancelPairing() } })) {
+                Button("Abbrechen", role: .cancel) { store.cancelPairing() }
+            } message: {
+                Text("Gerät „\(store.pairingDevice ?? "")“ wartet auf die Zulassung. Öffne Saga im Browser unter Einstellungen → „Apps & Geräte“ und tippe auf „Zulassen“.")
+            }
             // Kurz warten, bevor die Rueckfrage erscheint: beim Start per Link entscheidet sich erst noch, ob der
             // Anmeldebildschirm nach vorne kommt - eine Rueckfrage mitten in diesem Wechsel ging verloren.
             .task(id: ask) {
@@ -1116,7 +1127,7 @@ struct LoginScreen: View {
             #endif
         }
         .interactiveDismissDisabled(!canCancel)
-        .modifier(PairConfirm(ask: $store.pendingPair, store: store))
+        .modifier(PairConfirm(ask: $store.pendingPair, store: store, onLogin: true))
         .confirmationDialog("Server wechseln?", isPresented: Binding(get: { askSwitch != nil }, set: { if !$0 { askSwitch = nil } }), titleVisibility: .visible) {
             // abgemeldet wird erst, wenn die Anmeldung beim neuen Server geklappt hat
             Button("Abmelden und wechseln", role: .destructive) { if let u = askSwitch { askSwitch = nil; Task { await signIn(u) } } }

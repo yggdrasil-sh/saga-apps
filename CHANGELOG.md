@@ -583,6 +583,13 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
   Sekunden bei `app/pair/poll` nach, ohne die Oberfläche zu blockieren. Bei 200 geht es wie bisher weiter; bei 403, 409, 410 und 426
   erscheint der Text des Servers. Das Warten endet nach 90 s, bei „Abbrechen“ und beim Schließen des Fensters. Ein älterer Server, der
   sofort 200 antwortet, funktioniert unverändert.
+- **iOS/macOS: QR-Kopplung wartet auf „Zulassen“ im Browser (3660):** Wer den QR-Code abfotografiert, bekommt ohne Zulassen auf dem Gerät, das
+  den Code zeigt, keinen Zugang mehr. Die App sendet `confirm` und `platform` und zeigt „Bitte im Browser bestätigen“ mit Gerätename und
+  Abbrechen; sie fragt alle paar Sekunden nach (`app/pair/poll`) und meldet sich erst bei „Zulassen“ an. Abgelehnt, Konflikt (zwei Geräte
+  haben gescannt), abgelaufen oder App zu alt: verständliche Meldung mit dem Text des Servers. Geht die App in den Hintergrund (Link auf
+  demselben Gerät, im Browser zulassen), pausiert die Abfrage und läuft bei der Rückkehr weiter, solange die Frist (`expires_in`, sonst 90 s)
+  läuft; nach Fristende wird nicht mehr abgefragt. Ein Server ohne die Bestätigung (antwortet sofort mit Token) funktioniert wie bisher.
+  Gilt für die iPhone/iPad-App und die Mac-App. Logikreihe `ios/Tests/Logic/PairPollTests.swift`.
 
 - **iOS und Android: Beitritt zu einem Anruf nach „Zu viele Anrufe“ (429) wird einmal wiederholt (3627):** Bisher endete der Beitritt
   (`/join`) bei 429 sofort mit einem Fehler, etwa bei wackligem Netz mit mehreren Wiedereintritten je Minute. Jetzt wartet die App

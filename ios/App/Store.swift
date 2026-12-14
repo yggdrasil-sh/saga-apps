@@ -1183,21 +1183,63 @@ final class Store: ObservableObject {
     /// (so sagt es die Rueckfrage, `PairNotice`): sonst blieben Widget-Schluessel und Geraete-Anmeldung des alten Kontos liegen.
     func pair(server: URL, code: String) async throws {
         guard AppConfig.isAllowedServer(server) else { throw APIError.other(String(localized: "Nur https-Adressen sind erlaubt.")) }
+        guard pairingDevice == nil else { return }                          // 3660: es wartet schon eine Kopplung auf den Browser
         let switching = AppConfig.serverOrigin != AppConfig.origin(server)
         let signOut = switching || signedIn
         let url = server.appendingPathComponent("app/pair")
+        let device = DeviceKey.deviceName
+        let (d, resp) = try await URLSession.shared.data(for: Store.pairRequest(url, PairPoll.startBody(code: code, device: device)))
+        let http = resp as? HTTPURLResponse
+        var done: (Data, HTTPURLResponse, URL)?
+        switch PairPoll.start(.init(status: http?.statusCode, data: d)) {
+        case .done: done = http.map { (d, $0, url) }                        // alter Server: sofort 200 mit Token, wie bisher
+        case .failed(let f): throw APIError.other(PairPoll.message(f))
+        case .pending(let poll, let interval, let expiresIn):
+            // 3660: erst nach "Zulassen" im Browser gibt es den Token - bis dahin abfragen (Abbrechen/Hintergrund beendet sofort)
+            let pollURL = server.appendingPathComponent("app/pair/poll")
+            let box = PairReplyBox()
+            let task = Task { await PairPoll.run(interval: interval, maxWait: expiresIn, paused: { [weak self] in self?.pairPaused ?? false }) {
+                var r = PairPoll.Reply(status: nil)
+                if let (pd, pr) = try? await URLSession.shared.data(for: Store.pairRequest(pollURL, PairPoll.pollBody(poll))),
+                   let ph = pr as? HTTPURLResponse {
+                    r = PairPoll.Reply(status: ph.statusCode, data: pd)
+                    if ph.statusCode == 200 { box.reply = (pd, ph) }
+                }
+                return r
+            } }
+            pairTask = task; pairPaused = false; pairingDevice = device
+            let outcome = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            pairTask = nil; pairingDevice = nil
+            switch outcome {
+            case .approved:
+                guard let (pd, ph) = box.reply else { throw APIError.other(PairPoll.message(.init(kind: .other, serverText: nil))) }
+                done = (pd, ph, pollURL)
+            case .cancelled:
+                return                                                      // vom Nutzer abgebrochen: nichts veraendert, keine Meldung
+            case .failed(let f): throw APIError.other(PairPoll.message(f))
+            }
+        }
+        guard let done else { throw APIError.other(PairPoll.message(.init(kind: .other, serverText: nil))) }
+        await adoptServer(server, switching: switching, signOut: signOut, http: done.1, url: done.2, data: done.0)
+        await refresh()
+    }
+
+    /// 3660: Geraetename, solange die Kopplung auf die Bestaetigung im Browser wartet (nil = keine wartet)
+    @Published private(set) var pairingDevice: String?
+    private var pairTask: Task<PairPoll.Outcome, Never>?
+    /// App im Hintergrund: die Abfrage pausiert (nichts wird gesendet), die Frist laeuft weiter; zurueck im Vordergrund geht es sofort weiter
+    private var pairPaused = false
+    func pairingPaused(_ paused: Bool) { pairPaused = paused }
+    /// Abbrechen-Knopf: die Abfrage endet sofort, der Code bleibt ungenutzt (laeuft im Web ab)
+    func cancelPairing() { pairTask?.cancel() }
+    private final class PairReplyBox { var reply: (Data, HTTPURLResponse)? }
+    private static func pairRequest(_ url: URL, _ body: [String: Any]) -> URLRequest {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "POST"; req.httpShouldHandleCookies = false
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(AppConfig.appLanguage, forHTTPHeaderField: "Accept-Language")       // Fehlertexte in der App-Sprache
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "device": DeviceKey.deviceName, "app_key": true])   // wie exchange
-        let (d, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String ?? String(localized: "Anmeldung fehlgeschlagen")
-            throw APIError.other(msg)
-        }
-        await adoptServer(server, switching: switching, signOut: signOut, http: http, url: url, data: d)
-        await refresh()
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return req
     }
 
     /// Angemeldet (fuer die Kopplungs-Rueckfrage): Server eingetragen, nicht auf dem Anmeldebildschirm, Schluessel vorhanden
