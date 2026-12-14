@@ -10500,3 +10500,19 @@ msgstr "Добавить закладку …"
 #: hlidskjalf/bookmarks.py
 msgid "No services or bookmarks yet. Use “Add bookmark …” to add the first one."
 msgstr "Пока нет сервисов и закладок. Нажмите «Добавить закладку …», чтобы создать первую."
+
+#: hlidskjalf/window.py
+msgid "Please confirm in the browser"
+msgstr "Подтвердите в браузере"
+
+#: hlidskjalf/window.py
+msgid "Open Saga in the browser and allow the device “{device}” there."
+msgstr "Откройте Saga в браузере и разрешите там устройство «{device}»."
+
+#: hlidskjalf/window.py
+msgid "Waiting for confirmation …"
+msgstr "Ожидание подтверждения…"
+
+#: hlidskjalf/window.py
+msgid "Pairing timed out. Please create a new code in the web and try again."
+msgstr "Время сопряжения истекло. Создайте в веб-версии новый код и попробуйте снова."

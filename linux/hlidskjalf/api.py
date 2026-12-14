@@ -20,6 +20,8 @@ from .i18n import _, ui_language
 # 2881: echte App-Version im User-Agent und im Kopf X-Saga-App (<plattform>/<version>) - der Server zeigt sie dem Admin an
 # (nur Anzeige: welche Geraete noch eine alte App haben). Keine Geraete- oder Systemangaben.
 UA = "Hlidskjalf-Linux/" + VERSION
+PAIR_WAIT = 90.0              # Ticket 3660: so lange wartet die App auf "Zulassen" im Web (Fenster des Servers: 90 s)
+PAIR_MIN_INTERVAL = 1.0       # Server erlaubt im Wartezustand hoechstens eine Abfrage je Sekunde
 APP_HEADER = "linux/" + VERSION
 
 # --- Bughunt D01: Personen ohne Namen nie als rohe Kennung zeigen ------------------------------------------------------
@@ -454,11 +456,10 @@ class Client:
 
     def _login_post(self, path, body, server, jar):
         st, out = self._send("POST", path, json.dumps(body).encode(), "application/json", base=server, jar=jar)
-        j = {}
-        try:
-            j = json.loads(out)
-        except (ValueError, RecursionError):       # pt2 L1
-            pass
+        return self._login_result(st, _json_or_none(out))
+
+    @staticmethod
+    def _login_result(st, j):
         if st != 200 or not isinstance(j, dict):
             e = APIError(st, (j.get("error") if isinstance(j, dict) else "") or _("Sign-in failed"))
             e.explicit = bool(isinstance(j, dict) and j.get("error"))
@@ -472,10 +473,55 @@ class Client:
         return self._login_post("app/exchange", body, server, jar), jar
 
     def pair(self, code, server, want_app_key=False):
-        """Anmeldung per Kopplungs-Code (QR-Code/Link aus dem Web) an server -> (Antwort, Cookies); danach adopt_login."""
+        """Anmeldung per Kopplungs-Code (QR-Code/Link aus dem Web) an server -> (Antwort, Cookies); danach adopt_login.
+        Wartet der Server auf die Bestaetigung im Web (202), wird bis dahin hier blockierend gewartet; die Oberflaeche
+        nutzt pair_start/pair_poll und blockiert nicht."""
+        j, jar = self.pair_start(code, server, want_app_key)
+        t0, wait = time.monotonic(), self.pair_wait(j)
+        while j.get("pending"):
+            if time.monotonic() - t0 > wait:
+                raise APIError(410, _("Pairing timed out. Please create a new code in the web and try again."))
+            time.sleep(self.pair_interval(j))
+            j = self.pair_poll(j["poll"], server, jar)
+        return j, jar
+
+    def pair_start(self, code, server, want_app_key=False):
+        """Kopplung anfragen (Ticket 3660) -> (Antwort, Cookies). Antwort mit "pending": Server wartet auf "Zulassen" im
+        Web, "poll" ist das Geheimnis fuer pair_poll. Alter Server: sofort die Anmeldung (200) wie bisher."""
         jar = {}
-        body = {"code": code, "device": config.device_name(), "app_key": want_app_key}
-        return self._login_post("app/pair", body, server, jar), jar
+        body = {"code": code, "device": config.device_name(), "app_key": want_app_key, "platform": "linux", "confirm": True}
+        return self._pair_post("app/pair", body, server, jar), jar
+
+    def pair_poll(self, poll, server, jar):
+        """Stand der Kopplung abfragen: {"pending": True, ...} oder die Anmeldung (200, Cookies landen in jar).
+        403 (abgelehnt), 409 (Konflikt), 410 (abgelaufen/abgeholt), 426: APIError mit dem Text des Servers."""
+        j = self._pair_post("app/pair/poll", {"poll": poll}, server, jar)
+        if j.get("pending"):
+            j["poll"] = poll                       # die Antwort "wartend" traegt das Geheimnis nicht noch einmal
+        return j
+
+    @staticmethod
+    def pair_wait(j):
+        """Frist in Sekunden ab der 202-Antwort: expires_in des Servers, sonst PAIR_WAIT"""
+        try:
+            v = float(j.get("expires_in"))
+            return v if v > 0 else PAIR_WAIT
+        except (TypeError, ValueError):
+            return PAIR_WAIT
+
+    @staticmethod
+    def pair_interval(j):
+        try:
+            return min(max(float(j.get("interval") or 2), PAIR_MIN_INTERVAL), 10.0)
+        except (TypeError, ValueError):
+            return 2.0
+
+    def _pair_post(self, path, body, server, jar):
+        st, out = self._send("POST", path, json.dumps(body).encode(), "application/json", base=server, jar=jar)
+        j = _json_or_none(out)
+        if st == 202 and isinstance(j, dict) and j.get("pending"):
+            return j
+        return self._login_result(st, j)
 
     def adopt_login(self, server, j, jar):
         """Erfolgreiche Anmeldung uebernehmen: Server, Sitzung, Geraete- und App-Schluessel - alles an server gebunden"""

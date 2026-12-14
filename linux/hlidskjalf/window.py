@@ -458,6 +458,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.connect("destroy", lambda *_: [o.disconnect(h) for o, h in hs])
         self.connect("notify::is-active", lambda *_: self.is_active() and self._activated())
         self.connect("close-request", self._closing)
+        self._pair_job = None
+        self.connect("destroy", lambda *_: self._pair_cancel(close_dialog=False))   # der Dialog geht mit dem Fenster
         GLib.timeout_add_seconds(60, self._tick)
         kc = Gtk.EventControllerKey()
         kc.connect("key-pressed", self._key)
@@ -1045,8 +1047,90 @@ class MainWindow(Adw.ApplicationWindow):
     def _do_pair(self, srv, code):
         self._login_note(_("Signing in …"))
         self._flush_all()
+        self._pair_cancel()                              # frueres Warten (anderer Link) beenden
         want = not config.app_key(srv).startswith("hk_")
-        bg(client.pair, code, srv, want, done=lambda r: self._signed_in(srv, *r), error=lambda e: self._login_note(str(e)))
+        job = self._pair_job = {"srv": srv, "dialog": None, "dead": False, "deadline": None}
+        bg(client.pair_start, code, srv, want, done=lambda r: self._pair_started(job, r),
+           error=lambda e: self._pair_failed(job, e))
+
+    def _pair_started(self, job, r):
+        if job["dead"]:
+            return
+        j, jar = r
+        if not j.get("pending"):                         # alter Server: sofort angemeldet
+            self._pair_end(job)
+            self._signed_in(job["srv"], j, jar)
+            return
+        job["deadline"] = time.monotonic() + client.pair_wait(j)     # expires_in der 202-Antwort, sonst 90 s
+        d = Adw.AlertDialog(heading=_("Please confirm in the browser"),
+                            body=_("Open Saga in the browser and allow the device “{device}” there.").format(device=device_name())
+                            + "\n\n" + _("Waiting for confirmation …"))
+        d.add_response("cancel", _("Cancel"))
+        d.set_default_response("cancel")
+        d.set_close_response("cancel")
+        d.connect("response", lambda dd, r_: self._pair_dialog_closed(job))
+        job["dialog"] = d
+        self.pair_wait_dialog = d
+        self._login_note(_("Waiting for confirmation …"))
+        self.present()
+        d.present(self)
+        self._pair_schedule(job, j, jar)
+
+    def _pair_dialog_closed(self, job):
+        """Abbrechen oder Dialog zu (force_close schickt auch "response"): Dialog nicht noch einmal schliessen"""
+        job["dialog"] = None
+        self._pair_cancel(job, quiet=False)
+
+    def _pair_schedule(self, job, j, jar):
+        GLib.timeout_add(int(client.pair_interval(j) * 1000), self._pair_tick, job, j, jar)
+
+    def _pair_tick(self, job, j, jar):
+        if job["dead"]:
+            return False
+        if time.monotonic() > job["deadline"]:
+            self._pair_failed(job, APIError(410, _("Pairing timed out. Please create a new code in the web and try again.")))
+            return False
+        bg(client.pair_poll, j["poll"], job["srv"], jar, done=lambda r: self._pair_polled(job, r, jar),
+           error=lambda e: self._pair_poll_error(job, j, jar, e))
+        return False
+
+    def _pair_poll_error(self, job, j, jar, e):
+        if not job["dead"] and getattr(e, "code", None) == 0:   # kurzer Netzausfall: weiter bis zur Frist
+            self._pair_schedule(job, j, jar)
+            return
+        self._pair_failed(job, e)
+
+    def _pair_polled(self, job, r, jar):
+        if job["dead"]:
+            return
+        if r.get("pending"):
+            self._pair_schedule(job, r, jar)
+            return
+        self._pair_end(job)
+        self._signed_in(job["srv"], r, jar)
+
+    def _pair_failed(self, job, e):
+        if job["dead"]:
+            return
+        self._pair_end(job)
+        self._login_note(str(e))
+
+    def _pair_end(self, job, close_dialog=True):
+        job["dead"] = True
+        if self._pair_job is job:
+            self._pair_job = None
+        d, job["dialog"] = job["dialog"], None
+        if d is not None and close_dialog:
+            d.force_close()
+
+    def _pair_cancel(self, job=None, quiet=True, close_dialog=True):
+        """Warten auf die Bestaetigung beenden (Abbrechen, Fenster schliessen, neuer Link): kein weiteres Polling"""
+        job = job or self._pair_job
+        if job is None or job["dead"]:
+            return
+        self._pair_end(job, close_dialog)
+        if not quiet:
+            self._login_note("")
 
     def _signed_in(self, srv, j, jar, waited=False):
         """Anmeldung hat geklappt: erst jetzt Server wechseln (alter Zwischenspeicher, Zuletzt, Startseite weg; das Geraet

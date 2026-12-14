@@ -10496,3 +10496,19 @@ msgstr "Añadir marcador …"
 #: hlidskjalf/bookmarks.py
 msgid "No services or bookmarks yet. Use “Add bookmark …” to add the first one."
 msgstr "Aún no hay servicios ni marcadores. Con «Añadir marcador …» creas el primero."
+
+#: hlidskjalf/window.py
+msgid "Please confirm in the browser"
+msgstr "Confirma en el navegador"
+
+#: hlidskjalf/window.py
+msgid "Open Saga in the browser and allow the device “{device}” there."
+msgstr "Abre Saga en el navegador y permite allí el dispositivo «{device}»."
+
+#: hlidskjalf/window.py
+msgid "Waiting for confirmation …"
+msgstr "Esperando confirmación…"
+
+#: hlidskjalf/window.py
+msgid "Pairing timed out. Please create a new code in the web and try again."
+msgstr "Se agotó el tiempo del emparejamiento. Genera un código nuevo en la web e inténtalo de nuevo."

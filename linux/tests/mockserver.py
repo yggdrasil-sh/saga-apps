@@ -71,6 +71,10 @@ class MockServer:
         self.sessions = {SERVER: "sess-ok"}       # Server -> gueltiges Sitzungs-Cookie
         self.devices = {}        # Geraete-Schluessel -> Server
         self.forgotten = []      # [(server, geraete-schluessel)] - /app/forget
+        self.pair_confirm = False   # 3660: /app/pair antwortet 202 + poll (sonst wie ein alter Server: sofort 200)
+        self.pair_expires = 90      # expires_in der 202-Antwort
+        self.pair_start = None      # (code, obj): feste Antwort auf /app/pair mit confirm (z. B. 426)
+        self.pair_script = []       # Antworten auf /app/pair/poll der Reihe nach: (code, obj) oder "ok"; leer: 202 wartend
         self.mfa_gate = False    # 2786: strenge Sperre - alles ausser der Erlaubnisliste: 403 mfa_setup_required (auch /app/resume)
         self.users = {}          # Server -> angemeldeter Benutzername (/api/account), Standard "test"
         self.next_id = 100
@@ -430,6 +434,14 @@ class MockServer:
     def note_meta(self, n):
         return {k: n.get(k) for k in ("id", "title", "icon", "parent_id", "kind", "pinned", "updated", "archived", "template", "tags")}
 
+    def _pair_ok(self, u, base, body):
+        tok = "hkd_" + u.netloc
+        self.devices[tok] = base
+        out = {"device_token": tok, "name": "Test"}
+        if (body or {}).get("app_key"):
+            out["app_key"] = "hk_key_for_" + u.netloc
+        return self._reply(200, out, {"Set-Cookie": [f"hk_session=sess-{u.netloc}; Path=/; HttpOnly"]})
+
     def _reply(self, code, obj=None, headers=None):
         body = obj if isinstance(obj, bytes) else json.dumps(obj if obj is not None else {}).encode()
         return code, body, headers or {}
@@ -469,15 +481,20 @@ class MockServer:
             if self.min_app_strict is not None:
                 out["min_app_strict"] = self.min_app_strict
             return self._reply(200, out)
+        if path == "app/pair/poll":
+            step = self.pair_script.pop(0) if self.pair_script else (202, {"pending": True, "interval": 1})
+            if step != "ok":
+                return self._reply(*step)
+            return self._pair_ok(u, base, {"app_key": True})
         if path == "app/pair":
             if (body or {}).get("code", "").startswith("bad"):
                 return self._reply(400, {"error": "Code ungueltig"})
-            tok = "hkd_" + u.netloc
-            self.devices[tok] = base
-            out = {"device_token": tok, "name": "Test"}
-            if (body or {}).get("app_key"):
-                out["app_key"] = "hk_key_for_" + u.netloc
-            return self._reply(200, out, {"Set-Cookie": [f"hk_session=sess-{u.netloc}; Path=/; HttpOnly"]})
+            if self.pair_confirm and (body or {}).get("confirm"):
+                if self.pair_start:
+                    return self._reply(*self.pair_start)
+                return self._reply(202, {"pending": True, "poll": "p" * 32, "interval": 1, "expires_in": self.pair_expires,
+                                         "message": "Bitte im Browser bestaetigen"})
+            return self._pair_ok(u, base, body)
         if path == "app/exchange":
             tok = "hkd_" + u.netloc
             self.devices[tok] = base

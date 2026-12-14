@@ -10158,3 +10158,19 @@ msgstr "เพิ่มบุ๊กมาร์ก …"
 #: hlidskjalf/bookmarks.py
 msgid "No services or bookmarks yet. Use “Add bookmark …” to add the first one."
 msgstr "ยังไม่มีบริการหรือบุ๊กมาร์ก ใช้ “เพิ่มบุ๊กมาร์ก …” เพื่อเพิ่มรายการแรก"
+
+#: hlidskjalf/window.py
+msgid "Please confirm in the browser"
+msgstr "โปรดยืนยันในเบราว์เซอร์"
+
+#: hlidskjalf/window.py
+msgid "Open Saga in the browser and allow the device “{device}” there."
+msgstr "เปิด Saga ในเบราว์เซอร์ แล้วอนุญาตอุปกรณ์ “{device}” ที่นั่น"
+
+#: hlidskjalf/window.py
+msgid "Waiting for confirmation …"
+msgstr "กำลังรอการยืนยัน …"
+
+#: hlidskjalf/window.py
+msgid "Pairing timed out. Please create a new code in the web and try again."
+msgstr "หมดเวลาการจับคู่ กรุณาสร้างรหัสใหม่บนเว็บแล้วลองอีกครั้ง"

@@ -10517,3 +10517,19 @@ msgstr "Lesezeichen hinzufügen …"
 #: hlidskjalf/bookmarks.py
 msgid "No services or bookmarks yet. Use “Add bookmark …” to add the first one."
 msgstr "Noch keine Dienste oder Lesezeichen. Mit „Lesezeichen hinzufügen …“ legst du das erste an."
+
+#: hlidskjalf/window.py
+msgid "Please confirm in the browser"
+msgstr "Bitte im Browser bestätigen"
+
+#: hlidskjalf/window.py
+msgid "Open Saga in the browser and allow the device “{device}” there."
+msgstr "Öffne Saga im Browser und lasse dort das Gerät „{device}“ zu."
+
+#: hlidskjalf/window.py
+msgid "Waiting for confirmation …"
+msgstr "Warte auf Bestätigung …"
+
+#: hlidskjalf/window.py
+msgid "Pairing timed out. Please create a new code in the web and try again."
+msgstr "Zeit für die Kopplung abgelaufen. Bitte im Web einen neuen Code erzeugen und es noch einmal versuchen."

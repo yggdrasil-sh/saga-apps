@@ -578,6 +578,12 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 ### Behoben
 
+- **Linux: Kopplung per QR-Code/Link wartet auf „Zulassen“ im Web (3660):** Die App sendet `confirm` und `platform`; antwortet der
+  Server mit 202, zeigt sie „Bitte im Browser bestätigen“ (mit Gerätename und Abbrechen) und fragt im Hintergrund alle `interval`
+  Sekunden bei `app/pair/poll` nach, ohne die Oberfläche zu blockieren. Bei 200 geht es wie bisher weiter; bei 403, 409, 410 und 426
+  erscheint der Text des Servers. Das Warten endet nach 90 s, bei „Abbrechen“ und beim Schließen des Fensters. Ein älterer Server, der
+  sofort 200 antwortet, funktioniert unverändert.
+
 - **iOS und Android: Beitritt zu einem Anruf nach „Zu viele Anrufe“ (429) wird einmal wiederholt (3627):** Bisher endete der Beitritt
   (`/join`) bei 429 sofort mit einem Fehler, etwa bei wackligem Netz mit mehreren Wiedereintritten je Minute. Jetzt wartet die App
   `retry_after` des Servers ab (fehlt der Wert oder ist er ungültig, 0 oder negativ: 3 s), zeigt im Anruf „Zu viele Beitritte – Beitritt
