@@ -1,0 +1,16 @@
+{
+ "assets": {
+  "android": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.359/Saga-2.5.1-rc.359.apk",
+  "flatpak-aarch64": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.359/saga-2.5.1-rc.359-aarch64.flatpak",
+  "flatpak-x86_64": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.359/saga-2.5.1-rc.359-x86_64.flatpak",
+  "macos": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.359/Saga-2.5.1-rc.359-macOS.dmg",
+  "rpm": "https://github.com/yggdrasil-sh/saga-apps/releases/download/v2.5.1-rc.359/saga-2.5.1-0.rc359.noarch.rpm"
+ },
+ "channel": "testing",
+ "commit": "026e5d9",
+ "format": 1,
+ "page": "https://github.com/yggdrasil-sh/saga-apps/releases/tag/v2.5.1-rc.359",
+ "published": "2026-12-14T10:56:36Z",
+ "tag": "v2.5.1-rc.359",
+ "version": "2.5.1-rc.359"
+}
