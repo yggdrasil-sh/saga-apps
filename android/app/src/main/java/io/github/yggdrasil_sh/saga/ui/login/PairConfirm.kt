@@ -51,15 +51,20 @@ fun PairConfirmDialog(repo: SagaRepository, target: PairTarget, appScope: Corout
     val host = PairLink.displayHost(target.server)
     val waiting by repo.pairWaiting.collectAsState()
 
-    // 3660: Wartet die Kopplung auf den Browser, endet das Nachfragen, sobald die App in den Hintergrund geht oder der
-    // Dialog verschwindet (Activity weg) - kein Polling im Leerlauf. Beim Erfolg ist pairWaiting schon null.
+    // 3660: Im Hintergrund (ON_STOP) pausiert das Nachfragen und laeuft bei ON_START weiter, solange die Frist laeuft;
+    // Abbruch nur durch den Nutzer, bei Fristende oder im Endzustand. Der Lauf gehoert dem App-Scope und der Zustand
+    // dem Repository: der Dialog uebersteht Drehen/Neuaufbau und zeigt danach denselben Wartezustand.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && repo.pairWaiting.value != null) repo.cancelPair() }
+        repo.pairActive.value = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) repo.pairActive.value = false
+            if (e == Lifecycle.Event.ON_START) repo.pairActive.value = true
+        }
         lifecycle.addObserver(obs)
         onDispose {
             lifecycle.removeObserver(obs)
-            if (repo.pairWaiting.value != null) repo.cancelPair()
+            repo.pairActive.value = false                   // kein Dialog = niemand sieht zu; der naechste Aufbau setzt es neu
         }
     }
 

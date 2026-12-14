@@ -216,6 +216,8 @@ class SagaRepository(
     val pairError = MutableStateFlow<UiText?>(null)
     /** 3660: Server wartet auf "Zulassen" im Browser (Geraetename, wie er dort erscheint); null = nicht im Wartezustand */
     val pairWaiting = MutableStateFlow<String?>(null)
+    /** 3660: App im Vordergrund? Im Hintergrund pausiert das Nachfragen (die Frist laeuft weiter) */
+    val pairActive = MutableStateFlow(true)
     /** Lauf von confirmPair - Abbrechen/Verlassen beendet das Nachfragen (kein Polling-Leck) */
     @Volatile private var pairJob: kotlinx.coroutines.Job? = null
     /** abgewiesener Kopplungslink: Grund als Dialog (nie still ignorieren, TT 2.4 P-07) */
@@ -2007,7 +2009,7 @@ class SagaRepository(
                 return
             }
             flushEditors()
-            auth.pair(t, onWaiting = { pairWaiting.value = deviceName }, onApproved = { pairWaiting.value = null })
+            auth.pair(t, onWaiting = { pairWaiting.value = deviceName }, onApproved = { pairWaiting.value = null }, active = pairActive)
             pairWaiting.value = null
             pendingPair.value = null
             // Rueckmeldung (Nachtest N2): mit welchem Konto jetzt gekoppelt

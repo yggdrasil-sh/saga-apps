@@ -10,8 +10,8 @@ Abschnitt hier ergänzen, auf `main` bringen – GitHub baut und veröffentlicht
 
 - **Android: QR-Kopplung wartet auf die Bestätigung im Browser (3660):** Nach dem Scannen und „Koppeln“ zeigt die App „Bitte im Browser
   bestätigen“ mit dem Gerätenamen und einem Abbrechen-Knopf und fragt alle paar Sekunden beim Server nach, bis dort „Zulassen“ gedrückt
-  wurde (höchstens 90 Sekunden). Abgelehnt, abgelaufen oder von zwei Geräten gescannt: die App zeigt den Text des Servers. Abbrechen,
-  App in den Hintergrund oder Dialog weg beendet das Nachfragen. Ältere Server, die sofort antworten, funktionieren unverändert.
+  wurde (Frist laut Server, sonst 90 Sekunden). Abgelehnt, abgelaufen oder von zwei Geräten gescannt: die App zeigt den Text des Servers.
+  Im Hintergrund pausiert das Nachfragen und läuft bei der Rückkehr weiter, solange die Frist läuft; Abbrechen beendet es. Ältere Server, die sofort antworten, funktionieren unverändert.
   Das Gerät bekommt erst nach dem Zulassen ein Token; ein abfotografierter QR-Code allein reicht nicht mehr.
 
 - **Raumdisplay: Lautstärke-Grenze beim Wake Word (3473):** Neue Schlüssel `min_pegel_db` und `min_abstand_db` in `[sprache]` von

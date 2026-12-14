@@ -192,6 +192,66 @@ class Pair3660Test {
         assertEquals(10_000L, PairWait.intervalMs(600))
     }
 
+    // ------------------------------------------------------------------ Pause im Hintergrund (3660, Entscheidung 10:55)
+
+    @Test
+    fun pause_dann_fortsetzung_dann_200_wird_uebernommen() = runTest {
+        val s = Settings(); val sec = SecureStore(MemorySecretStore())
+        val api = Api(pending(), mutableListOf(pending(), ok))
+        val active = MutableStateFlow(true)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { session(api, s, sec).pair(PairTarget(srv, code), active = active) }
+        advanceTimeBy(2_500); runCurrent()
+        assertEquals(1, api.pollCount)
+        active.value = false                                   // App im Hintergrund
+        advanceTimeBy(30_000); runCurrent()
+        assertEquals("pausiert: keine Anfrage im Hintergrund", 1, api.pollCount)
+        assertTrue(job.isActive)
+        active.value = true                                    // Rueckkehr, Frist (90 s) laeuft noch
+        advanceTimeBy(2_500); runCurrent()
+        assertEquals(2, api.pollCount)
+        assertTrue(job.isCompleted && !job.isCancelled)
+        assertEquals("hkd_NEU", sec.deviceTokenFor(srv))
+    }
+
+    @Test
+    fun pause_ueber_das_fristende_hinaus_dann_zeitueberschreitung_ohne_poll() = runTest {
+        val s = Settings(); val sec = SecureStore(MemorySecretStore())
+        val api = Api(pending(), mutableListOf(pending()))
+        val active = MutableStateFlow(true)
+        var err: Throwable? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { session(api, s, sec).pair(PairTarget(srv, code), active = active) } catch (e: Throwable) { err = e }
+        }
+        advanceTimeBy(2_500); runCurrent()
+        active.value = false
+        advanceTimeBy(100_000); runCurrent()                   // Frist (90 s) vorbei, waehrend pausiert
+        assertTrue(job.isCompleted)
+        assertEquals(UiText.Res(R.string.pair_wait_timeout), (err as UiTextException).text)
+        val n = api.pollCount
+        active.value = true                                    // Rueckkehr nach Fristende
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals("kein Poll nach Fristende", n, api.pollCount)
+        assertNull(sec.deviceTokenFor(srv))
+    }
+
+    @Test
+    fun expires_in_bestimmt_die_frist() = runTest {
+        val api = Api(PairStep.Pending("p", 2, 30), mutableListOf(pending()))
+        try { session(api).pair(PairTarget(srv, code)); fail() } catch (e: UiTextException) {}
+        assertEquals(30_000L, testScheduler.currentTime)
+        assertEquals(14, api.pollCount)                  // 2 s ... 28 s
+        assertEquals(90_000L, PairWait.deadlineMs(null))
+        assertEquals(90_000L, PairWait.deadlineMs(0))
+        assertEquals(300_000L, PairWait.deadlineMs(100_000))
+    }
+
+    @Test
+    fun parse_liest_expires_in() {
+        val h = PairHttp(ApiClient({ "http://127.0.0.1" }, SecureStore(MemorySecretStore()), {}, "T/1"))
+        assertEquals(45, (h.parse("""{"pending":true,"poll":"x","interval":2,"expires_in":45}""") as PairStep.Pending).expiresSec)
+        assertNull((h.parse("""{"pending":true,"interval":2}""") as PairStep.Pending).expiresSec)
+    }
+
     // ------------------------------------------------------------------ HTTP gegen Attrappen-Server (SPEC-3660)
 
     private class Req(val path: String, val body: JsonObject)

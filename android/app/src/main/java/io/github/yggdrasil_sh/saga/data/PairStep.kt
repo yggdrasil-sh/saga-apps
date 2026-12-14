@@ -5,6 +5,9 @@ import io.github.yggdrasil_sh.saga.util.UiText
 import io.github.yggdrasil_sh.saga.util.UiTextException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -23,7 +26,7 @@ import java.io.IOException
 sealed interface PairStep {
     data class Done(val login: LoginResult) : PairStep
     /** [poll] ist ein Geheimnis (nie anzeigen, nie loggen); [intervalSec] Abstand der Nachfragen */
-    class Pending(val poll: String, val intervalSec: Int) : PairStep {
+    class Pending(val poll: String, val intervalSec: Int, val expiresSec: Int? = null) : PairStep {
         override fun toString() = "Pending(interval=$intervalSec)"
     }
 }
@@ -54,7 +57,8 @@ class PairHttp(private val api: ApiClient) {
             val poll = (o["poll"] as? JsonPrimitive)?.contentOrNull
             val iv = (o["interval"] as? JsonPrimitive)?.intOrNull ?: PairWait.DEFAULT_INTERVAL
             // Poll-Antworten im Wartezustand tragen kein neues Geheimnis; Pending mit leerem poll = "weiter mit dem alten"
-            return PairStep.Pending(poll.orEmpty(), iv)
+            val exp = (o["expires_in"] as? JsonPrimitive)?.intOrNull
+            return PairStep.Pending(poll.orEmpty(), iv, exp)
         }
         return PairStep.Done(json.decodeFromString(LoginResult.serializer(), body))
     }
@@ -72,17 +76,27 @@ object PairWait {
     /** Server-Text/Vorgaben begrenzen: nie schneller als jede Sekunde, nie traeger als alle 10 s */
     fun intervalMs(sec: Int): Long = sec.coerceIn(1, 10) * 1000L
 
+    /** Frist ab der 202: expires_in des Servers (1..300 s), sonst 90 s */
+    fun deadlineMs(expiresSec: Int?): Long = if (expiresSec != null && expiresSec > 0) expiresSec.coerceAtMost(300) * 1000L else MAX_WAIT_MS
+
+    /**
+     * [active] false = App im Hintergrund: das Nachfragen pausiert, die Frist laeuft weiter. Nach Fristende gibt es
+     * keine Anfrage mehr (auch nicht nach der Rueckkehr).
+     */
     suspend fun wait(
         first: PairStep.Pending,
         poll: suspend (String) -> PairStep,
-        maxWaitMs: Long = MAX_WAIT_MS,
+        maxWaitMs: Long = deadlineMs(first.expiresSec),
+        active: StateFlow<Boolean> = MutableStateFlow(true),
     ): LoginResult {
         var secret = first.poll
         var interval = intervalMs(first.intervalSec)
         val r: LoginResult? = withTimeoutOrNull(maxWaitMs) {
             var got: LoginResult? = null
             while (got == null) {
+                active.first { it }
                 delay(interval)
+                active.first { it }                             // im Hintergrund waehrend der Wartezeit: erst nach der Rueckkehr fragen
                 val step = try {
                     poll(secret)
                 } catch (e: CancellationException) {

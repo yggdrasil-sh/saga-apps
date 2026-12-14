@@ -57,13 +57,13 @@ class AuthSession(
      * [onWaiting] wird aufgerufen, sobald der Server auf die Bestaetigung im Browser wartet (202); danach laeuft das
      * Nachfragen in dieser Coroutine - Abbruch der Coroutine beendet es. Bei 200 geht es wie bisher weiter (adopt).
      */
-    suspend fun pair(target: PairTarget, onWaiting: () -> Unit = {}, onApproved: () -> Unit = {}, maxWaitMs: Long = PairWait.MAX_WAIT_MS) {
+    suspend fun pair(target: PairTarget, onWaiting: () -> Unit = {}, onApproved: () -> Unit = {}, maxWaitMs: Long? = null, active: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true)) {
         val t = check(target) ?: throw UiTextException(UiText.Res(R.string.login_server_https))
         val r = when (val step = api.pair(t.server, t.code, deviceName, wantAppKey())) {
             is PairStep.Done -> step.login
             is PairStep.Pending -> {
                 onWaiting()
-                PairWait.wait(step, { api.pairPoll(t.server, it) }, maxWaitMs).also { onApproved() }
+                PairWait.wait(step, { api.pairPoll(t.server, it) }, maxWaitMs ?: PairWait.deadlineMs(step.expiresSec), active).also { onApproved() }
             }
         }
         adopt(t.server, r)
