@@ -73,6 +73,7 @@ class MockServer:
         self.forgotten = []      # [(server, geraete-schluessel)] - /app/forget
         self.pair_confirm = False   # 3660: /app/pair antwortet 202 + poll (sonst wie ein alter Server: sofort 200)
         self.pair_expires = 90      # expires_in der 202-Antwort
+        self.pair_poll_default = (202, {"pending": True, "interval": 1})   # Antwort, wenn pair_script leer ist
         self.pair_start = None      # (code, obj): feste Antwort auf /app/pair mit confirm (z. B. 426)
         self.pair_script = []       # Antworten auf /app/pair/poll der Reihe nach: (code, obj) oder "ok"; leer: 202 wartend
         self.mfa_gate = False    # 2786: strenge Sperre - alles ausser der Erlaubnisliste: 403 mfa_setup_required (auch /app/resume)
@@ -482,7 +483,7 @@ class MockServer:
                 out["min_app_strict"] = self.min_app_strict
             return self._reply(200, out)
         if path == "app/pair/poll":
-            step = self.pair_script.pop(0) if self.pair_script else (202, {"pending": True, "interval": 1})
+            step = self.pair_script.pop(0) if self.pair_script else self.pair_poll_default
             if step != "ok":
                 return self._reply(*step)
             return self._pair_ok(u, base, {"app_key": True})

@@ -340,3 +340,59 @@ def test_pair_blocking_helper_follows_poll(srv, fast_poll):
     with pytest.raises(APIError) as e:
         client.pair(CODE, "https://neu.example", True)
     assert e.value.code == 403 and str(e.value) == "Im Browser abgelehnt."
+
+
+def _fast(monkeypatch):
+    from hlidskjalf.api import client
+    monkeypatch.setattr(client, "pair_interval", lambda j: 0.05)
+
+
+def test_pair_429_pending_then_200_signs_in(win, srv, fast_poll, monkeypatch):
+    from hlidskjalf import config
+    _fast(monkeypatch)
+    srv.pair_confirm = True
+    srv.pair_script = [(429, {"pending": True, "interval": 1}), (429, {"pending": True}), "ok"]
+    win._do_pair("https://neu.example", CODE)
+    assert pump(lambda: config.settings.server == "https://neu.example", 8)
+    idle()
+    assert len(_pair_posts(srv, "app/pair/poll")) == 3
+
+
+@pytest.mark.parametrize("code", [500, 502, 503, 504, 429])
+def test_pair_5xx_then_200_signs_in(win, srv, fast_poll, monkeypatch, code):
+    from hlidskjalf import config
+    _fast(monkeypatch)
+    srv.pair_confirm = True
+    srv.pair_script = [(code, {"error": "kurz weg"}), (code, {"error": "kurz weg"}), "ok"]
+    win._do_pair("https://neu.example", CODE)
+    assert pump(lambda: config.settings.server == "https://neu.example", 8)
+    idle()
+    assert config.get_device_token("https://neu.example") == "hkd_neu.example"
+
+
+def test_pair_503_until_deadline_times_out_no_more_polls(win, srv, fast_poll, monkeypatch):
+    _fast(monkeypatch)
+    srv.pair_confirm = True
+    srv.pair_expires = 0.4
+    srv.pair_poll_default = (503, {"error": "Dienst startet neu"})
+    win._do_pair("https://neu.example", CODE)
+    assert pump(lambda: "timed out" in win.login_msg.get_label(), 5), win.login_msg.get_label()
+    assert pump(lambda: _dialog(win) is None, 3)
+    n = len(_pair_posts(srv, "app/pair/poll"))
+    assert n >= 2
+    pump(None, 0.5)
+    assert len(_pair_posts(srv, "app/pair/poll")) == n
+
+
+def test_pair_blocking_helper_bridges_503_and_429(srv, fast_poll):
+    from hlidskjalf.api import client
+    srv.pair_confirm = True
+    srv.pair_script = [(503, {"error": "x"}), (429, {"pending": True}), "ok"]
+    j, jar = client.pair(CODE, "https://neu.example", True)
+    assert j["device_token"] == "hkd_neu.example"
+    srv.pair_expires = 0.3
+    srv.pair_poll_default = (503, {"error": "x"})
+    from hlidskjalf.api import APIError
+    with pytest.raises(APIError) as e:
+        client.pair(CODE, "https://neu.example", True)
+    assert "timed out" in str(e.value)

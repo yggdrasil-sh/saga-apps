@@ -21,6 +21,7 @@ from .i18n import _, ui_language
 # (nur Anzeige: welche Geraete noch eine alte App haben). Keine Geraete- oder Systemangaben.
 UA = "Hlidskjalf-Linux/" + VERSION
 PAIR_WAIT = 90.0              # Ticket 3660: so lange wartet die App auf "Zulassen" im Web (Fenster des Servers: 90 s)
+PAIR_TRANSIENT = (0, 429, 500, 502, 503, 504)   # beim Warten ueberbruecken (wie iOS/Android)
 PAIR_MIN_INTERVAL = 1.0       # Server erlaubt im Wartezustand hoechstens eine Abfrage je Sekunde
 APP_HEADER = "linux/" + VERSION
 
@@ -144,6 +145,13 @@ def _json_or_none(out):
     except (ValueError, RecursionError, TypeError):
         return None
     return j if isinstance(j, dict) else None
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 class APIError(Exception):
@@ -482,7 +490,7 @@ class Client:
             if time.monotonic() - t0 > wait:
                 raise APIError(410, _("Pairing timed out. Please create a new code in the web and try again."))
             time.sleep(self.pair_interval(j))
-            j = self.pair_poll(j["poll"], server, jar)
+            j = self.pair_poll(j["poll"], server, jar, j.get("interval"))
         return j, jar
 
     def pair_start(self, code, server, want_app_key=False):
@@ -492,12 +500,27 @@ class Client:
         body = {"code": code, "device": config.device_name(), "app_key": want_app_key, "platform": "linux", "confirm": True}
         return self._pair_post("app/pair", body, server, jar), jar
 
-    def pair_poll(self, poll, server, jar):
+    def pair_poll(self, poll, server, jar, interval=None):
         """Stand der Kopplung abfragen: {"pending": True, ...} oder die Anmeldung (200, Cookies landen in jar).
-        403 (abgelehnt), 409 (Konflikt), 410 (abgelaufen/abgeholt), 426: APIError mit dem Text des Servers."""
-        j = self._pair_post("app/pair/poll", {"poll": poll}, server, jar)
+        403 (abgelehnt), 409 (Konflikt), 410 (abgelaufen/abgeholt), 426: APIError mit dem Text des Servers.
+        Voruebergehendes (Netz weg, 429 zu schnell gefragt, 500/502/503/504 bei Neustart/Autoupdate) gilt als "wartend":
+        weiter fragen bis zur Frist. Der Retry-After-Kopf ist hier nicht sichtbar; der Server setzt ihn auf 1 s und das
+        Mindestintervall ist 1 s (bei "retry_after" im Rumpf wird mindestens so lange gewartet)."""
+        try:
+            j = self._pair_post("app/pair/poll", {"poll": poll}, server, jar)
+        except APIError as e:
+            if e.code not in PAIR_TRANSIENT:
+                raise
+            j = {"pending": True, "transient": True, "interval": interval}
+            if isinstance(e.data, dict):
+                j["retry_after"] = e.data.get("retry_after")
         if j.get("pending"):
             j["poll"] = poll                       # die Antwort "wartend" traegt das Geheimnis nicht noch einmal
+            if not j.get("interval"):
+                j["interval"] = interval
+            ra = _num(j.get("retry_after"))
+            if ra and ra > (_num(j.get("interval")) or 0):
+                j["interval"] = ra
         return j
 
     @staticmethod
@@ -521,7 +544,13 @@ class Client:
         j = _json_or_none(out)
         if st == 202 and isinstance(j, dict) and j.get("pending"):
             return j
-        return self._login_result(st, j)
+        if st == 429 and path.endswith("/poll") and isinstance(j, dict) and j.get("pending"):   # zu schnell gefragt
+            return j
+        try:
+            return self._login_result(st, j)
+        except APIError as e:
+            e.data = j
+            raise
 
     def adopt_login(self, server, j, jar):
         """Erfolgreiche Anmeldung uebernehmen: Server, Sitzung, Geraete- und App-Schluessel - alles an server gebunden"""

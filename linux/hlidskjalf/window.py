@@ -1090,15 +1090,9 @@ class MainWindow(Adw.ApplicationWindow):
         if time.monotonic() > job["deadline"]:
             self._pair_failed(job, APIError(410, _("Pairing timed out. Please create a new code in the web and try again.")))
             return False
-        bg(client.pair_poll, j["poll"], job["srv"], jar, done=lambda r: self._pair_polled(job, r, jar),
-           error=lambda e: self._pair_poll_error(job, j, jar, e))
+        bg(client.pair_poll, j["poll"], job["srv"], jar, j.get("interval"), done=lambda r: self._pair_polled(job, r, jar),
+           error=lambda e: self._pair_failed(job, e))
         return False
-
-    def _pair_poll_error(self, job, j, jar, e):
-        if not job["dead"] and getattr(e, "code", None) == 0:   # kurzer Netzausfall: weiter bis zur Frist
-            self._pair_schedule(job, j, jar)
-            return
-        self._pair_failed(job, e)
 
     def _pair_polled(self, job, r, jar):
         if job["dead"]:
