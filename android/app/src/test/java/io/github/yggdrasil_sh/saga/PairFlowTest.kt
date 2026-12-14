@@ -8,6 +8,7 @@ import io.github.yggdrasil_sh.saga.data.FileDrafts
 import io.github.yggdrasil_sh.saga.data.AuthApi
 import io.github.yggdrasil_sh.saga.data.AuthSession
 import io.github.yggdrasil_sh.saga.data.LoginResult
+import io.github.yggdrasil_sh.saga.data.PairStep
 import io.github.yggdrasil_sh.saga.data.MemorySecretStore
 import io.github.yggdrasil_sh.saga.data.SecureStore
 import io.github.yggdrasil_sh.saga.data.ServerSettings
@@ -53,11 +54,13 @@ private class FakeAuthApi : AuthApi {
     var username: String? = "u-neu"
     var usernameServer: String? = null
 
-    override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): LoginResult {
+    override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): PairStep {
         calls += "pair $server"
         failPair?.let { throw it }
-        return LoginResult(ok = true, name = name, deviceToken = "hkd_NEU", appKey = if (wantAppKey) "hk_NEU" else null)
+        return PairStep.Done(LoginResult(ok = true, name = name, deviceToken = "hkd_NEU", appKey = if (wantAppKey) "hk_NEU" else null))
     }
+
+    override suspend fun pairPoll(server: String, poll: String): PairStep = throw UnsupportedOperationException()
 
     override suspend fun exchange(server: String, code: String, verifier: String, device: String, wantAppKey: Boolean): LoginResult {
         calls += "exchange $server"

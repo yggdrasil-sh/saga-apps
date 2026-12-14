@@ -214,6 +214,10 @@ class SagaRepository(
     /** Kopplungslink (Deep-Link oder QR), der noch bestaetigt werden muss */
     val pendingPair = MutableStateFlow<PairTarget?>(null)
     val pairError = MutableStateFlow<UiText?>(null)
+    /** 3660: Server wartet auf "Zulassen" im Browser (Geraetename, wie er dort erscheint); null = nicht im Wartezustand */
+    val pairWaiting = MutableStateFlow<String?>(null)
+    /** Lauf von confirmPair - Abbrechen/Verlassen beendet das Nachfragen (kein Polling-Leck) */
+    @Volatile private var pairJob: kotlinx.coroutines.Job? = null
     /** abgewiesener Kopplungslink: Grund als Dialog (nie still ignorieren, TT 2.4 P-07) */
     val pairRejected = MutableStateFlow<UiText?>(null)
 
@@ -228,12 +232,10 @@ class SagaRepository(
     val appTooOld: Boolean get() = tooOldNeeded() != null
 
     private val authApi = object : AuthApi {
-        override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): LoginResult =
-            decode(api.request("POST", "app/pair", buildJsonObject {
-                put("code", code)
-                put("device", device)
-                put("app_key", wantAppKey)
-            }, base = server))
+        override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): PairStep =
+            PairHttp(api).start(server, code, device, wantAppKey, platform = "android")
+
+        override suspend fun pairPoll(server: String, poll: String): PairStep = PairHttp(api).poll(server, poll)
 
         override suspend fun exchange(server: String, code: String, verifier: String, device: String, wantAppKey: Boolean): LoginResult =
             decode(api.request("POST", "app/exchange", buildJsonObject {
@@ -1981,6 +1983,9 @@ class SagaRepository(
     }
 
     fun cancelPair() {
+        // 3660: wartet die Kopplung auf den Browser, die Nachfrage-Coroutine beenden (sonst fragt sie bis zum Ende weiter)
+        if (pairWaiting.value != null) pairJob?.cancel()
+        pairWaiting.value = null
         pendingPair.value = null
         pairError.value = null
         // Abgebrochen: derselbe Link darf spaeter (auch nach einem Neustart der App) wieder die Rueckfrage zeigen
@@ -1994,6 +1999,7 @@ class SagaRepository(
         loginBusy.value = true
         pairError.value = null
         loginError.value = null
+        pairJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
         try {
             // Android 17: Server im lokalen Netz ohne Berechtigung -> erst fragen (Kopplung bleibt offen, danach erneut)
             if (checkLocalNetwork(t.server, force = true)) {
@@ -2001,7 +2007,8 @@ class SagaRepository(
                 return
             }
             flushEditors()
-            auth.pair(t)
+            auth.pair(t, onWaiting = { pairWaiting.value = deviceName }, onApproved = { pairWaiting.value = null })
+            pairWaiting.value = null
             pendingPair.value = null
             // Rueckmeldung (Nachtest N2): mit welchem Konto jetzt gekoppelt
             val name = settings.account.value.trim()
@@ -2014,6 +2021,8 @@ class SagaRepository(
         } catch (e: Exception) {
             pairError.value = UiText.Res(R.string.pair_failed, friendly(e))
         } finally {
+            pairWaiting.value = null
+            pairJob = null
             loginBusy.value = false
         }
     }

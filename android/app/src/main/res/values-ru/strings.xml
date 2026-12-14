@@ -251,6 +251,10 @@
     <string name="pair_success">Связано как %1$s</string>
     <string name="pair_success_host">Связано с %1$s</string>
     <string name="pair_failed">Не удалось связать: %1$s</string>
+    <string name="pair_wait_title">Подтвердите в браузере</string>
+    <string name="pair_wait_text">Подтвердите «%1$s» в браузере (Saga: Настройки → Приложения и устройства, на устройстве с QR-кодом), нажав «Разрешить».</string>
+    <string name="pair_wait_hint">Связывание продолжится только после вашего разрешения там. Если вы не узнаёте запрос, отмените.</string>
+    <string name="pair_wait_timeout">Связывание не подтверждено вовремя. Создайте новый код и повторите попытку.</string>
     <string name="login_cancelled">Вход отменён.</string>
     <string name="login_no_code">Вход не завершён – приложение не получило код.</string>
     <string name="login_failed_reason">Не удалось войти (%1$s).</string>

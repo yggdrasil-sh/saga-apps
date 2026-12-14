@@ -245,6 +245,10 @@
     <string name="pair_success">จับคู่แล้วในชื่อ %1$s</string>
     <string name="pair_success_host">จับคู่กับ %1$s แล้ว</string>
     <string name="pair_failed">จับคู่ไม่สำเร็จ: %1$s</string>
+    <string name="pair_wait_title">โปรดยืนยันในเบราว์เซอร์</string>
+    <string name="pair_wait_text">ยืนยัน “%1$s” ในเบราว์เซอร์ (Saga: ตั้งค่า → แอปและอุปกรณ์ บนอุปกรณ์ที่แสดงคิวอาร์โค้ด) โดยกด อนุญาต</string>
+    <string name="pair_wait_hint">การจับคู่จะดำเนินต่อเมื่อคุณอนุญาตที่นั่นเท่านั้น หากไม่รู้จักคำขอนี้ ให้ยกเลิก</string>
+    <string name="pair_wait_timeout">ไม่ได้ยืนยันการจับคู่ทันเวลา โปรดสร้างรหัสใหม่แล้วลองอีกครั้ง</string>
     <string name="login_cancelled">ยกเลิกการเข้าสู่ระบบแล้ว</string>
     <string name="login_no_code">การเข้าสู่ระบบไม่เสร็จสมบูรณ์ แอปไม่ได้รับรหัส</string>
     <string name="login_failed_reason">เข้าสู่ระบบไม่สำเร็จ (%1$s)</string>

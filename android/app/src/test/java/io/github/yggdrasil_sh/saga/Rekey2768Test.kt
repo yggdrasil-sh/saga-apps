@@ -5,6 +5,7 @@ import io.github.yggdrasil_sh.saga.data.ApiException
 import io.github.yggdrasil_sh.saga.data.AuthApi
 import io.github.yggdrasil_sh.saga.data.AuthSession
 import io.github.yggdrasil_sh.saga.data.LoginResult
+import io.github.yggdrasil_sh.saga.data.PairStep
 import io.github.yggdrasil_sh.saga.data.MemorySecretStore
 import io.github.yggdrasil_sh.saga.data.SecureStore
 import io.github.yggdrasil_sh.saga.data.ServerSettings
@@ -33,8 +34,9 @@ class Rekey2768Test {
     }
 
     private class Api(val name: String, val username: String?, val chatUid: String?) : AuthApi {
-        override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean) =
-            LoginResult(ok = true, name = name, deviceToken = "hkd_N", appKey = "hk_N")
+        override suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): PairStep =
+            PairStep.Done(LoginResult(ok = true, name = name, deviceToken = "hkd_N", appKey = "hk_N"))
+        override suspend fun pairPoll(server: String, poll: String): PairStep = throw UnsupportedOperationException()
         override suspend fun exchange(server: String, code: String, verifier: String, device: String, wantAppKey: Boolean) =
             LoginResult(ok = true, name = name, deviceToken = "hkd_N", appKey = "hk_N")
         override suspend fun forget(server: String, deviceToken: String) {}

@@ -9,6 +9,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +21,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.yggdrasil_sh.saga.R
 import io.github.yggdrasil_sh.saga.auth.PairLink
 import io.github.yggdrasil_sh.saga.auth.PairSwitch
@@ -45,6 +49,36 @@ fun PairConfirmDialog(repo: SagaRepository, target: PairTarget, appScope: Corout
     var drafts by remember { mutableIntStateOf(0) }
     LaunchedEffect(target) { if (signedIn) drafts = repo.unsavedDraftCount() }
     val host = PairLink.displayHost(target.server)
+    val waiting by repo.pairWaiting.collectAsState()
+
+    // 3660: Wartet die Kopplung auf den Browser, endet das Nachfragen, sobald die App in den Hintergrund geht oder der
+    // Dialog verschwindet (Activity weg) - kein Polling im Leerlauf. Beim Erfolg ist pairWaiting schon null.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && repo.pairWaiting.value != null) repo.cancelPair() }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            if (repo.pairWaiting.value != null) repo.cancelPair()
+        }
+    }
+
+    waiting?.let { device ->
+        AlertDialog(
+            onDismissRequest = { repo.cancelPair() },
+            title = { Text(stringResource(R.string.pair_wait_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.pair_wait_text, device), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.pair_wait_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {},
+            dismissButton = { SagaTextButton(onClick = { repo.cancelPair() }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+        return
+    }
 
     // Texte einheitlich auf allen Plattformen (Glossar "Einheitliche Dialoge")
     AlertDialog(

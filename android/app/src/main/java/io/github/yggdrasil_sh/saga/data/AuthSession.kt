@@ -13,7 +13,10 @@ import kotlinx.coroutines.withContext
 
 /** Anmelde-Aufrufe an einen ausdruecklich genannten Server (fuer Tests austauschbar) */
 interface AuthApi {
-    suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): LoginResult
+    /** 3660: neue Server antworten mit 202 (PairStep.Pending) und warten auf "Zulassen" im Browser; alte liefern sofort das Token */
+    suspend fun pair(server: String, code: String, device: String, wantAppKey: Boolean): PairStep
+    /** 3660: POST app/pair/poll */
+    suspend fun pairPoll(server: String, poll: String): PairStep
     suspend fun exchange(server: String, code: String, verifier: String, device: String, wantAppKey: Boolean): LoginResult
     suspend fun forget(server: String, deviceToken: String)
     /** Stabile Kennung des gerade angemeldeten Kontos (Benutzername aus /api/account); null = nicht ermittelbar */
@@ -50,9 +53,19 @@ class AuthSession(
     /** Kopplungsziel pruefen und vereinheitlichen; null = nicht erlaubt (kein https, kaputte Adresse) */
     fun check(target: PairTarget): PairTarget? = PairLink.check(target, allowLocalHttp)
 
-    suspend fun pair(target: PairTarget) {
+    /**
+     * [onWaiting] wird aufgerufen, sobald der Server auf die Bestaetigung im Browser wartet (202); danach laeuft das
+     * Nachfragen in dieser Coroutine - Abbruch der Coroutine beendet es. Bei 200 geht es wie bisher weiter (adopt).
+     */
+    suspend fun pair(target: PairTarget, onWaiting: () -> Unit = {}, onApproved: () -> Unit = {}, maxWaitMs: Long = PairWait.MAX_WAIT_MS) {
         val t = check(target) ?: throw UiTextException(UiText.Res(R.string.login_server_https))
-        val r = api.pair(t.server, t.code, deviceName, wantAppKey())
+        val r = when (val step = api.pair(t.server, t.code, deviceName, wantAppKey())) {
+            is PairStep.Done -> step.login
+            is PairStep.Pending -> {
+                onWaiting()
+                PairWait.wait(step, { api.pairPoll(t.server, it) }, maxWaitMs).also { onApproved() }
+            }
+        }
         adopt(t.server, r)
     }
 

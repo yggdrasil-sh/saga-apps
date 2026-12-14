@@ -270,6 +270,10 @@
     <string name="pair_success">Vinculado como %1$s</string>
     <string name="pair_success_host">Vinculado con %1$s</string>
     <string name="pair_failed">La vinculación ha fallado: %1$s</string>
+    <string name="pair_wait_title">Confirma en el navegador</string>
+    <string name="pair_wait_text">Confirma «%1$s» en el navegador (Ajustes → Apps y dispositivos de Saga, en el dispositivo que muestra el código QR) pulsando Permitir.</string>
+    <string name="pair_wait_hint">La vinculación solo continúa cuando lo permitas allí. Si no reconoces la solicitud, cancela.</string>
+    <string name="pair_wait_timeout">La vinculación no se confirmó a tiempo. Crea un código nuevo e inténtalo de nuevo.</string>
     <string name="login_cancelled">Inicio de sesión cancelado.</string>
     <string name="login_no_code">No se completó el inicio de sesión: la app no recibió ningún código.</string>
     <string name="login_failed_reason">Error al iniciar sesión (%1$s).</string>
